@@ -3,6 +3,8 @@ import {
   BookOpen,
   Check,
   Code2,
+  Crown,
+  Eye,
   Link2,
   Lock,
   Moon,
@@ -151,6 +153,36 @@ export function HeaderToolbar({
           onDeleteSession={onDeleteSession}
         />
 
+        {/* Always-visible Role Badge so user immediately knows whether they are Host, Editor, or Viewer */}
+        {!isLockedOut && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge
+                variant={role === 'host' ? 'done' : role === 'viewer' ? 'attention' : 'default'}
+                className="shrink-0 gap-1 px-1.5 sm:px-2 text-[11px] font-medium"
+                aria-label={
+                  role === 'host'
+                    ? 'Your role: Host'
+                    : role === 'viewer'
+                      ? 'Your role: View-only'
+                      : 'Your role: Editor'
+                }
+              >
+                {role === 'host' && <Crown className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                {role === 'viewer' && <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />}
+                <span>{role === 'host' ? 'Host' : role === 'viewer' ? 'View' : 'Editor'}</span>
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent>
+              {role === 'host'
+                ? 'You are the Host — you can manage access, roles & deleting this session resets all clients'
+                : role === 'viewer'
+                  ? 'You joined in View-only mode'
+                  : 'You joined this room as an Editor'}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
         {/* Compact peer count pill on mobile/tablet (< xl) when collaborators are present */}
         {!isLockedOut && peers.length > 1 && (
           <Badge
@@ -210,6 +242,9 @@ export function HeaderToolbar({
                     style={{ backgroundColor: peer.color }}
                     aria-hidden="true"
                   />
+                  {peer.isSelf && role === 'host' && (
+                    <Crown className="h-3 w-3 shrink-0 text-[var(--done-fg)]" aria-hidden="true" />
+                  )}
                   <span className="max-w-[84px] truncate">{peer.name}</span>
                 </button>
               ),

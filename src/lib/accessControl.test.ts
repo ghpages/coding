@@ -290,4 +290,77 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     guest.destroy();
     host.destroy();
   });
+
+  it('broadcasts authenticated room-closed to reset both approval and e2ee-link guests while rejecting forged closes', async () => {
+    const roomId = `ctrl-close-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: false,
+    });
+    await host.ready;
+    const hostFp = host.getHostFingerprint();
+    expect(hostFp).toBeTruthy();
+
+    let approvalGuestClosed = false;
+    let e2eeGuestClosed = false;
+
+    const approvalGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-approval',
+      userName: 'ApprovalGuest',
+      userColor: '#3fb950',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onRoomClosed: () => {
+        approvalGuestClosed = true;
+      },
+    });
+
+    const e2eeGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-e2ee',
+      userName: 'E2eeGuest',
+      userColor: '#d29922',
+      pinnedHostFingerprint: null,
+      enableNetwork: false,
+      getRoomKeyB64: () => roomKey,
+      onRoomClosed: () => {
+        e2eeGuestClosed = true;
+      },
+    });
+
+    // 1) Forged attacker without host key AND without roomKey must be rejected by BOTH guests
+    const attacker = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Attacker',
+      userColor: '#f85149',
+      enableNetwork: false,
+    });
+    await attacker.ready;
+    await attacker.broadcastRoomClosed('wrong-key');
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(approvalGuestClosed).toBe(false);
+    expect(e2eeGuestClosed).toBe(false);
+
+    // 2) Authentic host broadcast resets BOTH approval-mode and e2ee-link guests
+    await host.broadcastRoomClosed(roomKey);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(approvalGuestClosed).toBe(true);
+    expect(e2eeGuestClosed).toBe(true);
+
+    attacker.destroy();
+    approvalGuest.destroy();
+    e2eeGuest.destroy();
+    host.destroy();
+  });
 });

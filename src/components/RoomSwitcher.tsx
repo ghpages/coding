@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, ChevronDown, Copy, Plus, Search, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Copy, Crown, Plus, Search, Trash2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -241,6 +241,12 @@ export function RoomSwitcher({
                           <Badge variant="default" className="font-mono text-[10.5px] shrink-0">
                             {LANGUAGE_META[item.language].short}
                           </Badge>
+                          {item.role === 'host' && (
+                            <Badge variant="done" className="px-1.5 py-0 text-[10px] shrink-0">
+                              <Crown className="h-2.5 w-2.5" aria-hidden="true" />
+                              <span>Host</span>
+                            </Badge>
+                          )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)] min-w-0">
                           <span className="font-mono truncate">
@@ -254,20 +260,28 @@ export function RoomSwitcher({
                       </div>
                     </button>
 
-                    {!isCurrent && (
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`Remove room ${item.title}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void onDeleteSession(item.roomId);
-                        }}
-                        className="h-[24px] w-[24px] shrink-0 text-[var(--fg-muted)] hover:text-[var(--danger-fg)]"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-                      </Button>
-                    )}
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      aria-label={
+                        item.role === 'host'
+                          ? `Delete room ${item.title} and reset clients`
+                          : `Remove room ${item.title}`
+                      }
+                      title={
+                        item.role === 'host'
+                          ? 'Delete session & reset all connected clients'
+                          : 'Remove from local saved rooms'
+                      }
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setOpen(false);
+                        void onDeleteSession(item.roomId);
+                      }}
+                      className="h-[24px] w-[24px] shrink-0 text-[var(--fg-muted)] hover:text-[var(--danger-fg)]"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
                   </div>
                 );
               })

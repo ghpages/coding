@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   AccessController,
+  broadcastRoomClosedForSavedRoom,
   loadHostRoomRecord,
   saveHostRoomRecord,
 } from '@/lib/accessControl';
@@ -530,9 +531,35 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           roomKeyB64Ref.current = null;
           setGateState('revoked');
           gateStateRef.current = 'revoked';
+          clearAiChatSession(roomId);
           // Security [H-3]: purge cached local plaintext from IndexedDB immediately on revocation
           void nextSession.purgeLocalData();
           void deleteSessionAndRoomData(roomId).then(() => refreshPastSessions());
+        },
+        getRoomKeyB64: () => roomKeyB64Ref.current,
+        onRoomClosed: () => {
+          if (!active) return;
+          setRoomKeyB64(null);
+          roomKeyB64Ref.current = null;
+          setEntries([]);
+          setRevisions([]);
+          setDrawings([]);
+          setPendingRequests([]);
+          setApprovedMembers([]);
+          setGateState('closed');
+          gateStateRef.current = 'closed';
+          // Strip #k=/#h=/#s= from URL so reloading cannot resurrect the deleted room
+          try {
+            const cleanUrl = new URL(window.location.href);
+            cleanUrl.hash = '';
+            window.history.replaceState(null, '', cleanUrl.toString());
+          } catch {
+            // ignore
+          }
+          clearAiChatSession(roomId);
+          void nextSession.purgeLocalData();
+          void deleteSessionAndRoomData(roomId).then(() => refreshPastSessions());
+          showStatus('Session deleted by host — your workspace has been reset');
         },
       });
       accessCtrlRef.current = ctrl;
@@ -781,26 +808,68 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
   const handleDeletePastSession = useCallback(
     async (targetRoomId: string) => {
+      let resetBroadcasted = false;
+      if (targetRoomId === roomId) {
+        if (roleRef.current === 'host' && accessCtrlRef.current) {
+          await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
+          resetBroadcasted = true;
+          await new Promise((r) => setTimeout(r, 180));
+        }
+        await sessionRef.current?.purgeLocalData();
+      } else {
+        const savedHost = loadHostRoomRecord(targetRoomId);
+        if (savedHost) {
+          await broadcastRoomClosedForSavedRoom(targetRoomId, savedHost);
+          resetBroadcasted = true;
+        }
+      }
+
       await deleteSessionAndRoomData(targetRoomId);
       clearAiChatSession(targetRoomId);
       await refreshPastSessions();
       if (targetRoomId === roomId) {
         handleNewRoom();
+        if (resetBroadcasted) {
+          showStatus('Deleted session & reset connected clients');
+        }
       } else {
-        showStatus(`Removed session ${targetRoomId}`);
+        showStatus(
+          resetBroadcasted
+            ? `Deleted session ${targetRoomId} & reset connected clients`
+            : `Removed session ${targetRoomId}`,
+        );
       }
     },
     [handleNewRoom, refreshPastSessions, roomId, showStatus],
   );
 
   const handleClearAllLocalSessions = useCallback(async () => {
+    if (roleRef.current === 'host' && accessCtrlRef.current) {
+      await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
+      await new Promise((r) => setTimeout(r, 150));
+    }
+    const existing = await listSessions();
+    const otherHostRooms = existing
+      .filter((s) => s.roomId !== roomId)
+      .map((s) => ({ id: s.roomId, rec: loadHostRoomRecord(s.roomId) }))
+      .filter((item): item is { id: string; rec: NonNullable<typeof item.rec> } =>
+        Boolean(item.rec),
+      );
+    if (otherHostRooms.length > 0) {
+      await Promise.allSettled(
+        otherHostRooms.map((item) =>
+          broadcastRoomClosedForSavedRoom(item.id, item.rec, { timeoutMs: 800 }),
+        ),
+      );
+    }
+
     await sessionRef.current?.purgeLocalData();
     await clearAllLocalData();
     clearAllAiChatSessions();
     await refreshPastSessions();
-    showStatus('Cleared all local rooms, edit histories & keys');
+    showStatus('Cleared all local rooms, edit histories & reset hosted clients');
     handleNewRoom();
-  }, [handleNewRoom, refreshPastSessions, showStatus]);
+  }, [handleNewRoom, refreshPastSessions, roomId, showStatus]);
 
   const handleRenameUser = useCallback(
     (nextName: string) => {

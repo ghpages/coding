@@ -66,7 +66,13 @@ export type ParticipantRole = 'host' | 'editor' | 'viewer';
 
 export type GuestRole = 'editor' | 'viewer';
 
-export type AccessGateState = 'granted' | 'waiting' | 'denied' | 'revoked' | 'missing-key';
+export type AccessGateState =
+  | 'granted'
+  | 'waiting'
+  | 'denied'
+  | 'revoked'
+  | 'missing-key'
+  | 'closed';
 
 export interface JoinRequest {
   requestId: string;

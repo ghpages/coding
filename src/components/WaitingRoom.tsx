@@ -33,6 +33,7 @@ export function WaitingRoom({
   const isDenied = gateState === 'denied';
   const isRevoked = gateState === 'revoked';
   const isMissingKey = gateState === 'missing-key';
+  const isClosed = gateState === 'closed';
 
   return (
     <main className="flex flex-1 min-h-0 items-center justify-center bg-[var(--bg-canvas-default)] p-6">
@@ -40,7 +41,7 @@ export function WaitingRoom({
         {/* Primer Box Header */}
         <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-4 py-3">
           <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--fg-default)]">
-            {isDenied || isRevoked ? (
+            {isDenied || isRevoked || isClosed ? (
               <ShieldX className="h-4 w-4 text-[var(--danger-fg)]" aria-hidden="true" />
             ) : isMissingKey ? (
               <KeyRound className="h-4 w-4 text-[var(--attention-fg)]" aria-hidden="true" />
@@ -48,13 +49,15 @@ export function WaitingRoom({
               <Lock className="h-4 w-4 text-[var(--accent-fg)]" aria-hidden="true" />
             )}
             <span>
-              {isDenied
-                ? 'Access denied'
-                : isRevoked
-                  ? 'Access revoked'
-                  : isMissingKey
-                    ? 'Encrypted room'
-                    : 'Waiting for host approval'}
+              {isClosed
+                ? 'Session deleted by host'
+                : isDenied
+                  ? 'Access denied'
+                  : isRevoked
+                    ? 'Access revoked'
+                    : isMissingKey
+                      ? 'Encrypted room'
+                      : 'Waiting for host approval'}
             </span>
           </div>
           <span className="font-mono text-[11.5px] text-[var(--fg-muted)] truncate max-w-[160px]">
@@ -122,34 +125,54 @@ export function WaitingRoom({
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-3">
-            <div className="space-y-1.5">
-              <label
-                htmlFor="waiting-room-name"
-                className="block text-[12px] font-medium text-[var(--fg-muted)]"
-              >
-                Display name shown to the host
-              </label>
-              <Input
-                id="waiting-room-name"
-                value={nameDraft}
-                onChange={(e) => setNameDraft(e.target.value)}
-                maxLength={24}
-                placeholder="Your name"
-              />
+          {isClosed && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
+                <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                <p className="m-0 leading-relaxed">
+                  The room host deleted this session. Your editor buffer, local edit history, AI
+                  chat history, and room keys for this session have been reset.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="accent" onClick={onCreateNewRoom}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Start a New Room</span>
+                </Button>
+              </div>
             </div>
+          )}
 
-            <div className="flex flex-wrap items-center gap-2 pt-1">
-              <Button type="submit" variant="accent">
-                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>{isWaiting ? 'Update Name & Re-send' : 'Request Host Approval'}</span>
-              </Button>
-              <Button type="button" variant="default" onClick={onCreateNewRoom}>
-                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Create New Room</span>
-              </Button>
-            </div>
-          </form>
+          {!isClosed && (
+            <form onSubmit={handleSubmit} className="space-y-3">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="waiting-room-name"
+                  className="block text-[12px] font-medium text-[var(--fg-muted)]"
+                >
+                  Display name shown to the host
+                </label>
+                <Input
+                  id="waiting-room-name"
+                  value={nameDraft}
+                  onChange={(e) => setNameDraft(e.target.value)}
+                  maxLength={24}
+                  placeholder="Your name"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 pt-1">
+                <Button type="submit" variant="accent">
+                  <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>{isWaiting ? 'Update Name & Re-send' : 'Request Host Approval'}</span>
+                </Button>
+                <Button type="button" variant="default" onClick={onCreateNewRoom}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Create New Room</span>
+                </Button>
+              </div>
+            </form>
+          )}
         </div>
       </div>
     </main>

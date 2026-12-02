@@ -1,13 +1,16 @@
 import {
+  bytesToBase64Url,
   computeKeyFingerprint,
   computeSasCode,
   deriveOpaqueTopic,
   extractPublicP256Jwk,
   generateEcdhKeyPair,
   generateHostSigningKeyPair,
+  importHostSigningKeyPair,
   isValidP256Jwk,
   randomId,
   randomUint32,
+  sha256Bytes,
   signCanonicalString,
   unwrapSecretFromPeer,
   verifyCanonicalString,
@@ -155,6 +158,10 @@ export type ControlMessage =
   | ({
       type: 'revoked';
       targetGuestId: string;
+    } & HostAuthEnvelope)
+  | ({
+      type: 'room-closed';
+      closeProof?: string;
     } & HostAuthEnvelope);
 
 type UnsignedHostMessage =
@@ -187,7 +194,17 @@ type UnsignedHostMessage =
       type: 'revoked';
       seq: number;
       targetGuestId: string;
+    }
+  | {
+      type: 'room-closed';
+      seq: number;
+      closeProof?: string;
     };
+
+export async function computeRoomCloseProof(roomId: string, roomKeyB64: string): Promise<string> {
+  const digest = await sha256Bytes(`coding-pages:room-closed:v1|${roomId}|${roomKeyB64}`);
+  return bytesToBase64Url(digest);
+}
 
 export interface ApprovedSecretPayload {
   roomKeyB64: string;
@@ -278,6 +295,14 @@ export function canonicalHostPayload(roomId: string, msg: UnsignedHostMessage): 
         type: msg.type,
         seq: msg.seq,
         targetGuestId: msg.targetGuestId,
+      });
+    case 'room-closed':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        closeProof: msg.closeProof ?? null,
       });
   }
 }
@@ -406,6 +431,25 @@ export function decodeControlMessage(bytes: Uint8Array): ControlMessage | null {
         };
       }
 
+      case 'room-closed': {
+        if (!hasValidHostEnvelope(parsed)) {
+          return null;
+        }
+        const closeProof =
+          typeof parsed.closeProof === 'string' &&
+          parsed.closeProof.length >= 16 &&
+          parsed.closeProof.length <= 128
+            ? parsed.closeProof
+            : undefined;
+        return {
+          type: 'room-closed',
+          closeProof,
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
       default:
         return null;
     }
@@ -437,6 +481,8 @@ export interface AccessControllerOptions {
   onGuestRoleChanged?: (role: GuestRole) => void;
   onGuestRekeyed?: (roomKeyB64: string) => void;
   onGuestRevoked?: () => void;
+  onRoomClosed?: () => void;
+  getRoomKeyB64?: () => string | null;
 }
 
 export class AccessController {
@@ -475,6 +521,8 @@ export class AccessController {
   private readonly onGuestRoleChanged?: (role: GuestRole) => void;
   private readonly onGuestRekeyed?: (roomKeyB64: string) => void;
   private readonly onGuestRevoked?: () => void;
+  private readonly onRoomClosed?: () => void;
+  private readonly getRoomKeyB64?: () => string | null;
 
   constructor(options: AccessControllerOptions) {
     this.roomId = options.roomId;
@@ -501,6 +549,8 @@ export class AccessController {
     this.onGuestRoleChanged = options.onGuestRoleChanged;
     this.onGuestRekeyed = options.onGuestRekeyed;
     this.onGuestRevoked = options.onGuestRevoked;
+    this.onRoomClosed = options.onRoomClosed;
+    this.getRoomKeyB64 = options.getRoomKeyB64;
 
     this.setupBroadcastChannel();
 
@@ -695,6 +745,22 @@ export class AccessController {
 
     // Guest handlers — all host messages MUST pass ECDSA signature + fingerprint + seq verification
     if (msg.type === 'knock') return;
+
+    // Room-wide session deletion signal from Host (broadcast to all guests/clients)
+    if (msg.type === 'room-closed') {
+      if (!this.pinnedHostFingerprint) {
+        const localKey = this.getRoomKeyB64?.();
+        if (!localKey || !msg.closeProof) return;
+        const expectedProof = await computeRoomCloseProof(this.roomId, localKey);
+        if (msg.closeProof !== expectedProof || this.destroyed) return;
+      }
+      const authentic = await this.verifyHostMessage(msg);
+      if (!authentic || this.destroyed) return;
+      this.stopKnocking();
+      this.onRoomClosed?.();
+      return;
+    }
+
     if (msg.targetGuestId !== this.guestId) return;
 
     const authentic = await this.verifyHostMessage(msg);
@@ -913,6 +979,23 @@ export class AccessController {
     }
   }
 
+  async broadcastRoomClosed(roomKeyB64?: string | null): Promise<void> {
+    if (!this.isHost || this.destroyed) return;
+    await this.ready;
+    if (this.destroyed || !this.hostSigningKeyPair) return;
+
+    const closeProof = roomKeyB64
+      ? await computeRoomCloseProof(this.roomId, roomKeyB64)
+      : undefined;
+    const seq = Math.max(++this.hostSeq, Date.now());
+    this.hostSeq = seq;
+    await this.signAndSendHostMessage({
+      type: 'room-closed',
+      seq,
+      closeProof,
+    });
+  }
+
   getApprovedMembers(): ApprovedMember[] {
     return Array.from(this.approvedMap.values());
   }
@@ -938,4 +1021,76 @@ export class AccessController {
       this.relay = null;
     }
   }
+}
+
+/**
+ * Broadcasts a signed `room-closed` signal for a saved room that is NOT currently open
+ * in this tab (e.g. deleted by its Host from the Room Switcher or Saved Sessions list).
+ */
+export async function broadcastRoomClosedForSavedRoom(
+  roomId: string,
+  record: HostRoomRecord,
+  options?: { enableNetwork?: boolean; timeoutMs?: number },
+): Promise<void> {
+  const signingPair =
+    record.hostSigningPublicJwk && record.hostSigningPrivateJwk
+      ? await importHostSigningKeyPair(record.hostSigningPublicJwk, record.hostSigningPrivateJwk)
+      : await generateHostSigningKeyPair();
+  if (!signingPair) return;
+
+  const closeProof = record.roomKeyB64
+    ? await computeRoomCloseProof(roomId, record.roomKeyB64)
+    : undefined;
+  const unsigned: UnsignedHostMessage = {
+    type: 'room-closed',
+    seq: Date.now(),
+    closeProof,
+  };
+  const sig = await signCanonicalString(
+    signingPair.privateKey,
+    canonicalHostPayload(roomId, unsigned),
+  );
+  const encoded = encodeControlMessage({
+    ...unsigned,
+    hostPubJwk: signingPair.publicJwk,
+    sig,
+  });
+
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      const ch = new BroadcastChannel(`coding-pages:ctrl:${roomId}`);
+      ch.postMessage(encoded);
+      ch.close();
+    } catch {
+      // ignore
+    }
+  }
+
+  if (options?.enableNetwork === false) return;
+
+  const topic = await deriveOpaqueTopic('ctrl', roomId, 'v1-ctrl');
+  const senderId = (randomUint32() % 0x7ffffffe) + 1;
+  await new Promise<void>((resolve) => {
+    let settled = false;
+    let relay: MqttRelayTransport | null = null;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      relay?.destroy();
+      resolve();
+    };
+    const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
+    relay = new MqttRelayTransport({
+      topic,
+      senderId,
+      onConnected: () => {
+        relay?.publish(encoded);
+        setTimeout(finish, 120);
+      },
+      onMessage: () => {
+        // write-only one-shot broadcast
+      },
+    });
+  });
 }
