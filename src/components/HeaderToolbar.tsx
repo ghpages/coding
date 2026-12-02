@@ -3,17 +3,16 @@ import {
   BookOpen,
   Check,
   Code2,
-  Copy,
   Link2,
   Lock,
   Moon,
   Play,
-  Plus,
   ShieldCheck,
   Square,
   Sun,
   Terminal,
 } from 'lucide-react';
+import { RoomSwitcher } from '@/components/RoomSwitcher';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -36,12 +35,14 @@ import type {
   PeerUser,
   RightPanelTab,
   RuntimeState,
+  SessionRecord,
   SyncState,
 } from '@/types';
 
 interface HeaderToolbarProps {
   roomId: string;
   peers: PeerUser[];
+  pastSessions: SessionRecord[];
   syncState: SyncState;
   language: Language;
   runtimeState: RuntimeState;
@@ -58,6 +59,8 @@ interface HeaderToolbarProps {
   onCopyRoomLink: () => Promise<boolean>;
   onCopySnapshotLink: () => Promise<boolean>;
   onNewRoom: () => void;
+  onSwitchSession: (session: SessionRecord) => void;
+  onDeleteSession: (roomId: string) => Promise<void>;
   onRenameUser: (name: string) => void;
   onToggleVim: () => void;
   onToggleTheme: () => void;
@@ -67,6 +70,7 @@ interface HeaderToolbarProps {
 export function HeaderToolbar({
   roomId,
   peers,
+  pastSessions,
   syncState,
   language,
   runtimeState,
@@ -83,6 +87,8 @@ export function HeaderToolbar({
   onCopyRoomLink,
   onCopySnapshotLink,
   onNewRoom,
+  onSwitchSession,
+  onDeleteSession,
   onRenameUser,
   onToggleVim,
   onToggleTheme,
@@ -116,8 +122,8 @@ export function HeaderToolbar({
 
   return (
     <header className="flex flex-wrap md:flex-nowrap md:h-[48px] shrink-0 items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-2.5 sm:px-3 py-1.5 md:py-0">
-      {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room-id) + peers */}
-      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial overflow-hidden">
+      {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room switcher) + peers */}
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial">
         <div className="flex items-center gap-1.5 text-[13.5px] shrink-0">
           <span
             className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] text-[var(--fg-default)]"
@@ -133,53 +139,17 @@ export function HeaderToolbar({
           </span>
         </div>
 
-        <div
-          className="inline-flex items-center gap-1 min-w-0"
-          role="group"
-          aria-label="Collaboration room"
-        >
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="default"
-                size="sm"
-                onClick={() => void handleCopyRoom()}
-                aria-label={`Copy room link for ${roomId}`}
-                className="font-mono text-[12px] gap-1.5 px-2 min-w-0"
-              >
-                <span
-                  className={`h-[7px] w-[7px] rounded-full shrink-0 ${syncDotClass}`}
-                  aria-hidden="true"
-                />
-                <span className="max-w-[128px] sm:max-w-[148px] truncate">{roomId}</span>
-                {roomCopied ? (
-                  <Check className="h-3 w-3 shrink-0 text-[var(--success-fg)]" aria-hidden="true" />
-                ) : (
-                  <Copy className="h-3 w-3 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
-                )}
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>
-              {accessMode === 'approval'
-                ? 'Copy signed invite link (requires host approval)'
-                : 'Copy encrypted E2EE room link (#k=...)'}
-            </TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                onClick={onNewRoom}
-                aria-label="Create a new room"
-              >
-                <Plus className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>New encrypted room</TooltipContent>
-          </Tooltip>
-        </div>
+        <RoomSwitcher
+          roomId={roomId}
+          syncDotClass={syncDotClass}
+          accessMode={accessMode}
+          roomCopied={roomCopied}
+          pastSessions={pastSessions}
+          onCopyRoomLink={handleCopyRoom}
+          onNewRoom={onNewRoom}
+          onSwitchSession={onSwitchSession}
+          onDeleteSession={onDeleteSession}
+        />
 
         {/* Compact peer count pill on mobile/tablet (< xl) when collaborators are present */}
         {!isLockedOut && peers.length > 1 && (

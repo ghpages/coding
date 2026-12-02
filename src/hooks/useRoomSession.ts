@@ -706,7 +706,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   }, [showStatus]);
 
   const handleSwitchSession = useCallback(
-    (target: SessionRecord) => {
+    (target: SessionRecord, options?: { skipPushState?: boolean }) => {
       if (target.roomId === roomId) return;
       const savedHost = loadHostRoomRecord(target.roomId);
       const nextRole: ParticipantRole = savedHost ? 'host' : target.role;
@@ -726,12 +726,14 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       roleRef.current = nextRole;
       gateStateRef.current = nextGate;
 
-      const nextUrl = buildRoomUrl(window.location.href, target.roomId, {
-        keyB64: nextKey,
-        hostFingerprint: nextHostFp,
-        accessMode: nextMode,
-      });
-      window.history.pushState(null, '', nextUrl);
+      if (!options?.skipPushState) {
+        const nextUrl = buildRoomUrl(window.location.href, target.roomId, {
+          keyB64: nextKey,
+          hostFingerprint: nextHostFp,
+          accessMode: nextMode,
+        });
+        window.history.pushState(null, '', nextUrl);
+      }
 
       setRoomKeyB64(nextKey);
       setHostFingerprint(nextHostFp);
@@ -747,10 +749,25 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       setLastDurationMs(null);
       setLastRunOk(null);
       setRoomId(target.roomId);
-      showStatus(`Switched to session ${target.title}`);
+      showStatus(`Switched to room ${target.title}`);
     },
     [roomId, showStatus],
   );
+
+  // Sync room state when user navigates Back/Forward across rooms
+  useEffect(() => {
+    const handlePopState = () => {
+      const targetRoom = parseRoomFromSearch(window.location.search);
+      if (!targetRoom || targetRoom === roomId) return;
+      void getSession(targetRoom).then((rec) => {
+        if (rec) {
+          handleSwitchSession(rec, { skipPushState: true });
+        }
+      });
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [handleSwitchSession, roomId]);
 
   const handleRenamePastSession = useCallback(
     async (targetRoomId: string, nextTitle: string) => {
@@ -855,6 +872,51 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         );
       }
       showStatus(`Restored revision ${rev.shortHash}`);
+    },
+    [persistCurrentSessionMeta, showStatus],
+  );
+
+  const handleApplyAiCode = useCallback(
+    async (nextCode: string, nextLang?: Language, sourceLabel = 'AI edit') => {
+      const activeSession = sessionRef.current;
+      const tracker = historyTrackerRef.current;
+      if (!activeSession || roleRef.current === 'viewer' || gateStateRef.current !== 'granted') {
+        return;
+      }
+
+      const targetLang = nextLang ?? languageRef.current;
+      const prevCode = activeSession.getCode();
+      if (tracker && prevCode !== nextCode) {
+        await tracker.recordNow(
+          'checkpoint',
+          {
+            code: prevCode,
+            language: languageRef.current,
+            authorName: localUserRef.current.name,
+            authorColor: localUserRef.current.color,
+          },
+          `Before ${sourceLabel}`,
+        );
+      }
+
+      activeSession.undoManager.stopCapturing();
+      activeSession.replaceContent(nextCode, targetLang);
+      activeSession.undoManager.stopCapturing();
+      setLanguage(targetLang);
+      await persistCurrentSessionMeta({ code: nextCode, lang: targetLang });
+      if (tracker && prevCode !== nextCode) {
+        await tracker.recordNow(
+          'checkpoint',
+          {
+            code: nextCode,
+            language: targetLang,
+            authorName: `${localUserRef.current.name} (AI)`,
+            authorColor: localUserRef.current.color,
+          },
+          sourceLabel,
+        );
+      }
+      showStatus(`Applied ${sourceLabel} to ${LANGUAGE_META[targetLang].filename}`);
     },
     [persistCurrentSessionMeta, showStatus],
   );
@@ -1020,6 +1082,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleSaveCheckpoint,
     recordBeforeRun,
     handleRestoreRevision,
+    handleApplyAiCode,
     handleChangeAccessMode,
     handleApproveRequest,
     handleDenyRequest,

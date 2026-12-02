@@ -5,9 +5,11 @@ import {
   Loader2,
   Lock,
   ShieldCheck,
+  Sparkles,
   Terminal,
   Trash2,
 } from 'lucide-react';
+import { AiTab } from '@/components/AiTab';
 import { HistoryTab } from '@/components/HistoryTab';
 import { OutputTab } from '@/components/OutputTab';
 import { RoomAccessTab } from '@/components/RoomAccessTab';
@@ -69,6 +71,7 @@ interface ConsolePanelProps {
   onClearAllLocalSessions: () => Promise<void>;
   onSaveCheckpoint: (note?: string) => Promise<void>;
   onRestoreRevision: (rev: EditRevision) => Promise<void>;
+  onApplyAiCode: (code: string, language?: Language) => Promise<void>;
 }
 
 export function ConsolePanel({
@@ -107,6 +110,7 @@ export function ConsolePanel({
   onClearAllLocalSessions,
   onSaveCheckpoint,
   onRestoreRevision,
+  onApplyAiCode,
 }: ConsolePanelProps) {
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyOutput);
 
@@ -131,6 +135,11 @@ export function ConsolePanel({
                 )}
               </TabsTrigger>
 
+              <TabsTrigger value="ai">
+                <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>AI</span>
+              </TabsTrigger>
+
               <TabsTrigger value="history">
                 <History className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 <span>History</span>
@@ -147,8 +156,8 @@ export function ConsolePanel({
                 ) : (
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 )}
-                <span className="hidden @[440px]:inline">Room &amp; Access</span>
-                <span className="@[440px]:hidden">Access</span>
+                <span className="hidden @[500px]:inline">Room &amp; Access</span>
+                <span className="@[500px]:hidden">Access</span>
                 {pendingRequests.length > 0 && (
                   <Badge variant="attention" className="tabular-nums">
                     {pendingRequests.length}
@@ -285,6 +294,16 @@ export function ConsolePanel({
           </div>
 
           <OutputTab entries={entries} language={language} />
+        </TabsContent>
+
+        <TabsContent value="ai" className="flex flex-col min-h-0">
+          <AiTab
+            language={language}
+            currentCode={currentCode}
+            entries={entries}
+            readOnly={role === 'viewer'}
+            onApplyCode={onApplyAiCode}
+          />
         </TabsContent>
 
         <TabsContent value="history" className="flex flex-col min-h-0">

@@ -47,7 +47,7 @@ export type SyncState = 'connecting' | 'local' | 'connected' | 'offline';
 
 export type RuntimeState = 'idle' | 'loading' | 'ready' | 'running' | 'error';
 
-export type RightPanelTab = 'output' | 'history' | 'info';
+export type RightPanelTab = 'output' | 'ai' | 'history' | 'info';
 
 export interface CursorPosition {
   line: number;

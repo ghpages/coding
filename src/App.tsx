@@ -5,6 +5,7 @@ import {
   History,
   Lock,
   ShieldCheck,
+  Sparkles,
   Terminal,
 } from 'lucide-react';
 import { ApprovalActions } from '@/components/ApprovalActions';
@@ -19,12 +20,14 @@ import { TooltipProvider } from '@/components/ui/tooltip';
 import { useRoomSession } from '@/hooks/useRoomSession';
 import { useRuntimeExecution } from '@/hooks/useRuntimeExecution';
 import { useSplitPane } from '@/hooks/useSplitPane';
+import { randomId } from '@/lib/crypto';
 import {
   LANGUAGE_META,
   loadOrCreateLocalUser,
   loadSavedSettings,
   saveSettings,
 } from '@/lib/defaults';
+import { startMcpEditorBridge } from '@/lib/mcpBridge';
 import { registerVimCommands } from '@/lib/vimCommands';
 import type { CursorPosition, EditorSettings, RightPanelTab, VimMode } from '@/types';
 
@@ -140,6 +143,50 @@ export function App() {
   const { workspaceRef, splitPercent, isStacked, startResize, handleDividerKeyDown } =
     useSplitPane(58);
 
+  const tabIdRef = useRef<string>('');
+  if (!tabIdRef.current) {
+    tabIdRef.current = randomId(6);
+  }
+
+  const mcpBridgeStateRef = useRef({
+    roomId: room.roomId,
+    language: room.language,
+    entries: room.entries,
+    role: room.role,
+    isLockedOut,
+    peers: room.peers,
+    sessionRef: room.sessionRef,
+    handleApplyAiCode: room.handleApplyAiCode,
+    handleRun,
+  });
+  mcpBridgeStateRef.current = {
+    roomId: room.roomId,
+    language: room.language,
+    entries: room.entries,
+    role: room.role,
+    isLockedOut,
+    peers: room.peers,
+    sessionRef: room.sessionRef,
+    handleApplyAiCode: room.handleApplyAiCode,
+    handleRun,
+  };
+
+  useEffect(() => {
+    return startMcpEditorBridge({
+      tabId: tabIdRef.current,
+      getRoomId: () => mcpBridgeStateRef.current.roomId,
+      getLanguage: () => mcpBridgeStateRef.current.language,
+      getCode: () => mcpBridgeStateRef.current.sessionRef.current?.getCode() ?? '',
+      getEntries: () => mcpBridgeStateRef.current.entries,
+      getRole: () => mcpBridgeStateRef.current.role,
+      getIsLockedOut: () => mcpBridgeStateRef.current.isLockedOut,
+      getPeers: () => mcpBridgeStateRef.current.peers,
+      replaceCode: (code, lang) =>
+        mcpBridgeStateRef.current.handleApplyAiCode(code, lang, 'MCP AI edit'),
+      runCode: () => mcpBridgeStateRef.current.handleRun(),
+    });
+  }, []);
+
   const leadRequest = room.pendingRequests[0];
 
   return (
@@ -148,6 +195,7 @@ export function App() {
         <HeaderToolbar
           roomId={room.roomId}
           peers={room.peers}
+          pastSessions={room.pastSessions}
           syncState={room.syncState}
           language={room.language}
           runtimeState={runtime.runtimeState}
@@ -164,6 +212,8 @@ export function App() {
           onCopyRoomLink={room.handleCopyRoomLink}
           onCopySnapshotLink={room.handleCopySnapshotLink}
           onNewRoom={room.handleNewRoom}
+          onSwitchSession={room.handleSwitchSession}
+          onDeleteSession={room.handleDeletePastSession}
           onRenameUser={room.handleRenameUser}
           onToggleVim={() =>
             setSettings((prev) => ({ ...prev, vimEnabled: !prev.vimEnabled }))
@@ -294,6 +344,13 @@ export function App() {
                     attention: false,
                   },
                   {
+                    id: 'ai' as const,
+                    label: 'AI',
+                    icon: Sparkles,
+                    count: 0,
+                    attention: false,
+                  },
+                  {
                     id: 'history' as const,
                     label: 'History',
                     icon: History,
@@ -327,9 +384,9 @@ export function App() {
                         setMobilePane('side');
                       }
                     }}
-                    className={`relative flex-1 inline-flex h-[40px] items-center justify-center gap-1.5 px-2 text-[12.5px] whitespace-nowrap cursor-pointer select-none transition-colors ${
+                    className={`relative flex-1 inline-flex h-[40px] items-center justify-center gap-1 px-1.5 text-[12px] whitespace-nowrap cursor-pointer select-none transition-colors ${
                       isActive
-                        ? 'font-semibold text-[var(--fg-default)] after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-[var(--underline-active)]'
+                        ? 'font-semibold text-[var(--fg-default)] after:absolute after:inset-x-1.5 after:bottom-0 after:h-[2px] after:rounded-full after:bg-[var(--underline-active)]'
                         : 'font-medium text-[var(--fg-muted)]'
                     }`}
                   >
@@ -422,6 +479,7 @@ export function App() {
               onClearAllLocalSessions={room.handleClearAllLocalSessions}
               onSaveCheckpoint={room.handleSaveCheckpoint}
               onRestoreRevision={room.handleRestoreRevision}
+              onApplyAiCode={room.handleApplyAiCode}
             />
           </main>
           </>

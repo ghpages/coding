@@ -7,7 +7,7 @@
   <meta name="referrer" content="no-referrer" />
   <meta
     name="description"
-    content="coding-pages MCP Page — Client-side WebMCP tools for inspecting runtimes, architecture, local IndexedDB sessions, edit history revisions, and generating E2EE room URLs via ai-proxy."
+    content="coding-pages MCP Page — Client-side WebMCP tools for inspecting runtimes, architecture, local IndexedDB sessions, edit history, and reading/editing/running live coding-pages tabs via ai-proxy."
   />
   <title>coding-pages — MCP Page</title>
   <link
@@ -153,8 +153,8 @@
     <h1>coding-pages WebMCP Endpoint</h1>
     <p class="subtitle">
       Zero-backend MCP Pages endpoint for <strong>coding-pages</strong>. Connects your local AI assistant via
-      <code>ai-proxy</code> to inspect supported runtimes, E2EE architecture, local IndexedDB sessions, edit history
-      revisions, and generate new encrypted room links without exposing private keys.
+      <code>ai-proxy</code> to inspect supported runtimes, E2EE architecture, local IndexedDB sessions, edit history,
+      and read, edit, or run code in your open <strong>coding-pages</strong> browser tabs without exposing private keys.
     </p>
 
     <section class="connect-box" aria-label="Register with ai-proxy">
@@ -162,7 +162,7 @@
       <code>npx ai-proxy add https://ghpages.github.io/coding/mcp.html</code>
       <div class="connect-actions">
         <span style="color: var(--fg-muted); font-size: 12px;">
-          All tools below are read-only and never expose room encryption keys or host signing keys.
+          Live editor tools talk to open same-origin coding-pages tabs over ephemeral BroadcastChannel and never expose room encryption keys or host signing keys.
         </span>
       </div>
     </section>
@@ -331,7 +331,271 @@
       });
     }
 
+    const MCP_BRIDGE_CHANNEL = 'coding-pages:mcp-bridge';
+
+    function callEditorBridge(action, { roomId, tabId, payload, timeoutMs = 1500, collectAll = false } = {}) {
+      return new Promise((resolve, reject) => {
+        if (typeof BroadcastChannel === 'undefined') {
+          reject(new Error('BroadcastChannel is unavailable in this browser context.'));
+          return;
+        }
+        const requestId = `mcp_${randomBase64Url(12)}`;
+        const channel = new BroadcastChannel(MCP_BRIDGE_CHANNEL);
+        const collected = new Map();
+        let settled = false;
+
+        const finish = (fn, value) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(timer);
+          try {
+            channel.close();
+          } catch {
+            // ignore
+          }
+          fn(value);
+        };
+
+        const timer = setTimeout(() => {
+          if (collectAll) {
+            finish(resolve, Array.from(collected.values()));
+          } else {
+            finish(
+              reject,
+              new Error(
+                roomId
+                  ? `No open coding-pages tab responded for room "${roomId}". Open the room in this browser first.`
+                  : 'No open coding-pages editor tab responded. Open coding-pages (./index.html) in this browser first.'
+              )
+            );
+          }
+        }, timeoutMs);
+
+        channel.onmessage = (event) => {
+          const msg = event.data;
+          if (!msg || msg.kind !== 'mcp-bridge-response' || msg.requestId !== requestId) {
+            return;
+          }
+          if (collectAll) {
+            if (msg.ok && msg.data && msg.tabId) {
+              collected.set(msg.tabId, msg.data);
+            }
+            return;
+          }
+          if (msg.ok) {
+            finish(resolve, msg.data);
+          } else {
+            finish(reject, new Error(msg.error || 'Editor bridge rejected the request.'));
+          }
+        };
+
+        channel.postMessage({
+          kind: 'mcp-bridge-request',
+          requestId,
+          action,
+          roomId: roomId || undefined,
+          tabId: tabId || undefined,
+          payload: payload || undefined
+        });
+      });
+    }
+
+    async function discoverActiveTabs() {
+      const tabs = await callEditorBridge('list_active_rooms', {
+        collectAll: true,
+        timeoutMs: 260
+      });
+      tabs.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      return tabs;
+    }
+
+    async function resolveSingleTargetTab(requestedRoomId) {
+      const tabs = await discoverActiveTabs();
+      if (tabs.length === 0) {
+        throw new Error(
+          'No open coding-pages editor tab detected in this browser. Open coding-pages (./index.html) first.'
+        );
+      }
+      if (requestedRoomId) {
+        const match = tabs.find((t) => t.roomId === requestedRoomId);
+        if (!match) {
+          const openIds = Array.from(new Set(tabs.map((t) => t.roomId))).join(', ');
+          throw new Error(
+            `Room "${requestedRoomId}" is not open in any active tab. Open rooms: ${openIds}`
+          );
+        }
+        return match;
+      }
+      const distinctRooms = Array.from(new Set(tabs.map((t) => t.roomId)));
+      if (distinctRooms.length > 1) {
+        throw new Error(
+          `Multiple coding-pages rooms are open (${distinctRooms.join(', ')}). Specify roomId explicitly.`
+        );
+      }
+      return tabs[0];
+    }
+
     const tools = [
+      {
+        name: 'list_active_rooms',
+        description: 'List currently open coding-pages editor tabs in this browser (roomId, language, lineCount, role, connected peers) via ephemeral same-origin BroadcastChannel. Never exposes room keys.',
+        inputSchema: {
+          type: 'object',
+          properties: {},
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'List Active Editor Tabs',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute() {
+          const tabs = await discoverActiveTabs();
+          return {
+            count: tabs.length,
+            rooms: tabs
+          };
+        }
+      },
+      {
+        name: 'get_active_code',
+        description: 'Read the live editor buffer, language, peers, and recent console output from an open coding-pages browser tab so an AI assistant can inspect or advise on the current code.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            roomId: {
+              type: 'string',
+              description: 'Optional roomId when multiple coding-pages tabs are open (from list_active_rooms).'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Read Live Editor Code & Output',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute({ roomId } = {}) {
+          const target = await resolveSingleTargetTab(roomId);
+          return callEditorBridge('get_active_code', {
+            roomId: target.roomId,
+            tabId: target.tabId
+          });
+        }
+      },
+      {
+        name: 'patch_code',
+        description: 'Apply a targeted search-and-replace edit to an open coding-pages editor tab (synced live to peers via Yjs CRDT with automatic History checkpoint and Undo support). Rejects ambiguous matches unless replaceAll is true. Only invoke when explicitly requested by the human user.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            oldText: {
+              type: 'string',
+              description: 'Exact existing code snippet to replace (include surrounding lines if needed for uniqueness).'
+            },
+            newText: {
+              type: 'string',
+              description: 'Replacement code text.'
+            },
+            replaceAll: {
+              type: 'boolean',
+              description: 'Replace every occurrence of oldText (default: false, requires a unique match).'
+            },
+            roomId: {
+              type: 'string',
+              description: 'Optional target roomId when multiple coding-pages tabs are open.'
+            }
+          },
+          required: ['oldText', 'newText'],
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Patch Live Editor Code',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false
+        },
+        async execute({ oldText, newText, replaceAll = false, roomId } = {}) {
+          const target = await resolveSingleTargetTab(roomId);
+          return callEditorBridge('patch_code', {
+            roomId: target.roomId,
+            tabId: target.tabId,
+            payload: { oldText, newText, replaceAll }
+          });
+        }
+      },
+      {
+        name: 'replace_code',
+        description: 'Replace the full source buffer (and optionally switch the language) in an open coding-pages editor tab, recording an automatic History checkpoint and sealing Y.UndoManager so the user can undo anytime. Only invoke when explicitly requested by the human user.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            code: {
+              type: 'string',
+              description: 'Complete new source code to write into the active editor buffer.'
+            },
+            language: {
+              type: 'string',
+              enum: ['javascript', 'typescript', 'python', 'kotlin', 'dart'],
+              description: 'Optional language to switch the room to.'
+            },
+            roomId: {
+              type: 'string',
+              description: 'Optional target roomId when multiple coding-pages tabs are open.'
+            }
+          },
+          required: ['code'],
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Replace Live Editor Buffer',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false
+        },
+        async execute({ code, language, roomId } = {}) {
+          const target = await resolveSingleTargetTab(roomId);
+          return callEditorBridge('replace_code', {
+            roomId: target.roomId,
+            tabId: target.tabId,
+            payload: { code, language }
+          });
+        }
+      },
+      {
+        name: 'run_code',
+        description: 'Trigger execution of the current code buffer in an open coding-pages browser tab. Call get_active_code afterwards to read console output. Only invoke when explicitly requested by the human user.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            roomId: {
+              type: 'string',
+              description: 'Optional target roomId when multiple coding-pages tabs are open.'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Run Live Editor Code',
+          readOnlyHint: false,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false
+        },
+        async execute({ roomId } = {}) {
+          const target = await resolveSingleTargetTab(roomId);
+          return callEditorBridge('run_code', {
+            roomId: target.roomId,
+            tabId: target.tabId
+          });
+        }
+      },
       {
         name: 'list_runtimes',
         description: 'List all 5 programming language runtimes supported by coding-pages, including local opaque-iframe sandboxes vs external compiler APIs.',
