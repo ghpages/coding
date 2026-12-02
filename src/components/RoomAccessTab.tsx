@@ -268,7 +268,11 @@ export function RoomAccessTab({
                 className="font-mono text-[10.5px]"
               >
                 {syncMode === 'mqtt'
-                  ? 'MQTT · WSS'
+                  ? activeSyncTransport === 'p2p'
+                    ? 'P2P (MQTT sig)'
+                    : activeSyncTransport === 'p2p+mqtt'
+                      ? 'P2P + MQTT'
+                      : 'MQTT · WSS'
                   : activeSyncTransport === 'mqtt'
                     ? 'MQTT fallback'
                     : activeSyncTransport === 'p2p+mqtt'
@@ -297,8 +301,8 @@ export function RoomAccessTab({
                   <span>P2P WebRTC</span>
                 </span>
                 <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Default. Trystero (Nostr) direct WebRTC mesh, automatically falls back to MQTT if
-                  blocked.
+                  Default. Trystero (Nostr) WebRTC mesh; auto-falls back to MQTT signaling → P2P /
+                  relay if blocked.
                 </span>
               </button>
 
@@ -315,10 +319,11 @@ export function RoomAccessTab({
               >
                 <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
                   <Wifi className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
-                  <span>MQTT Relay</span>
+                  <span>MQTT → P2P</span>
                 </span>
                 <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Force TLS WebSocket relay only (EMQX / Mosquitto). Skips WebRTC &amp; Nostr.
+                  Exchanges Offer/Answer via MQTT then upgrades to direct WebRTC P2P (auto MQTT data
+                  fallback).
                 </span>
               </button>
             </div>

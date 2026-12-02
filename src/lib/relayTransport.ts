@@ -1,10 +1,10 @@
 import type { MessageAction, Room, Unsubscribe } from 'trystero';
 import {
   MAX_MQTT_PAYLOAD_BYTES,
-  MqttRelayTransport,
   frameWithSender,
   unframeWithSender,
 } from './mqttTransport';
+import { MqttWebRtcTransport } from './mqttWebRtcTransport';
 import type { ActiveSyncTransport, SyncTransportMode } from '@/types';
 
 export interface RelayTransport {
@@ -276,7 +276,21 @@ export class HybridP2pFirstTransport implements RelayTransport {
     this.onTransportChange = options.onTransportChange;
     this.onMessage = options.onMessage;
     this.createMqttFactory =
-      options.createMqtt ?? ((mqttOpts) => new MqttRelayTransport(mqttOpts));
+      options.createMqtt ??
+      ((mqttOpts) =>
+        new MqttWebRtcTransport({
+          ...mqttOpts,
+          onPeerConnected: (peerId) => {
+            if (!this.destroyed) {
+              this.onPeerConnected?.(peerId);
+            }
+          },
+          onTransportChange: (innerTransport) => {
+            if (!this.destroyed && this.mqttPublishActive) {
+              this.reportTransport(innerTransport);
+            }
+          },
+        }));
 
     const createP2p = options.createP2p ?? ((p2pOpts) => new TrysteroRelayTransport(p2pOpts));
 
@@ -445,12 +459,13 @@ export class HybridP2pFirstTransport implements RelayTransport {
 
 export function createRelayTransport(options: RelayTransportOptions): RelayTransport {
   if (options.mode === 'mqtt') {
-    options.onTransportChange?.('mqtt');
-    return new MqttRelayTransport({
+    return new MqttWebRtcTransport({
       topic: options.topic,
       senderId: options.senderId,
       onConnected: options.onConnected,
       onDisconnected: options.onDisconnected,
+      onPeerConnected: options.onPeerConnected,
+      onTransportChange: options.onTransportChange,
       onMessage: options.onMessage,
     });
   }
