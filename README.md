@@ -15,7 +15,7 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
     - `:help` — open the inline Shortcuts & Room tab
   - Global shortcuts: `Ctrl/⌘ + Enter` to run, `Ctrl/⌘ + K` to clear output
 - **Zero-Backend Real-Time Collaboration**
-  - **Yjs CRDT** synced over **WebRTC P2P** via `trystero` (decentralized Nostr relays) + `BroadcastChannel` (instant same-browser multi-tab sync) + **IndexedDB** local persistence (`y-indexeddb`)
+  - **Yjs CRDT** synced in real time over public **MQTT WebSocket relays** (`broker.emqx.io` + automatic failover to `test.mosquitto.org`, works reliably across NAT/VPN/firewalls) + `BroadcastChannel` (instant same-browser multi-tab sync) + **IndexedDB** local persistence (`y-indexeddb`)
   - Live remote cursors & participant badges via `y-codemirror.next`
   - Share `?room=<room-id>` for live collaboration, or click **Snapshot** (`#s=...`) for a self-contained compressed URL that works offline
 - **Multi-Language Runtime**

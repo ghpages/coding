@@ -5,18 +5,18 @@
 ## System Overview
 
 ```text
-Browser Tab A                                Browser Tab B / Remote Peer
+Browser A (Device 1)                         Browser B (Device 2 / Incognito)
 ┌────────────────────────────────────┐      ┌────────────────────────────────────┐
 │ CodeMirror 6 + @replit/codemirror-vim │   │ CodeMirror 6 + @replit/codemirror-vim │
 │  └── y-codemirror.next binding     │      │  └── y-codemirror.next binding     │
 │       └── Y.Doc (yText + yMeta)    │◄────►│       └── Y.Doc (yText + yMeta)    │
+│            ├── MQTT-over-WSS Relay │      │            ├── MQTT-over-WSS Relay │
 │            ├── BroadcastChannel    │      │            ├── BroadcastChannel    │
-│            ├── Trystero (WebRTC)   │      │            ├── Trystero (WebRTC)   │
 │            └── y-indexeddb (local) │      │            └── y-indexeddb (local) │
 └────────────────────────────────────┘      └────────────────────────────────────┘
 ```
 
-## Real-Time Collaboration (`src/lib/collab.ts`)
+## Real-Time Collaboration (`src/lib/collab.ts`, `src/lib/mqttTransport.ts`)
 
 1. **CRDT State (`Y.Doc`)**
    - `yText` (`doc.getText('codemirror')`): stores the collaborative editor buffer with shared undo/redo via `Y.UndoManager`.
@@ -25,7 +25,7 @@ Browser Tab A                                Browser Tab B / Remote Peer
 2. **Three-Layer Sync & Persistence**
    - **Local persistence (`y-indexeddb`)**: persists room content in IndexedDB (`coding-pages:<roomId>`) so page reloads keep your work even offline.
    - **Same-browser tab sync (`BroadcastChannel`)**: zero-latency synchronization between tabs on the same browser (`coding-pages:room:<roomId>`).
-   - **Cross-device P2P (`trystero`)**: negotiates direct WebRTC DataChannels over decentralized Nostr relays (`appId: 'coding-pages-yjs-v1'`). When a peer joins, `CollabSession` performs a standard `y-protocols/sync` SyncStep1/SyncStep2 handshake and exchanges awareness state. When a peer disconnects, its remote awareness cursor is removed cleanly.
+   - **Cross-device real-time sync (`MqttRelayTransport`)**: zero-dependency MQTT 3.1.1 binary pub/sub over TLS WebSockets (`wss://broker.emqx.io:8084/mqtt` with automatic failover to `wss://test.mosquitto.org:8081/mqtt`) on topic `coding-pages/v1/room/<roomId>`. Works reliably across symmetric NAT, corporate firewalls, VPNs, and mobile networks where STUN-only WebRTC ICE stalls. Each binary frame carries a 4-byte sender `clientID` prefix for instant echo filtering, runs standard `y-protocols/sync` SyncStep1/SyncStep2 convergence, heartbeats awareness every 20s, and prunes stale disconnected peers automatically.
 3. **Seed Safety**
    - Starter code is inserted only when opening a newly generated room (no `?room=` query parameter) after IndexedDB hydration confirms the document is empty. Joining an existing `?room=<id>` never injects starter templates over peers' content.
 

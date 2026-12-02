@@ -365,9 +365,10 @@ export function ConsolePanel({
                 </form>
 
                 <p className="text-[12px] leading-relaxed text-[var(--fg-muted)] m-0">
-                  Live rooms sync peer-to-peer with Yjs CRDT over WebRTC (Nostr relays),
-                  same-browser tabs via BroadcastChannel, and persist locally in IndexedDB.
-                  Snapshots compress code directly into the URL hash for offline viewing.
+                  Live rooms sync in real time with Yjs CRDT over public MQTT WebSocket relays
+                  (works through firewalls &amp; NAT), same-browser tabs via BroadcastChannel, and
+                  persist locally in IndexedDB. Snapshots compress code into the URL hash for
+                  offline viewing.
                 </p>
               </div>
             </div>

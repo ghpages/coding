@@ -4,15 +4,17 @@ import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
-import { joinRoom, type Room } from 'trystero';
+import { MqttRelayTransport } from './mqttTransport';
 import type { Language, PeerUser, SyncState } from '../types';
 
 export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_QUERY_AWARENESS = 2;
 
-const APP_ID = 'coding-pages-yjs-v1';
+const TOPIC_PREFIX = 'coding-pages/v1/room/';
 const REMOTE_ORIGIN = 'collab-remote';
+const AWARENESS_HEARTBEAT_MS = 20_000;
+const PEER_STALE_TIMEOUT_MS = 45_000;
 
 function isSupportedLanguage(value: string | undefined): value is Language {
   return (
@@ -59,6 +61,7 @@ export function encodeQueryAwarenessMessage(): Uint8Array {
 
 export interface IncomingMessageResult {
   reply?: Uint8Array;
+  replies?: Uint8Array[];
   awarenessClientIds?: number[];
 }
 
@@ -78,14 +81,14 @@ export function processCollabMessage(
       encoding.writeVarUint(encoder, MSG_SYNC);
       syncProtocol.readSyncMessage(decoder, encoder, doc, origin);
       if (encoding.length(encoder) > 1) {
-        return { reply: encoding.toUint8Array(encoder) };
+        const reply = encoding.toUint8Array(encoder);
+        return { reply, replies: [reply] };
       }
       return {};
     }
 
     case MSG_AWARENESS: {
       const update = decoding.readVarUint8Array(decoder);
-      // Extract client IDs before applying so caller can map peerId -> clientIds
       const clientIds: number[] = [];
       try {
         const inner = decoding.createDecoder(update);
@@ -97,15 +100,19 @@ export function processCollabMessage(
           clientIds.push(clientId);
         }
       } catch {
-        // Ignore parse issues; applyAwarenessUpdate will handle validation
+        // Ignore parse issues; applyAwarenessUpdate validates
       }
       awarenessProtocol.applyAwarenessUpdate(awareness, update, origin);
       return { awarenessClientIds: clientIds };
     }
 
     case MSG_QUERY_AWARENESS: {
-      const clients = Array.from(awareness.getStates().keys());
-      return { reply: encodeAwarenessMessage(awareness, clients) };
+      const awarenessReply = encodeAwarenessMessage(awareness, [doc.clientID]);
+      const syncReply = encodeSyncStep1Message(doc);
+      return {
+        reply: awarenessReply,
+        replies: [awarenessReply, syncReply],
+      };
     }
 
     default:
@@ -134,10 +141,11 @@ export class CollabSession {
 
   private indexeddb: IndexeddbPersistence | null = null;
   private channel: BroadcastChannel | null = null;
-  private room: Room | null = null;
-  private sendMsg: ((data: Uint8Array, target?: string | null) => void) | null = null;
-  private peerToClientIds = new Map<string, Set<number>>();
-  private connectedPeerIds = new Set<string>();
+  private relay: MqttRelayTransport | null = null;
+  private relayConnected = false;
+  private peerLastSeen = new Map<number, number>();
+  private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+  private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribers: Array<() => void> = [];
   private destroyed = false;
 
@@ -163,7 +171,7 @@ export class CollabSession {
       colorLight: `${options.userColor}33`,
     });
 
-    // Local IndexedDB persistence
+    // 1. Local IndexedDB persistence
     if (typeof indexedDB !== 'undefined') {
       this.indexeddb = new IndexeddbPersistence(`coding-pages:${this.roomId}`, this.doc);
       this.indexeddbReady = this.indexeddb.whenSynced.then(() => undefined);
@@ -181,11 +189,10 @@ export class CollabSession {
     this.yMeta.observe(handleMetaChange);
     this.unsubscribers.push(() => this.yMeta.unobserve(handleMetaChange));
 
-    // Broadcast local Y.Doc updates to BroadcastChannel + WebRTC peers
+    // Broadcast local Y.Doc updates to BroadcastChannel + MQTT WSS relay
     const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
       if (origin === REMOTE_ORIGIN || this.destroyed) return;
-      const msg = encodeDocUpdateMessage(update);
-      this.broadcast(msg);
+      this.broadcast(encodeDocUpdateMessage(update));
     };
     this.doc.on('update', handleDocUpdate);
     this.unsubscribers.push(() => this.doc.off('update', handleDocUpdate));
@@ -195,6 +202,15 @@ export class CollabSession {
       { added, updated, removed }: { added: number[]; updated: number[]; removed: number[] },
       origin: unknown,
     ) => {
+      const now = Date.now();
+      for (const cid of [...added, ...updated]) {
+        if (cid !== this.doc.clientID) {
+          this.peerLastSeen.set(cid, now);
+        }
+      }
+      for (const cid of removed) {
+        this.peerLastSeen.delete(cid);
+      }
       this.emitPeers();
       if (origin === REMOTE_ORIGIN || this.destroyed) return;
       const changedClients = [...added, ...updated, ...removed];
@@ -205,23 +221,46 @@ export class CollabSession {
     this.awareness.on('update', handleAwarenessUpdate);
     this.unsubscribers.push(() => this.awareness.off('update', handleAwarenessUpdate));
 
-    // Same-browser tab sync via BroadcastChannel
+    // 2. Same-browser instant tab sync via BroadcastChannel
     this.setupBroadcastChannel();
 
-    // Cross-device serverless P2P sync via Trystero (WebRTC over Nostr relays)
+    // 3. Cross-device / cross-network real-time sync via MQTT over WSS
     if (options.enableNetwork !== false) {
-      this.setupTrystero();
+      this.setupMqttRelay();
     } else {
       this.onSyncStateChange?.('local');
     }
 
-    // Clean up local awareness on tab close
-    const handleBeforeUnload = () => {
-      awarenessProtocol.removeAwarenessStates(this.awareness, [this.doc.clientID], 'window-unload');
-    };
+    // Periodic awareness heartbeat + stale-peer cleanup
+    if (options.enableNetwork !== false && typeof setInterval !== 'undefined') {
+      this.heartbeatTimer = setInterval(() => {
+        if (this.destroyed) return;
+        this.pruneStalePeers();
+        this.broadcast(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
+      }, AWARENESS_HEARTBEAT_MS);
+    }
+
+    // Clean up local awareness on tab close / reload & monitor online/offline
     if (typeof window !== 'undefined') {
-      window.addEventListener('beforeunload', handleBeforeUnload);
-      this.unsubscribers.push(() => window.removeEventListener('beforeunload', handleBeforeUnload));
+      const handleUnload = () => {
+        awarenessProtocol.removeAwarenessStates(
+          this.awareness,
+          [this.doc.clientID],
+          'window-unload',
+        );
+      };
+      const handleOnline = () => this.updateSyncState();
+      const handleOffline = () => this.updateSyncState();
+      window.addEventListener('beforeunload', handleUnload);
+      window.addEventListener('pagehide', handleUnload);
+      window.addEventListener('online', handleOnline);
+      window.addEventListener('offline', handleOffline);
+      this.unsubscribers.push(() => {
+        window.removeEventListener('beforeunload', handleUnload);
+        window.removeEventListener('pagehide', handleUnload);
+        window.removeEventListener('online', handleOnline);
+        window.removeEventListener('offline', handleOffline);
+      });
     }
 
     this.emitPeers();
@@ -236,12 +275,13 @@ export class CollabSession {
       channel.onmessage = (event: MessageEvent<Uint8Array>) => {
         if (this.destroyed || !(event.data instanceof Uint8Array)) return;
         const result = processCollabMessage(event.data, this.doc, this.awareness, REMOTE_ORIGIN);
-        if (result.reply) {
-          channel.postMessage(result.reply);
+        if (result.replies) {
+          for (const reply of result.replies) {
+            channel.postMessage(reply);
+          }
         }
       };
 
-      // Initiate sync with any already-open tabs for the same room
       channel.postMessage(encodeSyncStep1Message(this.doc));
       channel.postMessage(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
       channel.postMessage(encodeQueryAwarenessMessage());
@@ -250,96 +290,63 @@ export class CollabSession {
     }
   }
 
-  private setupTrystero(): void {
+  private setupMqttRelay(): void {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this.onSyncStateChange?.('offline');
     } else {
       this.onSyncStateChange?.('connecting');
     }
 
-    try {
-      const room = joinRoom({ appId: APP_ID }, this.roomId);
-      this.room = room;
-
-      const wireAction = room.makeAction<Uint8Array>('yjs');
-      this.sendMsg = (data: Uint8Array, target?: string | null) => {
+    this.relay = new MqttRelayTransport({
+      topic: `${TOPIC_PREFIX}${this.roomId}`,
+      senderId: this.doc.clientID,
+      onConnected: () => {
         if (this.destroyed) return;
-        const sendPromise = target
-          ? wireAction.send(data, { target })
-          : wireAction.send(data);
-        sendPromise.catch(() => {
-          // Ignore transient disconnect errors during send
-        });
-      };
+        this.relayConnected = true;
+        this.updateSyncState();
+        this.initiateHandshake();
 
-      const unsubMessage = wireAction.onMessage((raw, context) => {
-        if (this.destroyed) return;
-        const bytes = raw instanceof Uint8Array ? raw : new Uint8Array(raw as ArrayBuffer);
-        const result = processCollabMessage(bytes, this.doc, this.awareness, REMOTE_ORIGIN);
-
-        if (result.awarenessClientIds && result.awarenessClientIds.length > 0) {
-          let set = this.peerToClientIds.get(context.peerId);
-          if (!set) {
-            set = new Set();
-            this.peerToClientIds.set(context.peerId, set);
+        // Retry handshake once after 1.2s if no remote peer replied yet (handles simultaneous join)
+        if (this.retrySyncTimer) clearTimeout(this.retrySyncTimer);
+        this.retrySyncTimer = setTimeout(() => {
+          if (!this.destroyed && this.relayConnected && this.peerLastSeen.size === 0) {
+            this.initiateHandshake();
           }
-          for (const cid of result.awarenessClientIds) {
-            if (cid !== this.doc.clientID) {
-              set.add(cid);
-            }
+        }, 1200);
+      },
+      onDisconnected: () => {
+        if (this.destroyed) return;
+        this.relayConnected = false;
+        this.updateSyncState();
+      },
+      onMessage: (payload) => {
+        if (this.destroyed) return;
+        const result = processCollabMessage(payload, this.doc, this.awareness, REMOTE_ORIGIN);
+        if (result.replies) {
+          for (const reply of result.replies) {
+            this.relay?.publish(reply);
           }
         }
+      },
+    });
+  }
 
-        if (result.reply) {
-          this.sendMsg?.(result.reply, context.peerId);
-        }
-      });
+  private initiateHandshake(): void {
+    this.relay?.publish(encodeSyncStep1Message(this.doc));
+    this.relay?.publish(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
+    this.relay?.publish(encodeQueryAwarenessMessage());
+  }
 
-      const unsubJoin = room.onPeerJoin(({ peerId }) => {
-        if (this.destroyed) return;
-        this.connectedPeerIds.add(peerId);
-        this.updateSyncState();
-        // Perform Yjs SyncStep1 + share our awareness with the newly joined peer
-        this.sendMsg?.(encodeSyncStep1Message(this.doc), peerId);
-        this.sendMsg?.(encodeAwarenessMessage(this.awareness, [this.doc.clientID]), peerId);
-        this.sendMsg?.(encodeQueryAwarenessMessage(), peerId);
-      });
-
-      const unsubLeave = room.onPeerLeave(({ peerId }) => {
-        if (this.destroyed) return;
-        this.connectedPeerIds.delete(peerId);
-        const clientIds = this.peerToClientIds.get(peerId);
-        if (clientIds && clientIds.size > 0) {
-          awarenessProtocol.removeAwarenessStates(
-            this.awareness,
-            Array.from(clientIds),
-            REMOTE_ORIGIN,
-          );
-          this.peerToClientIds.delete(peerId);
-        }
-        this.updateSyncState();
-      });
-
-      const unsubError = room.onError(() => {
-        if (this.destroyed) return;
-        this.updateSyncState();
-      });
-
-      room.ready
-        .then(() => {
-          if (!this.destroyed) {
-            this.updateSyncState();
-          }
-        })
-        .catch(() => {
-          if (!this.destroyed) {
-            this.onSyncStateChange?.('local');
-          }
-        });
-
-      this.unsubscribers.push(unsubMessage, unsubJoin, unsubLeave, unsubError);
-    } catch {
-      this.onSyncStateChange?.('local');
+  private pruneStalePeers(): void {
+    const cutoff = Date.now() - PEER_STALE_TIMEOUT_MS;
+    const stale: number[] = [];
+    this.peerLastSeen.forEach((lastSeen, clientId) => {
+      if (lastSeen < cutoff && clientId !== this.doc.clientID) {
+        stale.push(clientId);
+      }
+    });
+    if (stale.length > 0) {
+      awarenessProtocol.removeAwarenessStates(this.awareness, stale, REMOTE_ORIGIN);
     }
   }
 
@@ -348,8 +355,10 @@ export class CollabSession {
       this.onSyncStateChange?.('offline');
       return;
     }
-    if (this.connectedPeerIds.size > 0) {
+    if (this.relayConnected) {
       this.onSyncStateChange?.('connected');
+    } else if (this.relay) {
+      this.onSyncStateChange?.('connecting');
     } else {
       this.onSyncStateChange?.('local');
     }
@@ -363,8 +372,8 @@ export class CollabSession {
         // Ignore closed channel
       }
     }
-    if (this.sendMsg && this.connectedPeerIds.size > 0) {
-      this.sendMsg(msg);
+    if (this.relay) {
+      this.relay.publish(msg);
     }
   }
 
@@ -381,7 +390,6 @@ export class CollabSession {
         });
       }
     });
-    // Keep self first for predictable UI order
     peers.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.clientId - b.clientId);
     this.onPeersChange?.(peers);
   }
@@ -437,6 +445,15 @@ export class CollabSession {
     if (this.destroyed) return;
     this.destroyed = true;
 
+    if (this.heartbeatTimer) {
+      clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
+    }
+    if (this.retrySyncTimer) {
+      clearTimeout(this.retrySyncTimer);
+      this.retrySyncTimer = null;
+    }
+
     awarenessProtocol.removeAwarenessStates(this.awareness, [this.doc.clientID], 'session-destroy');
     for (const unsub of this.unsubscribers) {
       try {
@@ -452,9 +469,9 @@ export class CollabSession {
       this.channel = null;
     }
 
-    if (this.room) {
-      this.room.leave().catch(() => undefined);
-      this.room = null;
+    if (this.relay) {
+      this.relay.destroy();
+      this.relay = null;
     }
 
     if (this.indexeddb) {

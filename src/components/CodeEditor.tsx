@@ -36,6 +36,7 @@ import { dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
 import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab } from 'y-codemirror.next';
+import * as Y from 'yjs';
 import { Check, Copy, FileCode2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
@@ -143,6 +144,18 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         backgroundColor: 'transparent !important',
         outline: `1px solid ${isDark ? 'rgba(68, 147, 248, 0.7)' : 'rgba(9, 105, 218, 0.7)'} !important`,
       },
+      '.cm-ySelectionCaret': {
+        borderLeftWidth: '2px',
+        borderRightWidth: '0px',
+        marginLeft: '-1px',
+        marginRight: '-1px',
+      },
+      '.cm-ySelectionCaretDot': {
+        width: '6px',
+        height: '6px',
+        top: '-3px',
+        left: '-4px',
+      },
       '.cm-ySelectionInfo': {
         fontFamily: 'var(--font-sans)',
         fontSize: '11px',
@@ -150,7 +163,9 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         padding: '1px 6px',
         borderRadius: '4px 4px 4px 0',
         opacity: '0.96',
+        top: '-1.35em',
         whiteSpace: 'nowrap',
+        pointerEvents: 'none',
       },
       '.cm-tooltip': {
         backgroundColor: 'var(--bg-overlay)',
@@ -355,12 +370,36 @@ export function CodeEditor({
             setByteCount(new TextEncoder().encode(update.state.doc.toString()).byteLength);
           }
           if (update.selectionSet || update.docChanged) {
-            const head = update.state.selection.main.head;
+            const sel = update.state.selection.main;
+            const head = sel.head;
             const line = update.state.doc.lineAt(head);
             onCursorChangeRef.current({
               line: line.number,
               col: head - line.from + 1,
             });
+            // Keep remote peers aware of our cursor even if the tab loses focus momentarily
+            const anchorPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.anchor);
+            const headPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.head);
+            const prevCursor = session.awareness.getLocalState()?.cursor as
+              | { anchor?: Y.RelativePosition; head?: Y.RelativePosition }
+              | undefined;
+            const prevAnchor = prevCursor?.anchor
+              ? Y.createRelativePositionFromJSON(prevCursor.anchor)
+              : null;
+            const prevHead = prevCursor?.head
+              ? Y.createRelativePositionFromJSON(prevCursor.head)
+              : null;
+            if (
+              !prevAnchor ||
+              !prevHead ||
+              !Y.compareRelativePositions(prevAnchor, anchorPos) ||
+              !Y.compareRelativePositions(prevHead, headPos)
+            ) {
+              session.awareness.setLocalStateField('cursor', {
+                anchor: anchorPos,
+                head: headPos,
+              });
+            }
             if (
               relativeRef.current &&
               lineNumbersRef.current &&
@@ -382,6 +421,13 @@ export function CodeEditor({
 
     const view = new EditorView({ state, parent: container });
     viewRef.current = view;
+
+    // Publish initial cursor position immediately so remote peers see our caret right away
+    const initialPos = Y.createRelativePositionFromTypeIndex(session.yText, 0);
+    session.awareness.setLocalStateField('cursor', {
+      anchor: initialPos,
+      head: initialPos,
+    });
 
     const attachVimListener = () => {
       const cm = getCM(view);

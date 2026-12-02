@@ -27,6 +27,7 @@ Tests live alongside the modules they cover and run via Vitest (`npm test`):
 - `src/lib/snapshot.test.ts` — URL snapshot compression/decompression (all 5 languages + Unicode + malformed input) and room ID sanitization.
 - `src/lib/vimCommands.test.ts` — Language alias parsing (`js`, `ts`, `py`, `kt`, `dart`) and `:set` directive evaluation.
 - `src/lib/collab.test.ts` — Yjs SyncStep1/SyncStep2 wire protocol, incremental updates, awareness queries, and `CollabSession` lifecycle.
+- `src/lib/mqttTransport.test.ts` — MQTT 3.1.1 binary packet codec, variable-byte length encoding, concatenated frame parsing, and sender ID framing.
 - `src/lib/defaults.test.ts` — Language metadata completeness, starter templates, room/user generators, and deterministic peer colors.
 - `src/runtime/jsFormat.test.ts` — Console value formatting (circular refs, `Map`, `Set`, `BigInt`), ASCII table rendering, and Sucrase TypeScript transpilation.
 - `src/runtime/kotlinRunner.test.ts` — Kotlin compiler diagnostic parsing, HTML entity unescaping, runtime exception formatting, and HTTP error handling.

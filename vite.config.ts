@@ -32,8 +32,7 @@ export default defineConfig({
             id.includes('node_modules/y-protocols') ||
             id.includes('node_modules/y-indexeddb') ||
             id.includes('node_modules/y-codemirror') ||
-            id.includes('node_modules/lib0') ||
-            id.includes('trystero')
+            id.includes('node_modules/lib0')
           ) {
             return 'collab';
           }

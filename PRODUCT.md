@@ -25,7 +25,7 @@ Used during live engineering sessions, interviews, and quick prototyping inside 
 ## Capabilities and Constraints
 
 - **Static hosting only:** Must build cleanly to static assets with relative paths (`base: './'`) for GitHub Pages via GitHub Actions.
-- **Stack:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui (Radix UI primitives) + CodeMirror 6 (`@replit/codemirror-vim`, `y-codemirror.next`) + Yjs + Trystero (WebRTC over Nostr relays) + `y-indexeddb` + `lz-string`.
+- **Stack:** Vite + React + TypeScript + Tailwind CSS + shadcn/ui (Radix UI primitives) + CodeMirror 6 (`@replit/codemirror-vim`, `y-codemirror.next`) + Yjs + MQTT-over-WSS relay transport + `y-indexeddb` + `lz-string`.
 - **Runtimes:** JavaScript & TypeScript (Sucrase transpilation) in an isolated cancellable Web Worker; Python via lazy-loaded Pyodide WebAssembly in a dedicated Web Worker; Kotlin via the official JetBrains Kotlin Compiler Server API (`api.kotlinlang.org`); Dart via DartPad DDC compilation (`stable.api.dartpad.dev`) executed locally in a sandboxed iframe.
 - **Collaboration:** Live `?room=<id>` P2P + `BroadcastChannel` + IndexedDB persistence, plus self-contained `#s=<compressed>` URL snapshots.
 - **No fabricated claims:** Never invent telemetry, user counts, cloud storage promises, or unsupported language runtimes.

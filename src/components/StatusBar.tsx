@@ -53,14 +53,16 @@ export function StatusBar({
 }: StatusBarProps) {
   const syncLabel =
     syncState === 'connected'
-      ? `P2P · ${peerCount} online`
+      ? peerCount > 1
+        ? `Live · ${peerCount} online`
+        : 'Live · ready'
       : syncState === 'connecting'
-        ? 'P2P · connecting'
+        ? 'Sync · connecting'
         : syncState === 'offline'
           ? 'Offline · local'
           : peerCount > 1
             ? `Tabs · ${peerCount} synced`
-            : 'Room · local + P2P ready';
+            : 'Local only';
 
   return (
     <footer className="flex h-[28px] shrink-0 items-center justify-between gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-3 font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums">
