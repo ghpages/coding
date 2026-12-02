@@ -4,6 +4,7 @@ import {
   buildColorPalette,
   computeArrowHead,
   hitTestStroke,
+  hitTestStrokeSegment,
   pointsToSvgPath,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
@@ -58,6 +59,10 @@ describe('drawing geometry, hit-testing & sanitization', () => {
     };
     expect(hitTestStroke(rectStroke, { x: 10, y: 60 })).toBe(true);
     expect(hitTestStroke(rectStroke, { x: 60, y: 60 })).toBe(false);
+
+    // Fast eraser swipe crossing a thin horizontal line from above to below
+    expect(hitTestStrokeSegment(penStroke, { x: 50, y: -40 }, { x: 50, y: 40 })).toBe(true);
+    expect(hitTestStrokeSegment(penStroke, { x: 150, y: -40 }, { x: 150, y: 40 })).toBe(false);
   });
 
   it('sanitizes untrusted remote stroke objects safely', () => {

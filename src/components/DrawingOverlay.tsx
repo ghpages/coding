@@ -24,6 +24,7 @@ import {
   encodeCompactDrawingDraft,
   getStrokeLabelAnchor,
   hitTestStroke,
+  hitTestStrokeSegment,
   pointsToSvgPath,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
@@ -53,9 +54,11 @@ interface RemoteDrawingCursor {
   active: boolean;
 }
 
-function renderStrokeElement(stroke: DrawingStroke) {
+function renderStrokeElement(stroke: DrawingStroke, isEraseTarget = false) {
   const pts = stroke.points;
   if (pts.length === 0) return null;
+
+  const strokeColor = isEraseTarget ? 'var(--danger-fg)' : stroke.color;
 
   if (stroke.tool === 'rect' && pts.length >= 2) {
     const start = pts[0];
@@ -73,8 +76,10 @@ function renderStrokeElement(stroke: DrawingStroke) {
         height={h}
         rx={3}
         fill="none"
-        stroke={stroke.color}
-        strokeWidth={stroke.width}
+        stroke={strokeColor}
+        strokeWidth={isEraseTarget ? stroke.width + 1.5 : stroke.width}
+        strokeOpacity={isEraseTarget ? 0.65 : 0.96}
+        strokeDasharray={isEraseTarget ? '6 4' : undefined}
         strokeLinejoin="round"
       >
         <title>{stroke.authorName}</title>
@@ -87,7 +92,14 @@ function renderStrokeElement(stroke: DrawingStroke) {
     const end = pts[pts.length - 1];
     const head = computeArrowHead(start, end, Math.max(10, stroke.width * 3.2));
     return (
-      <g key={stroke.id} stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round">
+      <g
+        key={stroke.id}
+        stroke={strokeColor}
+        strokeWidth={isEraseTarget ? stroke.width + 1.5 : stroke.width}
+        strokeOpacity={isEraseTarget ? 0.65 : 0.96}
+        strokeDasharray={isEraseTarget ? '6 4' : undefined}
+        strokeLinecap="round"
+      >
         <title>{stroke.authorName}</title>
         <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
         <path
@@ -106,9 +118,16 @@ function renderStrokeElement(stroke: DrawingStroke) {
       key={stroke.id}
       d={d}
       fill="none"
-      stroke={stroke.color}
-      strokeWidth={isHighlighter ? stroke.width * 4 : stroke.width}
-      strokeOpacity={isHighlighter ? 0.32 : 0.96}
+      stroke={strokeColor}
+      strokeWidth={
+        isHighlighter
+          ? stroke.width * 4
+          : isEraseTarget
+            ? stroke.width + 1.5
+            : stroke.width
+      }
+      strokeOpacity={isEraseTarget ? 0.55 : isHighlighter ? 0.32 : 0.96}
+      strokeDasharray={isEraseTarget ? '6 4' : undefined}
       strokeLinecap="round"
       strokeLinejoin="round"
     >
@@ -119,6 +138,7 @@ function renderStrokeElement(stroke: DrawingStroke) {
 
 /**
  * Compact Primer-styled author name tag rendered inside the SVG drawing layer.
+ * In active draw mode, displays a clickable `×` to delete all strokes by that author.
  */
 function renderAuthorPill(params: {
   key: string;
@@ -127,9 +147,11 @@ function renderAuthorPill(params: {
   name: string;
   color: string;
   showCursorDot?: boolean;
+  onDeleteAuthor?: () => void;
 }) {
   const label = params.name.slice(0, 18);
-  const pillWidth = Math.max(38, label.length * 6.5 + 14);
+  const canDelete = Boolean(params.onDeleteAuthor);
+  const pillWidth = Math.max(38, label.length * 6.5 + 14) + (canDelete ? 16 : 0);
   const pillHeight = 18;
   const offsetX = params.x + 8;
   const offsetY = Math.max(4, params.y - 22);
@@ -137,7 +159,7 @@ function renderAuthorPill(params: {
   return (
     <g
       key={params.key}
-      className="pointer-events-none select-none"
+      className={canDelete ? 'pointer-events-auto select-none' : 'pointer-events-none select-none'}
       data-drawing-author={label}
     >
       {params.showCursorDot && (
@@ -166,9 +188,55 @@ function renderAuthorPill(params: {
         fontSize={11}
         fontWeight={600}
         fontFamily="var(--font-sans)"
+        className="pointer-events-none"
       >
         {label}
       </text>
+      {canDelete && (
+        <g
+          role="button"
+          tabIndex={0}
+          aria-label={`Delete all drawings by ${label}`}
+          data-delete-drawing-author={label}
+          className="cursor-pointer"
+          onPointerDown={(e) => {
+            e.stopPropagation();
+            e.preventDefault();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            params.onDeleteAuthor?.();
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              e.stopPropagation();
+              params.onDeleteAuthor?.();
+            }
+          }}
+        >
+          <title>{`Delete all drawings by ${label}`}</title>
+          <rect
+            x={offsetX + pillWidth - 18}
+            y={offsetY}
+            width={18}
+            height={pillHeight}
+            rx={4}
+            fill="transparent"
+          />
+          <text
+            x={offsetX + pillWidth - 12}
+            y={offsetY + 13}
+            fill="#ffffff"
+            fillOpacity={0.9}
+            fontSize={12}
+            fontWeight={700}
+            fontFamily="var(--font-sans)"
+          >
+            ×
+          </text>
+        </g>
+      )}
     </g>
   );
 }
@@ -178,7 +246,7 @@ const TOOL_ITEMS: Array<{ id: DrawingTool; label: string; icon: typeof PenTool }
   { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
   { id: 'arrow', label: 'Arrow', icon: ArrowUpRight },
   { id: 'rect', label: 'Box', icon: Square },
-  { id: 'eraser', label: 'Eraser (click or drag over strokes)', icon: Eraser },
+  { id: 'eraser', label: "Eraser (click or drag over anyone's strokes)", icon: Eraser },
 ];
 
 export function DrawingOverlay({
@@ -200,6 +268,7 @@ export function DrawingOverlay({
   const [customColorPicked, setCustomColorPicked] = useState(false);
   const [width, setWidth] = useState<number>(DRAWING_WIDTHS[1].value);
   const [draftStroke, setDraftStroke] = useState<DrawingStroke | null>(null);
+  const [hoveredEraseId, setHoveredEraseId] = useState<string | null>(null);
   const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
   const [remoteDrafts, setRemoteDrafts] = useState<DrawingStroke[]>([]);
 
@@ -208,6 +277,7 @@ export function DrawingOverlay({
   const draftRef = useRef<DrawingStroke | null>(null);
   const lastPresenceSentRef = useRef(0);
   const lastPointerPtRef = useRef<DrawingPoint | null>(null);
+  const lastErasePtRef = useRef<DrawingPoint | null>(null);
   const presenceFlushTimerRef = useRef<number | null>(null);
   const pendingPresenceRef = useRef<{
     pt: DrawingPoint | null;
@@ -363,16 +433,39 @@ export function DrawingOverlay({
     [scrollOffset.left, scrollOffset.top],
   );
 
-  const eraseAtPoint = useCallback(
-    (pt: DrawingPoint) => {
+  // Clear hover highlight whenever leaving eraser tool or draw mode
+  useEffect(() => {
+    if (!active || readOnly || tool !== 'eraser') {
+      setHoveredEraseId(null);
+      lastErasePtRef.current = null;
+    }
+  }, [active, readOnly, tool]);
+
+  const eraseAlongSegment = useCallback(
+    (from: DrawingPoint, to: DrawingPoint) => {
+      const hitIds: string[] = [];
       for (let i = strokes.length - 1; i >= 0; i--) {
-        if (hitTestStroke(strokes[i], pt)) {
-          session.removeDrawingStroke(strokes[i].id);
-          return;
+        if (hitTestStrokeSegment(strokes[i], from, to)) {
+          hitIds.push(strokes[i].id);
         }
+      }
+      if (hitIds.length > 0) {
+        session.removeDrawingStrokes(hitIds);
       }
     },
     [session, strokes],
+  );
+
+  const findTopStrokeAtPoint = useCallback(
+    (pt: DrawingPoint): string | null => {
+      for (let i = strokes.length - 1; i >= 0; i--) {
+        if (hitTestStroke(strokes[i], pt)) {
+          return strokes[i].id;
+        }
+      }
+      return null;
+    },
+    [strokes],
   );
 
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
@@ -390,8 +483,10 @@ export function DrawingOverlay({
     lastPointerPtRef.current = pt;
 
     if (tool === 'eraser') {
+      lastErasePtRef.current = pt;
+      setHoveredEraseId(null);
       publishDrawingPresence(pt, null, true, true);
-      eraseAtPoint(pt);
+      eraseAlongSegment(pt, pt);
       return;
     }
 
@@ -417,13 +512,18 @@ export function DrawingOverlay({
     lastPointerPtRef.current = pt;
 
     if (!isDrawingRef.current) {
+      if (tool === 'eraser') {
+        setHoveredEraseId(findTopStrokeAtPoint(pt));
+      }
       publishDrawingPresence(pt, null, false);
       return;
     }
 
     if (tool === 'eraser') {
+      const prevPt = lastErasePtRef.current ?? pt;
+      lastErasePtRef.current = pt;
       publishDrawingPresence(pt, null, true);
-      eraseAtPoint(pt);
+      eraseAlongSegment(prevPt, pt);
       return;
     }
 
@@ -449,6 +549,7 @@ export function DrawingOverlay({
   const finishStroke = () => {
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
+    lastErasePtRef.current = null;
     const finished = draftRef.current;
     draftRef.current = null;
     setDraftStroke(null);
@@ -461,6 +562,7 @@ export function DrawingOverlay({
   };
 
   const handlePointerLeave = () => {
+    setHoveredEraseId(null);
     if (!isDrawingRef.current) {
       lastPointerPtRef.current = null;
       publishDrawingPresence(null, null, false, true);
@@ -513,11 +615,11 @@ export function DrawingOverlay({
             onPointerLeave={handlePointerLeave}
           >
             <g transform={`translate(${-scrollOffset.left}, ${-scrollOffset.top})`}>
-              {strokes.map((s) => renderStrokeElement(s))}
+              {strokes.map((s) => renderStrokeElement(s, tool === 'eraser' && hoveredEraseId === s.id))}
               {liveRemoteDrafts.map((s) => renderStrokeElement(s))}
               {draftStroke && renderStrokeElement(draftStroke)}
 
-              {/* Author name badges anchored to stroke clusters */}
+              {/* Author name badges anchored to stroke clusters (clickable × deletes all strokes by that author) */}
               {authorLabels.map((lbl) =>
                 renderAuthorPill({
                   key: `lbl-${lbl.id}`,
@@ -525,6 +627,11 @@ export function DrawingOverlay({
                   y: lbl.y,
                   name: lbl.authorName,
                   color: lbl.color,
+                  onDeleteAuthor: !readOnly
+                    ? () => {
+                        session.clearDrawingsByAuthor(lbl.authorName);
+                      }
+                    : undefined,
                 }),
               )}
 

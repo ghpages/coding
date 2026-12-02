@@ -37,7 +37,7 @@ import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
-import { Check, Copy, Eye, EyeOff, FileCode2, PenTool, Redo2, Undo2 } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, FileCode2, PenTool, Redo2, Trash2, Undo2 } from 'lucide-react';
 import { DrawingOverlay } from '@/components/DrawingOverlay';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -663,25 +663,42 @@ export function CodeEditor({
               </Tooltip>
 
               {drawings.length > 0 && !drawMode && (
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => setShowDrawings((v) => !v)}
-                      aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
-                    >
-                      {showDrawings ? (
-                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                      ) : (
-                        <EyeOff className="h-3.5 w-3.5 text-[var(--fg-subtle)]" aria-hidden="true" />
-                      )}
-                    </Button>
-                  </TooltipTrigger>
-                  <TooltipContent>
-                    {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
-                  </TooltipContent>
-                </Tooltip>
+                <>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => setShowDrawings((v) => !v)}
+                        aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
+                      >
+                        {showDrawings ? (
+                          <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                        ) : (
+                          <EyeOff className="h-3.5 w-3.5 text-[var(--fg-subtle)]" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
+                    </TooltipContent>
+                  </Tooltip>
+
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={() => session.clearDrawings()}
+                        aria-label="Clear all drawings"
+                        className="text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                      </Button>
+                    </TooltipTrigger>
+                    <TooltipContent>Clear all room drawings</TooltipContent>
+                  </Tooltip>
+                </>
               )}
 
               <Separator orientation="vertical" className="mx-0.5 h-4" />

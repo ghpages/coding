@@ -199,9 +199,14 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
       onDrawingsChange: (strokes) => bobDrawingsHistory.push(strokes.length),
     });
 
-    // Forward incremental Y.Doc updates live from A to B
-    sessionA.doc.on('update', (u) => {
+    // Forward incremental Y.Doc updates live in BOTH directions
+    sessionA.doc.on('update', (u, origin) => {
+      if (origin === 'collab-remote') return;
       processCollabMessage(encodeDocUpdateMessage(u), sessionB.doc, sessionB.awareness);
+    });
+    sessionB.doc.on('update', (u, origin) => {
+      if (origin === 'collab-remote') return;
+      processCollabMessage(encodeDocUpdateMessage(u), sessionA.doc, sessionA.awareness);
     });
 
     sessionA.addDrawingStroke({
@@ -217,13 +222,32 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
       authorName: 'Alice',
       createdAt: Date.now(),
     });
+    sessionB.addDrawingStroke({
+      id: 'stroke-2',
+      tool: 'pen',
+      color: '#3fb950',
+      width: 4,
+      points: [
+        { x: 200, y: 50 },
+        { x: 260, y: 90 },
+      ],
+      authorId: sessionB.doc.clientID,
+      authorName: 'Bob',
+      createdAt: Date.now(),
+    });
 
-    expect(sessionB.getDrawings()).toHaveLength(1);
+    expect(sessionB.getDrawings()).toHaveLength(2);
     expect(sessionB.getDrawings()[0].tool).toBe('arrow');
     expect(sessionB.getDrawings()[0].id).toBe('stroke-1');
     expect(bobDrawingsHistory).toContain(1);
 
-    expect(sessionA.undoLastDrawingStroke(sessionA.doc.clientID)).toBe(true);
+    // Bob can delete Alice's drawings specifically without removing Bob's own stroke
+    expect(sessionB.clearDrawingsByAuthor('Alice')).toBe(1);
+    expect(sessionA.getDrawings().map((s) => s.id)).toEqual(['stroke-2']);
+    expect(sessionB.getDrawings().map((s) => s.id)).toEqual(['stroke-2']);
+
+    // Alice can undo Bob's stroke (undo last stroke regardless of author)
+    expect(sessionA.undoLastDrawingStroke()).toBe(true);
     expect(sessionA.getDrawings()).toHaveLength(0);
     expect(sessionB.getDrawings()).toHaveLength(0);
 

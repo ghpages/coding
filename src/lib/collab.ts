@@ -888,13 +888,43 @@ export class CollabSession {
   }
 
   removeDrawingStroke(strokeId: string): boolean {
+    return this.removeDrawingStrokes([strokeId]) > 0;
+  }
+
+  removeDrawingStrokes(strokeIds: readonly string[]): number {
+    if (strokeIds.length === 0) return 0;
+    const idSet = new Set(strokeIds);
     const arr = this.yDrawings.toArray();
-    const idx = arr.findIndex((s) => s && s.id === strokeId);
-    if (idx < 0) return false;
+    const indices: number[] = [];
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] && idSet.has(arr[i].id)) {
+        indices.push(i);
+      }
+    }
+    if (indices.length === 0) return 0;
     this.doc.transact(() => {
-      this.yDrawings.delete(idx, 1);
+      for (const idx of indices) {
+        this.yDrawings.delete(idx, 1);
+      }
     });
-    return true;
+    return indices.length;
+  }
+
+  clearDrawingsByAuthor(authorName: string): number {
+    const arr = this.yDrawings.toArray();
+    const indices: number[] = [];
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (arr[i] && arr[i].authorName === authorName) {
+        indices.push(i);
+      }
+    }
+    if (indices.length === 0) return 0;
+    this.doc.transact(() => {
+      for (const idx of indices) {
+        this.yDrawings.delete(idx, 1);
+      }
+    });
+    return indices.length;
   }
 
   undoLastDrawingStroke(authorId?: number): boolean {

@@ -188,19 +188,39 @@ function pointToSegmentDistance(p: DrawingPoint, a: DrawingPoint, b: DrawingPoin
   return Math.hypot(p.x - projX, p.y - projY);
 }
 
-/**
- * Hit-tests whether a point `(x, y)` intersects a given stroke (used by the Eraser tool).
- */
-export function hitTestStroke(
-  stroke: DrawingStroke,
-  point: DrawingPoint,
-  tolerance = 10,
+function segmentsIntersect(
+  a: DrawingPoint,
+  b: DrawingPoint,
+  c: DrawingPoint,
+  d: DrawingPoint,
 ): boolean {
+  const cross = (p: DrawingPoint, q: DrawingPoint, r: DrawingPoint) =>
+    (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x);
+  const d1 = cross(c, d, a);
+  const d2 = cross(c, d, b);
+  const d3 = cross(a, b, c);
+  const d4 = cross(a, b, d);
+  return ((d1 > 0 && d2 < 0) || (d1 < 0 && d2 > 0)) && ((d3 > 0 && d4 < 0) || (d3 < 0 && d4 > 0));
+}
+
+function segmentToSegmentDistance(
+  a: DrawingPoint,
+  b: DrawingPoint,
+  c: DrawingPoint,
+  d: DrawingPoint,
+): number {
+  if (segmentsIntersect(a, b, c, d)) return 0;
+  return Math.min(
+    pointToSegmentDistance(a, c, d),
+    pointToSegmentDistance(b, c, d),
+    pointToSegmentDistance(c, a, b),
+    pointToSegmentDistance(d, a, b),
+  );
+}
+
+function getStrokeHitSegments(stroke: DrawingStroke): Array<[DrawingPoint, DrawingPoint]> {
   const pts = stroke.points;
-  if (pts.length === 0) return false;
-
-  const threshold = Math.max(tolerance, stroke.width * 1.5);
-
+  if (pts.length === 0) return [];
   if (stroke.tool === 'rect' && pts.length >= 2) {
     const start = pts[0];
     const end = pts[pts.length - 1];
@@ -208,29 +228,59 @@ export function hitTestStroke(
     const maxX = Math.max(start.x, end.x);
     const minY = Math.min(start.y, end.y);
     const maxY = Math.max(start.y, end.y);
-    const edges: Array<[DrawingPoint, DrawingPoint]> = [
+    return [
       [{ x: minX, y: minY }, { x: maxX, y: minY }],
       [{ x: maxX, y: minY }, { x: maxX, y: maxY }],
       [{ x: maxX, y: maxY }, { x: minX, y: maxY }],
       [{ x: minX, y: maxY }, { x: minX, y: minY }],
     ];
-    return edges.some(([a, b]) => pointToSegmentDistance(point, a, b) <= threshold);
   }
-
   if (stroke.tool === 'arrow' && pts.length >= 2) {
-    return pointToSegmentDistance(point, pts[0], pts[pts.length - 1]) <= threshold;
+    return [[pts[0], pts[pts.length - 1]]];
   }
-
   if (pts.length === 1) {
-    return Math.hypot(point.x - pts[0].x, point.y - pts[0].y) <= threshold;
+    return [[pts[0], pts[0]]];
   }
-
+  const segments: Array<[DrawingPoint, DrawingPoint]> = [];
   for (let i = 0; i < pts.length - 1; i++) {
-    if (pointToSegmentDistance(point, pts[i], pts[i + 1]) <= threshold) {
-      return true;
-    }
+    segments.push([pts[i], pts[i + 1]]);
   }
-  return false;
+  return segments;
+}
+
+function getStrokeHitThreshold(stroke: DrawingStroke, tolerance: number): number {
+  const visualRadius = stroke.tool === 'highlighter' ? stroke.width * 2.5 : stroke.width * 1.5;
+  return Math.max(tolerance, visualRadius);
+}
+
+/**
+ * Hit-tests whether a point `(x, y)` intersects a given stroke (used by the Eraser tool).
+ */
+export function hitTestStroke(
+  stroke: DrawingStroke,
+  point: DrawingPoint,
+  tolerance = 14,
+): boolean {
+  const segments = getStrokeHitSegments(stroke);
+  if (segments.length === 0) return false;
+  const threshold = getStrokeHitThreshold(stroke, tolerance);
+  return segments.some(([a, b]) => pointToSegmentDistance(point, a, b) <= threshold);
+}
+
+/**
+ * Hit-tests whether a drag swipe from `from` to `to` intersects a stroke so fast
+ * eraser movements never skip over thin strokes.
+ */
+export function hitTestStrokeSegment(
+  stroke: DrawingStroke,
+  from: DrawingPoint,
+  to: DrawingPoint,
+  tolerance = 14,
+): boolean {
+  const segments = getStrokeHitSegments(stroke);
+  if (segments.length === 0) return false;
+  const threshold = getStrokeHitThreshold(stroke, tolerance);
+  return segments.some(([a, b]) => segmentToSegmentDistance(from, to, a, b) <= threshold);
 }
 
 export interface CompactDrawingDraft {
