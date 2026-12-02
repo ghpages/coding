@@ -1,28 +1,38 @@
 import { useEffect, useState } from 'react';
 import {
+  Check,
   Copy,
   Eye,
   FolderClock,
   KeyRound,
   Link2,
+  Loader2,
   Lock,
+  Network,
   Pencil,
+  Radio,
   ShieldCheck,
   Trash2,
+  Unplug,
+  Wifi,
 } from 'lucide-react';
 import { ApprovalActions } from '@/components/ApprovalActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { copyText } from '@/lib/clipboard';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
   AccessMode,
+  ActiveSyncTransport,
   ApprovedMember,
   GuestRole,
   JoinRequest,
+  ManualP2pStatus,
   ParticipantRole,
   PeerUser,
   SessionRecord,
+  SyncTransportMode,
 } from '@/types';
 
 const VIM_EX_COMMANDS: Array<{ cmd: string; desc: string }> = [
@@ -45,6 +55,13 @@ interface RoomAccessTabProps {
   userName: string;
   peers: PeerUser[];
   accessMode: AccessMode;
+  syncMode: SyncTransportMode;
+  activeSyncTransport: ActiveSyncTransport;
+  manualP2pStatus: ManualP2pStatus;
+  manualP2pOfferUrl: string | null;
+  manualP2pOfferCode: string | null;
+  manualP2pAnswerCode: string | null;
+  manualP2pError: string | null;
   role: ParticipantRole;
   pendingRequests: JoinRequest[];
   approvedMembers: ApprovedMember[];
@@ -53,6 +70,11 @@ interface RoomAccessTabProps {
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
+  onChangeSyncMode: (mode: SyncTransportMode) => void;
+  onCreateManualP2pOffer: () => Promise<void>;
+  onAcceptManualP2pOffer: (rawOffer: string) => Promise<void>;
+  onAcceptManualP2pAnswer: (rawAnswer: string) => Promise<void>;
+  onDisconnectManualP2p: () => void;
   onApproveRequest: (guestId: string, role: GuestRole) => void;
   onDenyRequest: (guestId: string) => void;
   onUpdateMemberRole: (guestId: string, role: GuestRole) => void;
@@ -77,6 +99,13 @@ export function RoomAccessTab({
   userName,
   peers,
   accessMode,
+  syncMode,
+  activeSyncTransport,
+  manualP2pStatus,
+  manualP2pOfferUrl,
+  manualP2pOfferCode,
+  manualP2pAnswerCode,
+  manualP2pError,
   role,
   pendingRequests,
   approvedMembers,
@@ -85,6 +114,11 @@ export function RoomAccessTab({
   onCopySnapshotLink,
   onRenameUser,
   onChangeAccessMode,
+  onChangeSyncMode,
+  onCreateManualP2pOffer,
+  onAcceptManualP2pOffer,
+  onAcceptManualP2pAnswer,
+  onDisconnectManualP2p,
   onApproveRequest,
   onDenyRequest,
   onUpdateMemberRole,
@@ -98,6 +132,23 @@ export function RoomAccessTab({
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [showManualP2p, setShowManualP2p] = useState(false);
+  const [remoteSignalInput, setRemoteSignalInput] = useState('');
+  const [copiedManualField, setCopiedManualField] = useState<'url' | 'offer' | 'answer' | null>(null);
+
+  useEffect(() => {
+    if (manualP2pStatus !== 'idle') {
+      setShowManualP2p(true);
+    }
+  }, [manualP2pStatus]);
+
+  const copyManualText = async (field: 'url' | 'offer' | 'answer', text: string) => {
+    const ok = await copyText(text);
+    if (ok) {
+      setCopiedManualField(field);
+      window.setTimeout(() => setCopiedManualField(null), 1600);
+    }
+  };
 
   useEffect(() => {
     setNameInput(userName);
@@ -196,9 +247,283 @@ export function RoomAccessTab({
           ) : (
             <p className="text-[12px] leading-relaxed text-[var(--fg-muted)] m-0">
               All edits, cursors, and shared outputs are end-to-end encrypted with AES-256-GCM
-              before reaching the public MQTT WebSocket relay.
+              before leaving your browser.
             </p>
           )}
+
+          {/* Sync Transport Mode (Default: P2P WebRTC with automatic MQTT fallback) */}
+          <div className="space-y-2 pt-2 border-t border-[var(--border-muted)]">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[12px] font-medium text-[var(--fg-muted)] m-0">
+                Sync transport mode
+              </p>
+              <Badge
+                variant={
+                  syncMode === 'p2p' && activeSyncTransport === 'mqtt'
+                    ? 'attention'
+                    : syncMode === 'p2p'
+                      ? 'done'
+                      : 'default'
+                }
+                className="font-mono text-[10.5px]"
+              >
+                {syncMode === 'mqtt'
+                  ? 'MQTT · WSS'
+                  : activeSyncTransport === 'mqtt'
+                    ? 'MQTT fallback'
+                    : activeSyncTransport === 'p2p+mqtt'
+                      ? 'P2P + MQTT'
+                      : 'Trystero · Nostr'}
+              </Badge>
+            </div>
+            <div
+              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              role="radiogroup"
+              aria-label="Sync transport mode"
+            >
+              <button
+                type="button"
+                role="radio"
+                aria-checked={syncMode === 'p2p'}
+                onClick={() => onChangeSyncMode('p2p')}
+                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  syncMode === 'p2p'
+                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
+                  <span>P2P WebRTC</span>
+                </span>
+                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                  Default. Trystero (Nostr) direct WebRTC mesh, automatically falls back to MQTT if
+                  blocked.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={syncMode === 'mqtt'}
+                onClick={() => onChangeSyncMode('mqtt')}
+                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  syncMode === 'mqtt'
+                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <Wifi className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                  <span>MQTT Relay</span>
+                </span>
+                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                  Force TLS WebSocket relay only (EMQX / Mosquitto). Skips WebRTC &amp; Nostr.
+                </span>
+              </button>
+            </div>
+
+            {/* 1-on-1 Direct P2P via Compressed URL Hash Fallback (zero relay) */}
+            <div className="rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-canvas-subtle)] p-2.5 space-y-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Radio
+                    className={`h-3.5 w-3.5 shrink-0 ${
+                      manualP2pStatus === 'connected'
+                        ? 'text-[var(--success-fg)]'
+                        : 'text-[var(--fg-muted)]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="text-[12px] font-semibold text-[var(--fg-default)]">
+                    1-on-1 Direct P2P Fallback (URL Hash)
+                  </span>
+                  {manualP2pStatus === 'connected' && (
+                    <Badge variant="success" className="text-[10.5px]">
+                      Connected
+                    </Badge>
+                  )}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  className="h-[24px] px-2 text-[11.5px]"
+                  onClick={() => setShowManualP2p((v) => !v)}
+                >
+                  {showManualP2p ? 'Hide' : 'Configure'}
+                </Button>
+              </div>
+
+              {showManualP2p && (
+                <div className="space-y-2.5 pt-1 border-t border-[var(--border-muted)] text-[12px]">
+                  <p className="m-0 text-[11.5px] leading-relaxed text-[var(--fg-muted)]">
+                    Zero-relay 1-on-1 WebRTC handshake via compressed{' '}
+                    <code className="font-mono">#p2p=...</code> URL hash. Works even on offline LANs
+                    when public MQTT &amp; Nostr relays are unreachable.
+                  </p>
+
+                  {manualP2pStatus === 'connected' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--success-muted)] bg-[var(--success-subtle)] px-2.5 py-2">
+                      <span className="text-[12px] text-[var(--success-fg)] font-medium">
+                        Direct WebRTC DataChannel active (E2EE, zero relay).
+                      </span>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        className="h-[24px] text-[11.5px]"
+                        onClick={onDisconnectManualP2p}
+                      >
+                        <Unplug className="h-3.5 w-3.5" aria-hidden="true" />
+                        <span>Disconnect</span>
+                      </Button>
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <Button
+                          variant="default"
+                          size="sm"
+                          disabled={
+                            manualP2pStatus === 'creating-offer' ||
+                            manualP2pStatus === 'creating-answer'
+                          }
+                          onClick={() => void onCreateManualP2pOffer()}
+                        >
+                          {manualP2pStatus === 'creating-offer' ? (
+                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                          ) : (
+                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                          )}
+                          <span>Create Offer Link</span>
+                        </Button>
+                        {(manualP2pOfferCode || manualP2pAnswerCode) && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            onClick={onDisconnectManualP2p}
+                          >
+                            Reset
+                          </Button>
+                        )}
+                      </div>
+
+                      {manualP2pOfferUrl && manualP2pOfferCode && (
+                        <div className="space-y-1.5 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] p-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[11.5px] font-medium text-[var(--fg-default)]">
+                              1. Share Offer with your peer:
+                            </span>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                variant="accent"
+                                size="sm"
+                                className="h-[24px] px-2 text-[11px]"
+                                onClick={() => void copyManualText('url', manualP2pOfferUrl)}
+                              >
+                                {copiedManualField === 'url' ? (
+                                  <Check className="h-3 w-3" aria-hidden="true" />
+                                ) : (
+                                  <Copy className="h-3 w-3" aria-hidden="true" />
+                                )}
+                                <span>
+                                  {copiedManualField === 'url' ? 'Copied URL' : 'Copy Offer URL'}
+                                </span>
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="sm"
+                                className="h-[24px] px-2 text-[11px]"
+                                onClick={() => void copyManualText('offer', manualP2pOfferCode)}
+                              >
+                                {copiedManualField === 'offer' ? 'Copied' : 'Copy Code'}
+                              </Button>
+                            </div>
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--fg-muted)] truncate">
+                            {manualP2pOfferUrl}
+                          </div>
+                        </div>
+                      )}
+
+                      {manualP2pAnswerCode && (
+                        <div className="space-y-1.5 rounded-[6px] border border-[var(--accent-muted)] bg-[var(--accent-subtle)] p-2">
+                          <div className="flex flex-wrap items-center justify-between gap-1.5">
+                            <span className="text-[11.5px] font-medium text-[var(--fg-default)]">
+                              Send this Answer Code back to the Host:
+                            </span>
+                            <Button
+                              variant="accent"
+                              size="sm"
+                              className="h-[24px] px-2 text-[11px]"
+                              onClick={() => void copyManualText('answer', manualP2pAnswerCode)}
+                            >
+                              {copiedManualField === 'answer' ? (
+                                <Check className="h-3 w-3" aria-hidden="true" />
+                              ) : (
+                                <Copy className="h-3 w-3" aria-hidden="true" />
+                              )}
+                              <span>
+                                {copiedManualField === 'answer' ? 'Copied' : 'Copy Answer Code'}
+                              </span>
+                            </Button>
+                          </div>
+                          <div className="text-[11px] font-mono text-[var(--fg-muted)] truncate">
+                            {manualP2pAnswerCode}
+                          </div>
+                        </div>
+                      )}
+
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          const trimmed = remoteSignalInput.trim();
+                          if (!trimmed) return;
+                          if (manualP2pStatus === 'awaiting-answer') {
+                            void onAcceptManualP2pAnswer(trimmed);
+                          } else {
+                            void onAcceptManualP2pOffer(trimmed);
+                          }
+                          setRemoteSignalInput('');
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <Input
+                          value={remoteSignalInput}
+                          onChange={(e) => setRemoteSignalInput(e.target.value)}
+                          placeholder={
+                            manualP2pStatus === 'awaiting-answer'
+                              ? '2. Paste Peer Answer code…'
+                              : 'Or paste Host Offer URL / code…'
+                          }
+                          aria-label={
+                            manualP2pStatus === 'awaiting-answer'
+                              ? 'Paste Peer Answer code'
+                              : 'Paste Host Offer URL or code'
+                          }
+                          className="h-[28px] flex-1 font-mono text-[11.5px]"
+                        />
+                        <Button
+                          type="submit"
+                          variant="default"
+                          size="sm"
+                          disabled={!remoteSignalInput.trim()}
+                          className="h-[28px]"
+                        >
+                          {manualP2pStatus === 'awaiting-answer' ? 'Connect' : 'Accept Offer'}
+                        </Button>
+                      </form>
+
+                      {manualP2pError && (
+                        <p className="m-0 text-[11.5px] text-[var(--danger-fg)]" role="alert">
+                          {manualP2pError}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
 
           {/* Pending Approval Requests (Host only) */}
           {role === 'host' && pendingRequests.length > 0 && (

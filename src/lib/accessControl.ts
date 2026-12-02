@@ -20,8 +20,14 @@ import {
   type WrappedSecret,
 } from './crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
-import { MqttRelayTransport } from './mqttTransport';
-import type { AccessMode, ApprovedMember, GuestRole, JoinRequest } from '@/types';
+import { createRelayTransport, type RelayTransport } from './relayTransport';
+import type {
+  AccessMode,
+  ApprovedMember,
+  GuestRole,
+  JoinRequest,
+  SyncTransportMode,
+} from '@/types';
 
 const HOST_STORAGE_PREFIX = 'coding-pages:host:';
 const MAX_PENDING_REQUESTS = 25;
@@ -472,6 +478,7 @@ export interface AccessControllerOptions {
   pinnedHostFingerprint?: string | null;
   initialApprovedMembers?: ApprovedMember[];
   enableNetwork?: boolean;
+  syncMode?: SyncTransportMode;
   onHostReady?: (keyPair: HostSigningKeyPair) => void;
   onSasCodeReady?: (sasCode: string) => void;
   onPendingChange?: (requests: JoinRequest[]) => void;
@@ -494,7 +501,10 @@ export class AccessController {
   private readonly senderId: number;
   private userName: string;
   private readonly userColor: string;
-  private relay: MqttRelayTransport | null = null;
+  private readonly networkEnabled: boolean;
+  private syncMode: SyncTransportMode;
+  private opaqueControlTopic: string | null = null;
+  private relay: RelayTransport | null = null;
   private channel: BroadcastChannel | null = null;
   private destroyed = false;
 
@@ -530,6 +540,8 @@ export class AccessController {
     this.guestId = options.guestId ?? `g-${randomId(9)}`;
     this.userName = sanitizeDisplayName(options.userName);
     this.userColor = sanitizeHexColor(options.userColor);
+    this.networkEnabled = options.enableNetwork !== false;
+    this.syncMode = options.syncMode ?? 'p2p';
     this.senderId = (randomUint32() % 0x7ffffffe) + 1;
     this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
     this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
@@ -572,14 +584,18 @@ export class AccessController {
     if (this.destroyed) return;
 
     if (enableNetwork) {
-      // Derive an opaque SHA-256 control topic from the high-entropy roomId so:
-      // 1) Public MQTT wildcard subscribers cannot enumerate plaintext room IDs, AND
-      // 2) Guests arriving via stripped URLs (?room=... without #h=) or bare ?room=...
-      //    can still reach the host to request approval (while #h= guests still enforce
-      //    strict ECDSA host-key pinning + SAS code verification).
       const opaqueTopic = await deriveOpaqueTopic('ctrl', this.roomId, 'v1-ctrl');
       if (this.destroyed) return;
-      this.setupMqttRelay(opaqueTopic);
+      this.opaqueControlTopic = opaqueTopic;
+      this.setupNetworkRelay(opaqueTopic);
+    }
+  }
+
+  setSyncMode(mode: SyncTransportMode): void {
+    if (this.destroyed || this.syncMode === mode) return;
+    this.syncMode = mode;
+    if (this.networkEnabled && this.opaqueControlTopic) {
+      this.setupNetworkRelay(this.opaqueControlTopic);
     }
   }
 
@@ -610,11 +626,21 @@ export class AccessController {
     }
   }
 
-  private setupMqttRelay(topic: string): void {
-    this.relay = new MqttRelayTransport({
+  private setupNetworkRelay(topic: string): void {
+    if (this.relay) {
+      this.relay.destroy();
+      this.relay = null;
+    }
+    this.relay = createRelayTransport({
+      mode: this.syncMode,
       topic,
       senderId: this.senderId,
       onConnected: () => {
+        if (!this.destroyed && !this.isHost && this.isWaiting) {
+          void this.publishKnock();
+        }
+      },
+      onPeerConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
           void this.publishKnock();
         }
@@ -1030,7 +1056,7 @@ export class AccessController {
 export async function broadcastRoomClosedForSavedRoom(
   roomId: string,
   record: HostRoomRecord,
-  options?: { enableNetwork?: boolean; timeoutMs?: number },
+  options?: { enableNetwork?: boolean; timeoutMs?: number; syncMode?: SyncTransportMode },
 ): Promise<void> {
   const signingPair =
     record.hostSigningPublicJwk && record.hostSigningPrivateJwk
@@ -1070,9 +1096,10 @@ export async function broadcastRoomClosedForSavedRoom(
 
   const topic = await deriveOpaqueTopic('ctrl', roomId, 'v1-ctrl');
   const senderId = (randomUint32() % 0x7ffffffe) + 1;
+  const mode = options?.syncMode ?? 'p2p';
   await new Promise<void>((resolve) => {
     let settled = false;
-    let relay: MqttRelayTransport | null = null;
+    let relay: RelayTransport | null = null;
     const finish = () => {
       if (settled) return;
       settled = true;
@@ -1081,10 +1108,17 @@ export async function broadcastRoomClosedForSavedRoom(
       resolve();
     };
     const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
-    relay = new MqttRelayTransport({
+    relay = createRelayTransport({
+      mode,
       topic,
       senderId,
       onConnected: () => {
+        relay?.publish(encoded);
+        if (mode === 'mqtt') {
+          setTimeout(finish, 120);
+        }
+      },
+      onPeerConnected: () => {
         relay?.publish(encoded);
         setTimeout(finish, 120);
       },

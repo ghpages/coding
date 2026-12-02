@@ -66,6 +66,16 @@ export function App() {
     showStatus,
   });
 
+  // If user opened a #p2p=<offer> link, open Room & Access tab immediately so they can copy their Answer code
+  useEffect(() => {
+    if (room.hasInitialManualOffer) {
+      setActiveRightTab('info');
+      if (typeof window !== 'undefined' && window.innerWidth < 640) {
+        setMobilePane('side');
+      }
+    }
+  }, [room.hasInitialManualOffer]);
+
   const isLockedOut = room.gateState !== 'granted';
 
   const runtime = useRuntimeExecution({
@@ -457,6 +467,13 @@ export function App() {
               userName={localUser.name}
               peers={room.peers}
               accessMode={room.accessMode}
+              syncMode={room.syncMode}
+              activeSyncTransport={room.activeSyncTransport}
+              manualP2pStatus={room.manualP2pStatus}
+              manualP2pOfferUrl={room.manualP2pOfferUrl}
+              manualP2pOfferCode={room.manualP2pOfferCode}
+              manualP2pAnswerCode={room.manualP2pAnswerCode}
+              manualP2pError={room.manualP2pError}
               role={room.role}
               pendingRequests={room.pendingRequests}
               approvedMembers={room.approvedMembers}
@@ -469,6 +486,11 @@ export function App() {
               onCopySnapshotLink={room.handleCopySnapshotLink}
               onRenameUser={room.handleRenameUser}
               onChangeAccessMode={room.handleChangeAccessMode}
+              onChangeSyncMode={room.handleChangeSyncMode}
+              onCreateManualP2pOffer={room.handleCreateManualP2pOffer}
+              onAcceptManualP2pOffer={room.handleAcceptManualP2pOffer}
+              onAcceptManualP2pAnswer={room.handleAcceptManualP2pAnswer}
+              onDisconnectManualP2p={room.handleDisconnectManualP2p}
               onApproveRequest={room.handleApproveRequest}
               onDenyRequest={room.handleDenyRequest}
               onUpdateMemberRole={room.handleUpdateMemberRole}
@@ -488,6 +510,9 @@ export function App() {
         <StatusBar
           vimMode={vimMode}
           syncState={room.syncState}
+          syncMode={room.syncMode}
+          activeSyncTransport={room.activeSyncTransport}
+          manualP2pStatus={room.manualP2pStatus}
           peerCount={Math.max(1, room.peers.length)}
           language={room.language}
           runtimeState={runtime.runtimeState}

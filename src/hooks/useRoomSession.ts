@@ -31,17 +31,24 @@ import {
   upsertSession,
 } from '@/lib/sessionStore';
 import {
+  ManualP2pTransport,
+  decodeManualP2pSignal,
+} from '@/lib/manualP2p';
+import {
   buildRoomUrl,
   buildSnapshotUrl,
   parseAccessModeFromSearch,
   parseHostFingerprintFromHash,
   parseKeyFromHash,
+  parseManualP2pFromHash,
   parseRoomFromSearch,
   parseSnapshotFromHash,
+  parseSyncModeFromSearch,
 } from '@/lib/snapshot';
 import type {
   AccessGateState,
   AccessMode,
+  ActiveSyncTransport,
   ApprovedMember,
   ConsoleEntry,
   DrawingStroke,
@@ -49,12 +56,14 @@ import type {
   GuestRole,
   JoinRequest,
   Language,
+  ManualP2pStatus,
   ParticipantRole,
   PeerUser,
   SessionRecord,
   SharedOutputMeta,
   SnapshotPayload,
   SyncState,
+  SyncTransportMode,
 } from '@/types';
 
 const STARTER_SET = new Set(Object.values(STARTER_CODE).map((s) => s.trim()));
@@ -66,11 +75,37 @@ interface InitialRoute {
   roomKeyB64: string | null;
   hostFingerprint: string | null;
   accessMode: AccessMode;
+  syncMode: SyncTransportMode;
   role: ParticipantRole;
   gateState: AccessGateState;
+  pendingManualOffer: string | null;
 }
 
 function resolveInitialRoute(): InitialRoute {
+  const urlSyncMode = parseSyncModeFromSearch(window.location.search);
+
+  // 0. 1-on-1 Direct P2P Offer link (#p2p=...)
+  const rawManualOffer = parseManualP2pFromHash(window.location.hash);
+  if (rawManualOffer) {
+    const decodedOffer = decodeManualP2pSignal(rawManualOffer);
+    if (decodedOffer && decodedOffer.type === 'offer') {
+      const savedHost = loadHostRoomRecord(decodedOffer.roomId);
+      const roomKeyB64 = decodedOffer.roomKeyB64 ?? savedHost?.roomKeyB64 ?? null;
+      return {
+        roomId: decodedOffer.roomId,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64,
+        hostFingerprint: savedHost?.hostFingerprint ?? null,
+        accessMode: 'e2ee-link',
+        syncMode: urlSyncMode,
+        role: savedHost ? 'host' : 'editor',
+        gateState: roomKeyB64 ? 'granted' : 'missing-key',
+        pendingManualOffer: rawManualOffer,
+      };
+    }
+  }
+
   // 1. Offline compressed snapshot (#s=...)
   const snapshot = parseSnapshotFromHash(window.location.hash);
   if (snapshot) {
@@ -84,8 +119,10 @@ function resolveInitialRoute(): InitialRoute {
       roomKeyB64,
       hostFingerprint: null,
       accessMode: 'approval',
+      syncMode: urlSyncMode,
       role: 'host',
       gateState: 'granted',
+      pendingManualOffer: null,
     };
   }
 
@@ -109,8 +146,10 @@ function resolveInitialRoute(): InitialRoute {
         roomKeyB64: savedHost.roomKeyB64,
         hostFingerprint: savedHost.hostFingerprint ?? null,
         accessMode: mode,
+        syncMode: urlSyncMode,
         role: 'host',
         gateState: 'granted',
+        pendingManualOffer: null,
       };
     }
 
@@ -122,8 +161,10 @@ function resolveInitialRoute(): InitialRoute {
         roomKeyB64: null,
         hostFingerprint: hashHostFp,
         accessMode: 'approval',
+        syncMode: urlSyncMode,
         role: 'viewer',
         gateState: 'waiting',
+        pendingManualOffer: null,
       };
     }
 
@@ -135,8 +176,10 @@ function resolveInitialRoute(): InitialRoute {
         roomKeyB64: hashKey,
         hostFingerprint: null,
         accessMode: 'e2ee-link',
+        syncMode: urlSyncMode,
         role: 'editor',
         gateState: 'granted',
+        pendingManualOffer: null,
       };
     }
 
@@ -148,8 +191,10 @@ function resolveInitialRoute(): InitialRoute {
       roomKeyB64: null,
       hostFingerprint: hashHostFp,
       accessMode: 'approval',
+      syncMode: urlSyncMode,
       role: 'viewer',
       gateState: 'missing-key',
+      pendingManualOffer: null,
     };
   }
 
@@ -160,6 +205,7 @@ function resolveInitialRoute(): InitialRoute {
   const nextUrl = buildRoomUrl(window.location.href, roomId, {
     keyB64: roomKeyB64,
     accessMode: 'approval',
+    syncMode: urlSyncMode,
   });
   window.history.replaceState(null, '', nextUrl);
   return {
@@ -169,8 +215,10 @@ function resolveInitialRoute(): InitialRoute {
     roomKeyB64,
     hostFingerprint: null,
     accessMode: 'approval',
+    syncMode: urlSyncMode,
     role: 'host',
     gateState: 'granted',
+    pendingManualOffer: null,
   };
 }
 
@@ -197,6 +245,17 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const [accessMode, setAccessMode] = useState<AccessMode>(
     () => initialRouteRef.current!.accessMode,
   );
+  const [syncMode, setSyncMode] = useState<SyncTransportMode>(
+    () => initialRouteRef.current!.syncMode,
+  );
+  const [activeSyncTransport, setActiveSyncTransport] = useState<ActiveSyncTransport>(() =>
+    initialRouteRef.current!.syncMode === 'mqtt' ? 'mqtt' : 'p2p',
+  );
+  const [manualP2pStatus, setManualP2pStatus] = useState<ManualP2pStatus>('idle');
+  const [manualP2pOfferUrl, setManualP2pOfferUrl] = useState<string | null>(null);
+  const [manualP2pOfferCode, setManualP2pOfferCode] = useState<string | null>(null);
+  const [manualP2pAnswerCode, setManualP2pAnswerCode] = useState<string | null>(null);
+  const [manualP2pError, setManualP2pError] = useState<string | null>(null);
   const [role, setRole] = useState<ParticipantRole>(() => initialRouteRef.current!.role);
   const [gateState, setGateState] = useState<AccessGateState>(
     () => initialRouteRef.current!.gateState,
@@ -233,6 +292,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
   const accessModeRef = useRef(accessMode);
   accessModeRef.current = accessMode;
+
+  const syncModeRef = useRef(syncMode);
+  syncModeRef.current = syncMode;
+
+  const manualP2pRef = useRef<ManualP2pTransport | null>(null);
+  const pendingManualOfferRef = useRef<string | null>(initialRouteRef.current.pendingManualOffer);
 
   const roleRef = useRef(role);
   roleRef.current = role;
@@ -277,6 +342,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         language: lang,
         preview: extractCodePreview(code),
         accessMode: accessModeRef.current,
+        syncMode: syncModeRef.current,
         role: roleRef.current,
         roomKeyB64: override?.keyB64 !== undefined ? override.keyB64 : roomKeyB64Ref.current,
         hostFingerprint:
@@ -334,8 +400,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       userName: localUserRef.current.name,
       userColor: localUserRef.current.color,
       requireEncryption: true,
+      syncMode: syncModeRef.current,
       onSyncStateChange: (state) => {
         if (active) setSyncState(state);
+      },
+      onActiveTransportChange: (activeTransport) => {
+        if (active) setActiveSyncTransport(activeTransport);
       },
       onPeersChange: (nextPeers) => {
         if (active) setPeers(nextPeers);
@@ -431,6 +501,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         isHost,
         userName: localUserRef.current.name,
         userColor: localUserRef.current.color,
+        syncMode: syncModeRef.current,
         hostSigningKeyPair: restoredSigningPair,
         pinnedHostFingerprint: initialHostFp,
         initialApprovedMembers: isHost ? savedHostRecord?.approvedMembers : undefined,
@@ -456,6 +527,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             const nextUrl = buildRoomUrl(window.location.href, roomId, {
               accessMode: 'approval',
               hostFingerprint: keyPair.fingerprint,
+              syncMode: syncModeRef.current,
             });
             window.history.replaceState(null, '', nextUrl);
           }
@@ -634,6 +706,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       historyTrackerRef.current = null;
       ctrl?.destroy();
       accessCtrlRef.current = null;
+      manualP2pRef.current?.destroy();
+      manualP2pRef.current = null;
       nextSession.destroy();
     };
   }, [roomId, persistCurrentSessionMeta, persistHostRecord, refreshPastSessions, showStatus]);
@@ -665,6 +739,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       keyB64: roomKeyB64Ref.current,
       hostFingerprint: hostFingerprintRef.current,
       accessMode: accessModeRef.current,
+      syncMode: syncModeRef.current,
     });
     window.history.replaceState(null, '', url);
     setSnapshotBanner(false);
@@ -672,8 +747,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     showStatus(
       ok
         ? accessModeRef.current === 'approval'
-          ? 'Signed invite link copied (host approval required)'
-          : 'Encrypted room link copied (#k=...)'
+          ? `Signed invite link copied (${syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT'})`
+          : `Encrypted room link copied (${syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT'})`
         : 'Failed to copy room link',
     );
     return ok;
@@ -714,8 +789,17 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     const nextUrl = buildRoomUrl(window.location.href, nextRoom, {
       keyB64: nextKey,
       accessMode: 'approval',
+      syncMode: syncModeRef.current,
     });
     window.history.pushState(null, '', nextUrl);
+
+    manualP2pRef.current?.destroy();
+    manualP2pRef.current = null;
+    setManualP2pStatus('idle');
+    setManualP2pOfferUrl(null);
+    setManualP2pOfferCode(null);
+    setManualP2pAnswerCode(null);
+    setManualP2pError(null);
 
     setRoomKeyB64(nextKey);
     setHostFingerprint(null);
@@ -740,6 +824,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       const nextRole: ParticipantRole = savedHost ? 'host' : target.role;
       const nextKey = savedHost?.roomKeyB64 ?? target.roomKeyB64;
       const nextMode: AccessMode = savedHost?.accessMode ?? target.accessMode;
+      const nextSyncMode: SyncTransportMode = target.syncMode ?? syncModeRef.current;
       const nextHostFp = savedHost?.hostFingerprint ?? target.hostFingerprint;
       const nextGate: AccessGateState = nextKey
         ? 'granted'
@@ -751,6 +836,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       roomKeyB64Ref.current = nextKey;
       hostFingerprintRef.current = nextHostFp;
       accessModeRef.current = nextMode;
+      syncModeRef.current = nextSyncMode;
       roleRef.current = nextRole;
       gateStateRef.current = nextGate;
 
@@ -759,13 +845,23 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           keyB64: nextKey,
           hostFingerprint: nextHostFp,
           accessMode: nextMode,
+          syncMode: nextSyncMode,
         });
         window.history.pushState(null, '', nextUrl);
       }
 
+      manualP2pRef.current?.destroy();
+      manualP2pRef.current = null;
+      setManualP2pStatus('idle');
+      setManualP2pOfferUrl(null);
+      setManualP2pOfferCode(null);
+      setManualP2pAnswerCode(null);
+      setManualP2pError(null);
+
       setRoomKeyB64(nextKey);
       setHostFingerprint(nextHostFp);
       setAccessMode(nextMode);
+      setSyncMode(nextSyncMode);
       setRole(nextRole);
       setGateState(nextGate);
       setLanguage(target.language);
@@ -1021,6 +1117,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         keyB64: activeKeyB64,
         hostFingerprint: hostFingerprintRef.current,
         accessMode: nextMode,
+        syncMode: syncModeRef.current,
       });
       window.history.replaceState(null, '', nextUrl);
       void persistCurrentSessionMeta({ keyB64: activeKeyB64 });
@@ -1033,6 +1130,173 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     },
     [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
   );
+
+  const handleChangeSyncMode = useCallback(
+    (nextMode: SyncTransportMode) => {
+      if (nextMode === syncModeRef.current) return;
+      syncModeRef.current = nextMode;
+      setSyncMode(nextMode);
+      sessionRef.current?.setSyncMode(nextMode);
+      accessCtrlRef.current?.setSyncMode(nextMode);
+
+      const nextUrl = buildRoomUrl(window.location.href, roomId, {
+        keyB64: roomKeyB64Ref.current,
+        hostFingerprint: hostFingerprintRef.current,
+        accessMode: accessModeRef.current,
+        syncMode: nextMode,
+      });
+      window.history.replaceState(null, '', nextUrl);
+      void persistCurrentSessionMeta();
+      showStatus(
+        nextMode === 'p2p'
+          ? 'Switched to P2P WebRTC (auto MQTT fallback)'
+          : 'Switched to MQTT Relay (WSS)',
+      );
+    },
+    [persistCurrentSessionMeta, roomId, showStatus],
+  );
+
+  // --- 1-on-1 Direct WebRTC via URL Hash Fallback (zero relay) ---
+
+  const handleDisconnectManualP2p = useCallback(() => {
+    manualP2pRef.current?.destroy();
+    manualP2pRef.current = null;
+    sessionRef.current?.attachDirectTransport(null);
+    setManualP2pStatus('idle');
+    setManualP2pOfferUrl(null);
+    setManualP2pOfferCode(null);
+    setManualP2pAnswerCode(null);
+    setManualP2pError(null);
+  }, []);
+
+  const handleCreateManualP2pOffer = useCallback(async () => {
+    const activeSession = sessionRef.current;
+    if (!activeSession) return;
+
+    manualP2pRef.current?.destroy();
+    manualP2pRef.current = null;
+    setManualP2pError(null);
+    setManualP2pAnswerCode(null);
+    setManualP2pStatus('creating-offer');
+
+    const link = new ManualP2pTransport({
+      senderId: activeSession.doc.clientID,
+      onOpen: () => {
+        setManualP2pStatus('connected');
+        sessionRef.current?.attachDirectTransport(link);
+        showStatus('1-on-1 Direct WebRTC connected (zero relay)');
+      },
+      onClose: () => {
+        if (manualP2pRef.current === link) {
+          sessionRef.current?.attachDirectTransport(null);
+          setManualP2pStatus('idle');
+          showStatus('Direct WebRTC peer disconnected');
+        }
+      },
+      onMessage: (payload) => {
+        sessionRef.current?.handleDirectWire(payload);
+      },
+    });
+    manualP2pRef.current = link;
+
+    try {
+      const { offerCode, offerUrl } = await link.createOffer(
+        roomId,
+        window.location.href,
+        roomKeyB64Ref.current,
+      );
+      setManualP2pOfferCode(offerCode);
+      setManualP2pOfferUrl(offerUrl);
+      setManualP2pStatus('awaiting-answer');
+      showStatus('Direct P2P Offer ready — share URL or code with peer');
+    } catch (err) {
+      link.destroy();
+      manualP2pRef.current = null;
+      setManualP2pStatus('error');
+      setManualP2pError(err instanceof Error ? err.message : 'Failed to create P2P offer.');
+    }
+  }, [roomId, showStatus]);
+
+  const handleAcceptManualP2pAnswer = useCallback(
+    async (rawAnswer: string) => {
+      const link = manualP2pRef.current;
+      if (!link) {
+        setManualP2pError('Create an Offer first.');
+        return;
+      }
+      setManualP2pError(null);
+      try {
+        await link.acceptAnswer(rawAnswer);
+        showStatus('Answer accepted — establishing direct WebRTC channel…');
+      } catch (err) {
+        setManualP2pError(err instanceof Error ? err.message : 'Failed to accept P2P answer.');
+      }
+    },
+    [showStatus],
+  );
+
+  const handleAcceptManualP2pOffer = useCallback(
+    async (rawOffer: string) => {
+      const activeSession = sessionRef.current;
+      if (!activeSession) return;
+
+      manualP2pRef.current?.destroy();
+      manualP2pRef.current = null;
+      setManualP2pError(null);
+      setManualP2pOfferUrl(null);
+      setManualP2pOfferCode(null);
+      setManualP2pStatus('creating-answer');
+
+      const link = new ManualP2pTransport({
+        senderId: activeSession.doc.clientID,
+        onOpen: () => {
+          setManualP2pStatus('connected');
+          sessionRef.current?.attachDirectTransport(link);
+          showStatus('1-on-1 Direct WebRTC connected (zero relay)');
+        },
+        onClose: () => {
+          if (manualP2pRef.current === link) {
+            sessionRef.current?.attachDirectTransport(null);
+            setManualP2pStatus('idle');
+            showStatus('Direct WebRTC peer disconnected');
+          }
+        },
+        onMessage: (payload) => {
+          sessionRef.current?.handleDirectWire(payload);
+        },
+      });
+      manualP2pRef.current = link;
+
+      try {
+        const { answerCode, roomKeyB64: offerKey } = await link.acceptOfferAndCreateAnswer(rawOffer);
+        if (offerKey && !roomKeyB64Ref.current) {
+          roomKeyB64Ref.current = offerKey;
+          setRoomKeyB64(offerKey);
+          const cryptoKey = await importRoomKey(offerKey);
+          if (cryptoKey) {
+            sessionRef.current?.setRoomKey(cryptoKey, offerKey);
+          }
+        }
+        setManualP2pAnswerCode(answerCode);
+        setManualP2pStatus('awaiting-host');
+        showStatus('Answer code ready — send back to Host to connect');
+      } catch (err) {
+        link.destroy();
+        manualP2pRef.current = null;
+        setManualP2pStatus('error');
+        setManualP2pError(err instanceof Error ? err.message : 'Invalid P2P offer.');
+      }
+    },
+    [showStatus],
+  );
+
+  // Auto-process an incoming #p2p=<offer> URL hash once the room session is ready
+  useEffect(() => {
+    const rawOffer = pendingManualOfferRef.current;
+    if (!rawOffer || !session) return;
+    pendingManualOfferRef.current = null;
+    void handleAcceptManualP2pOffer(rawOffer);
+  }, [handleAcceptManualP2pOffer, session]);
 
   const handleApproveRequest = useCallback(
     (guestId: string, guestRole: GuestRole) => {
@@ -1077,6 +1341,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         keyB64: rotatedKey,
         hostFingerprint: hostFingerprintRef.current,
         accessMode: accessModeRef.current,
+        syncMode: syncModeRef.current,
       });
       window.history.replaceState(null, '', nextUrl);
 
@@ -1116,6 +1381,14 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     session,
     sessionRef,
     accessMode,
+    syncMode,
+    activeSyncTransport,
+    manualP2pStatus,
+    manualP2pOfferUrl,
+    manualP2pOfferCode,
+    manualP2pAnswerCode,
+    manualP2pError,
+    hasInitialManualOffer: Boolean(initialRouteRef.current?.pendingManualOffer),
     role,
     roleRef,
     gateState,
@@ -1156,6 +1429,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleRestoreRevision,
     handleApplyAiCode,
     handleChangeAccessMode,
+    handleChangeSyncMode,
+    handleCreateManualP2pOffer,
+    handleAcceptManualP2pOffer,
+    handleAcceptManualP2pAnswer,
+    handleDisconnectManualP2p,
     handleApproveRequest,
     handleDenyRequest,
     handleUpdateMemberRole,

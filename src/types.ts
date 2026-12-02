@@ -45,6 +45,19 @@ export interface PeerUser {
 
 export type SyncState = 'connecting' | 'local' | 'connected' | 'offline';
 
+export type SyncTransportMode = 'p2p' | 'mqtt';
+
+export type ActiveSyncTransport = 'p2p' | 'mqtt' | 'p2p+mqtt';
+
+export type ManualP2pStatus =
+  | 'idle'
+  | 'creating-offer'
+  | 'awaiting-answer'
+  | 'creating-answer'
+  | 'awaiting-host'
+  | 'connected'
+  | 'error';
+
 export type RuntimeState = 'idle' | 'loading' | 'ready' | 'running' | 'error';
 
 export type RightPanelTab = 'output' | 'ai' | 'history' | 'info';
@@ -99,6 +112,7 @@ export interface SessionRecord {
   language: Language;
   preview: string;
   accessMode: AccessMode;
+  syncMode?: SyncTransportMode;
   role: ParticipantRole;
   roomKeyB64: string | null;
   hostFingerprint: string | null;

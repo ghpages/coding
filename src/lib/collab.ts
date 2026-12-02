@@ -17,8 +17,9 @@ import {
   encodeCompactDrawingDraft,
   sanitizeDrawingStroke,
 } from './drawing';
-import { MqttRelayTransport } from './mqttTransport';
+import { createRelayTransport, type RelayTransport } from './relayTransport';
 import type {
+  ActiveSyncTransport,
   ConsoleEntry,
   ConsoleLevel,
   DrawingStroke,
@@ -27,6 +28,7 @@ import type {
   SharedOutputMeta,
   SharedOutputSnapshot,
   SyncState,
+  SyncTransportMode,
 } from '../types';
 
 export const MSG_SYNC = 0;
@@ -259,7 +261,9 @@ export interface CollabSessionOptions {
   roomKeyB64?: string | null;
   requireEncryption?: boolean;
   enableNetwork?: boolean;
+  syncMode?: SyncTransportMode;
   onSyncStateChange?: (state: SyncState) => void;
+  onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
   onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
@@ -282,11 +286,14 @@ export class CollabSession {
   private roomKeyB64: string | null;
   private readonly requireEncryption: boolean;
   private readonly networkEnabled: boolean;
+  private syncMode: SyncTransportMode;
   private indexeddb: IndexeddbPersistence | null = null;
   private channel: BroadcastChannel | null = null;
-  private relay: MqttRelayTransport | null = null;
+  private relay: RelayTransport | null = null;
   private relayTopic: string | null = null;
+  private relayMode: SyncTransportMode | null = null;
   private relayConnected = false;
+  private directTransport: RelayTransport | null = null;
   private peerLastSeen = new Map<number, number>();
   private seenIvs = new Set<string>();
   private lastQueryReplyAt = 0;
@@ -297,6 +304,7 @@ export class CollabSession {
   private destroyed = false;
 
   private readonly onSyncStateChange?: (state: SyncState) => void;
+  private readonly onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
   private readonly onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
@@ -308,7 +316,9 @@ export class CollabSession {
     this.roomKeyB64 = options.roomKeyB64 ?? null;
     this.requireEncryption = options.requireEncryption ?? true;
     this.networkEnabled = options.enableNetwork !== false;
+    this.syncMode = options.syncMode ?? 'p2p';
     this.onSyncStateChange = options.onSyncStateChange;
+    this.onActiveTransportChange = options.onActiveTransportChange;
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
     this.onOutputChange = options.onOutputChange;
@@ -493,7 +503,12 @@ export class CollabSession {
         this.relay.destroy();
         this.relay = null;
         this.relayTopic = null;
+        this.relayMode = null;
         this.relayConnected = false;
+      }
+      if (this.directTransport) {
+        this.directTransport.destroy();
+        this.directTransport = null;
       }
       const remoteIds = Array.from(this.peerLastSeen.keys());
       if (remoteIds.length > 0) {
@@ -501,6 +516,34 @@ export class CollabSession {
       }
       this.updateSyncState();
     }
+  }
+
+  setSyncMode(mode: SyncTransportMode): void {
+    if (this.destroyed || this.syncMode === mode) return;
+    this.syncMode = mode;
+    if (this.networkEnabled && this.canTransmit()) {
+      void this.ensureMqttRelay();
+    }
+  }
+
+  attachDirectTransport(transport: RelayTransport | null): void {
+    if (this.destroyed) {
+      transport?.destroy();
+      return;
+    }
+    if (this.directTransport && this.directTransport !== transport) {
+      this.directTransport.destroy();
+    }
+    this.directTransport = transport;
+    this.updateSyncState();
+    if (transport?.isConnected && this.canTransmit()) {
+      this.initiateHandshake();
+    }
+  }
+
+  handleDirectWire(payload: Uint8Array): void {
+    if (this.destroyed) return;
+    void this.handleIncomingWire(payload, 'direct');
   }
 
   private async encodeWire(plaintext: Uint8Array): Promise<Uint8Array | null> {
@@ -562,7 +605,7 @@ export class CollabSession {
     const nextTopic = await deriveOpaqueTopic('room', this.roomId, secret);
     if (this.destroyed) return;
 
-    if (this.relay && this.relayTopic === nextTopic) {
+    if (this.relay && this.relayTopic === nextTopic && this.relayMode === this.syncMode) {
       return;
     }
 
@@ -573,14 +616,16 @@ export class CollabSession {
     }
 
     this.relayTopic = nextTopic;
+    this.relayMode = this.syncMode;
 
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      this.onSyncStateChange?.('offline');
+      this.onSyncStateChange?.(this.directTransport?.isConnected ? 'connected' : 'offline');
     } else {
       this.onSyncStateChange?.('connecting');
     }
 
-    this.relay = new MqttRelayTransport({
+    this.relay = createRelayTransport({
+      mode: this.syncMode,
       topic: nextTopic,
       senderId: this.doc.clientID,
       onConnected: () => {
@@ -602,6 +647,15 @@ export class CollabSession {
           }, 1200);
         }
       },
+      onPeerConnected: () => {
+        if (this.destroyed || !this.canTransmit()) return;
+        this.initiateHandshake();
+      },
+      onTransportChange: (active) => {
+        if (!this.destroyed) {
+          this.onActiveTransportChange?.(active);
+        }
+      },
       onDisconnected: () => {
         if (this.destroyed) return;
         this.relayConnected = false;
@@ -616,7 +670,7 @@ export class CollabSession {
 
   private async handleIncomingWire(
     wire: Uint8Array,
-    source: 'channel' | 'relay',
+    source: 'channel' | 'relay' | 'direct',
   ): Promise<void> {
     if (this.destroyed || !this.canTransmit()) return;
     const plain = await this.decodeWire(wire);
@@ -643,6 +697,8 @@ export class CollabSession {
         } catch {
           // ignore
         }
+      } else if (source === 'direct') {
+        this.directTransport?.publish(encoded);
       } else {
         this.relay?.publish(encoded);
       }
@@ -670,6 +726,10 @@ export class CollabSession {
   }
 
   private updateSyncState(): void {
+    if (this.directTransport?.isConnected) {
+      this.onSyncStateChange?.('connected');
+      return;
+    }
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this.onSyncStateChange?.('offline');
       return;
@@ -696,6 +756,9 @@ export class CollabSession {
       }
       if (this.relay) {
         this.relay.publish(encoded);
+      }
+      if (this.directTransport?.isConnected) {
+        this.directTransport.publish(encoded);
       }
     });
   }
@@ -1031,6 +1094,11 @@ export class CollabSession {
     if (this.relay) {
       this.relay.destroy();
       this.relay = null;
+    }
+
+    if (this.directTransport) {
+      this.directTransport.destroy();
+      this.directTransport = null;
     }
 
     if (this.indexeddb) {

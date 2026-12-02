@@ -21,18 +21,21 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
   AccessMode,
+  ActiveSyncTransport,
   ApprovedMember,
   ConsoleEntry,
   EditRevision,
   GuestRole,
   JoinRequest,
   Language,
+  ManualP2pStatus,
   ParticipantRole,
   PeerUser,
   RightPanelTab,
   RuntimeState,
   SessionRecord,
   SharedOutputMeta,
+  SyncTransportMode,
 } from '@/types';
 
 interface ConsolePanelProps {
@@ -49,6 +52,13 @@ interface ConsolePanelProps {
   userName: string;
   peers: PeerUser[];
   accessMode: AccessMode;
+  syncMode: SyncTransportMode;
+  activeSyncTransport: ActiveSyncTransport;
+  manualP2pStatus: ManualP2pStatus;
+  manualP2pOfferUrl: string | null;
+  manualP2pOfferCode: string | null;
+  manualP2pAnswerCode: string | null;
+  manualP2pError: string | null;
   role: ParticipantRole;
   pendingRequests: JoinRequest[];
   approvedMembers: ApprovedMember[];
@@ -61,6 +71,11 @@ interface ConsolePanelProps {
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
+  onChangeSyncMode: (mode: SyncTransportMode) => void;
+  onCreateManualP2pOffer: () => Promise<void>;
+  onAcceptManualP2pOffer: (rawOffer: string) => Promise<void>;
+  onAcceptManualP2pAnswer: (rawAnswer: string) => Promise<void>;
+  onDisconnectManualP2p: () => void;
   onApproveRequest: (guestId: string, role: GuestRole) => void;
   onDenyRequest: (guestId: string) => void;
   onUpdateMemberRole: (guestId: string, role: GuestRole) => void;
@@ -88,6 +103,13 @@ export function ConsolePanel({
   userName,
   peers,
   accessMode,
+  syncMode,
+  activeSyncTransport,
+  manualP2pStatus,
+  manualP2pOfferUrl,
+  manualP2pOfferCode,
+  manualP2pAnswerCode,
+  manualP2pError,
   role,
   pendingRequests,
   approvedMembers,
@@ -100,6 +122,11 @@ export function ConsolePanel({
   onCopySnapshotLink,
   onRenameUser,
   onChangeAccessMode,
+  onChangeSyncMode,
+  onCreateManualP2pOffer,
+  onAcceptManualP2pOffer,
+  onAcceptManualP2pAnswer,
+  onDisconnectManualP2p,
   onApproveRequest,
   onDenyRequest,
   onUpdateMemberRole,
@@ -327,6 +354,13 @@ export function ConsolePanel({
             userName={userName}
             peers={peers}
             accessMode={accessMode}
+            syncMode={syncMode}
+            activeSyncTransport={activeSyncTransport}
+            manualP2pStatus={manualP2pStatus}
+            manualP2pOfferUrl={manualP2pOfferUrl}
+            manualP2pOfferCode={manualP2pOfferCode}
+            manualP2pAnswerCode={manualP2pAnswerCode}
+            manualP2pError={manualP2pError}
             role={role}
             pendingRequests={pendingRequests}
             approvedMembers={approvedMembers}
@@ -335,6 +369,11 @@ export function ConsolePanel({
             onCopySnapshotLink={onCopySnapshotLink}
             onRenameUser={onRenameUser}
             onChangeAccessMode={onChangeAccessMode}
+            onChangeSyncMode={onChangeSyncMode}
+            onCreateManualP2pOffer={onCreateManualP2pOffer}
+            onAcceptManualP2pOffer={onAcceptManualP2pOffer}
+            onAcceptManualP2pAnswer={onAcceptManualP2pAnswer}
+            onDisconnectManualP2p={onDisconnectManualP2p}
             onApproveRequest={onApproveRequest}
             onDenyRequest={onDenyRequest}
             onUpdateMemberRole={onUpdateMemberRole}

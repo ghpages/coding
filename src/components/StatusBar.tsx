@@ -1,17 +1,23 @@
 import { Radio, Wifi, WifiOff } from 'lucide-react';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
+  ActiveSyncTransport,
   CursorPosition,
   EditorSettings,
   Language,
+  ManualP2pStatus,
   RuntimeState,
   SyncState,
+  SyncTransportMode,
   VimMode,
 } from '@/types';
 
 interface StatusBarProps {
   vimMode: VimMode;
   syncState: SyncState;
+  syncMode: SyncTransportMode;
+  activeSyncTransport: ActiveSyncTransport;
+  manualP2pStatus: ManualP2pStatus;
   peerCount: number;
   language: Language;
   runtimeState: RuntimeState;
@@ -42,6 +48,9 @@ function getVimBadgeClasses(vimMode: VimMode): string {
 export function StatusBar({
   vimMode,
   syncState,
+  syncMode,
+  activeSyncTransport,
+  manualP2pStatus,
   peerCount,
   language,
   runtimeState,
@@ -51,18 +60,33 @@ export function StatusBar({
   onToggleRelativeNumbers,
   onToggleWrap,
 }: StatusBarProps) {
+  const modeTag =
+    manualP2pStatus === 'connected'
+      ? 'Direct P2P'
+      : syncMode === 'mqtt'
+        ? 'MQTT'
+        : activeSyncTransport === 'mqtt'
+          ? 'MQTT (fallback)'
+          : activeSyncTransport === 'p2p+mqtt'
+            ? 'P2P + MQTT'
+            : 'P2P';
+
   const syncLabel =
-    syncState === 'connected'
+    manualP2pStatus === 'connected'
       ? peerCount > 1
-        ? `Live · ${peerCount} online`
-        : 'Live · ready'
-      : syncState === 'connecting'
-        ? 'Sync · connecting'
-        : syncState === 'offline'
-          ? 'Offline · local'
-          : peerCount > 1
-            ? `Tabs · ${peerCount} synced`
-            : 'Local only';
+        ? `Direct P2P · ${peerCount} online`
+        : 'Direct P2P · ready'
+      : syncState === 'connected'
+        ? peerCount > 1
+          ? `${modeTag} · ${peerCount} online`
+          : `${modeTag} · ready`
+        : syncState === 'connecting'
+          ? `${modeTag} · connecting`
+          : syncState === 'offline'
+            ? 'Offline · local'
+            : peerCount > 1
+              ? `Tabs · ${peerCount} synced`
+              : 'Local only';
 
   return (
     <footer className="flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-2.5 sm:pr-3 pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden">

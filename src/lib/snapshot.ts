@@ -1,10 +1,11 @@
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string';
 import { isSupportedLanguage } from './defaults';
-import type { AccessMode, Language, SnapshotPayload } from '../types';
+import type { AccessMode, Language, SnapshotPayload, SyncTransportMode } from '../types';
 
 const SNAPSHOT_HASH_PREFIX = '#s=';
 const KEY_HASH_PREFIX = '#k=';
 const HOST_HASH_PREFIX = '#h=';
+const MANUAL_P2P_HASH_PREFIX = '#p2p=';
 
 const MAX_ENCODED_SNAPSHOT_CHARS = 65_536;
 const MAX_DECOMPRESSED_SNAPSHOT_CHARS = 512_000;
@@ -58,15 +59,28 @@ export function parseHostFingerprintFromHash(hash: string): string | null {
   return candidate;
 }
 
+export function parseManualP2pFromHash(hash: string): string | null {
+  if (!hash.startsWith(MANUAL_P2P_HASH_PREFIX)) return null;
+  const candidate = hash.slice(MANUAL_P2P_HASH_PREFIX.length).trim();
+  if (!candidate || candidate.length > 32_768) return null;
+  return candidate;
+}
+
 export function parseAccessModeFromSearch(search: string): AccessMode {
   const params = new URLSearchParams(search);
   return params.get('access') === 'approval' ? 'approval' : 'e2ee-link';
+}
+
+export function parseSyncModeFromSearch(search: string): SyncTransportMode {
+  const params = new URLSearchParams(search);
+  return params.get('sync') === 'mqtt' ? 'mqtt' : 'p2p';
 }
 
 export function buildSnapshotUrl(baseHref: string, lang: Language, code: string): string {
   const url = new URL(baseHref);
   url.searchParams.delete('room');
   url.searchParams.delete('access');
+  url.searchParams.delete('sync');
   url.hash = `${SNAPSHOT_HASH_PREFIX}${encodeSnapshot(lang, code)}`;
   return url.toString();
 }
@@ -75,6 +89,7 @@ export interface BuildRoomUrlOptions {
   keyB64?: string | null;
   hostFingerprint?: string | null;
   accessMode?: AccessMode;
+  syncMode?: SyncTransportMode;
 }
 
 export function buildRoomUrl(
@@ -84,6 +99,12 @@ export function buildRoomUrl(
 ): string {
   const url = new URL(baseHref);
   url.searchParams.set('room', roomId);
+
+  if (options?.syncMode === 'mqtt') {
+    url.searchParams.set('sync', 'mqtt');
+  } else {
+    url.searchParams.delete('sync');
+  }
 
   if (options?.accessMode === 'approval') {
     url.searchParams.set('access', 'approval');
