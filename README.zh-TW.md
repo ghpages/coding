@@ -1,6 +1,6 @@
 # coding-pages
 
-[English](README.md) | **繁體中文** · [立即開啟線上編輯器](https://ghpages.github.io/coding/) · [互動介紹頁與文件](https://ghpages.github.io/coding/docs.html)
+[English](README.md) | **繁體中文** · [立即開啟線上編輯器](https://ghpages.github.io/coding/) · [互動介紹頁與文件](https://ghpages.github.io/coding/docs.html) · [MCP Page](https://ghpages.github.io/coding/mcp.html)
 
 [![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
 

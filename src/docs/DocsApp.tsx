@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { loadSavedSettings, saveSettings } from '@/lib/defaults';
 import type { ThemeMode } from '@/types';
 import { DOCS_CONTENT, type DocsLocale } from './content';
+import { MermaidDiagram } from './MermaidDiagram';
 
 const LOCALE_STORAGE_KEY = 'coding-pages:docs-locale';
 
@@ -300,12 +301,17 @@ export function DocsApp() {
             </div>
 
             <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
-              <div className="border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2 text-[12px] font-semibold text-[var(--fg-muted)]">
-                {copy.p2p.diagramTitle}
+              <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2 text-[12px] font-semibold text-[var(--fg-muted)]">
+                <span>{copy.p2p.diagramTitle}</span>
+                <Badge variant="default" className="font-mono text-[10.5px]">
+                  Mermaid
+                </Badge>
               </div>
-              <pre className="m-0 overflow-x-auto bg-[var(--bg-canvas-default)] p-3.5 font-mono text-[11.5px] leading-[1.55] text-[var(--fg-default)]">
-                {copy.p2p.diagram}
-              </pre>
+              <MermaidDiagram
+                chart={copy.p2p.diagram}
+                theme={theme}
+                ariaLabel={copy.p2p.diagramTitle}
+              />
             </div>
 
             <div className="rounded-[6px] border border-[var(--accent-muted)] bg-[var(--accent-subtle)] px-3.5 py-2.5 text-[13px] text-[var(--fg-default)]">
@@ -528,9 +534,48 @@ export function DocsApp() {
             </div>
           </section>
 
+          {/* MCP Pages Integration */}
+          <section
+            id="mcp-pages"
+            className="scroll-mt-[76px] space-y-3 border-t border-[var(--border-muted)] pt-8"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="m-0 text-[20px] font-semibold text-[var(--fg-default)]">
+                {locale === 'zh-TW' ? 'MCP Pages（WebMCP 整合）' : 'MCP Pages (WebMCP Integration)'}
+              </h2>
+              <Badge variant="success" className="font-mono text-[11px]">
+                ai-proxy ready
+              </Badge>
+            </div>
+            <p className="m-0 text-[14px] leading-relaxed text-[var(--fg-muted)]">
+              {locale === 'zh-TW'
+                ? 'coding-pages 內建純靜態 MCP Pages 端點（mcp.html），可透過本地 ai-proxy 讓 AI 助理安全查詢支援語言、架構安全模型、本地 IndexedDB Sessions、編輯歷史與產生加密房間連結（絕不外洩任何房間金鑰）。'
+                : 'coding-pages ships a zero-backend MCP Pages endpoint (mcp.html) so your local AI assistant can connect via ai-proxy to inspect runtimes, security architecture, local IndexedDB sessions, edit history revisions, and generate fresh E2EE room links without ever exposing private keys.'}
+            </p>
+            <div className="rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] p-4 space-y-2.5">
+              <code className="block overflow-x-auto rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-3 py-2 font-mono text-[12px] text-[var(--fg-default)]">
+                npx ai-proxy add https://ghpages.github.io/coding/mcp.html
+              </code>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button variant="default" size="sm" asChild>
+                  <a href="./mcp.html">
+                    <span>{locale === 'zh-TW' ? '開啟 MCP Page' : 'Open MCP Page'}</span>
+                    <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </a>
+                </Button>
+              </div>
+            </div>
+          </section>
+
           <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-default)] pt-6 text-[12.5px] text-[var(--fg-muted)]">
             <span>{copy.footer.text}</span>
-            <div className="flex items-center gap-4">
+            <div className="flex flex-wrap items-center gap-4">
+              <a
+                href="./mcp.html"
+                className="text-[var(--accent-fg)] hover:underline"
+              >
+                MCP Page
+              </a>
               <a
                 href="https://github.com/ghpages/coding"
                 target="_blank"

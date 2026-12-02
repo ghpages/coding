@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="light dark" />
+  <meta name="referrer" content="no-referrer" />
+  <meta
+    name="description"
+    content="coding-pages MCP Page — Client-side WebMCP tools for inspecting runtimes, architecture, local IndexedDB sessions, edit history revisions, and generating E2EE room URLs via ai-proxy."
+  />
+  <title>coding-pages — MCP Page</title>
+  <link
+    rel="icon"
+    type="image/svg+xml"
+    href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230d1117'/%3E%3Cpath d='M12 10l-6 6 6 6M20 10l6 6-6 6' stroke='%234493f8' stroke-width='2.5' fill='none' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E"
+  />
+  <style>
+    :root {
+      color-scheme: light dark;
+      --bg: #ffffff;
+      --bg-subtle: #f6f8fa;
+      --fg: #1f2328;
+      --fg-muted: #59636e;
+      --border: #d1d9e0;
+      --accent: #0969da;
+      --success: #1f883d;
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --bg: #0d1117;
+        --bg-subtle: #161b22;
+        --fg: #e6edf3;
+        --fg-muted: #8b949e;
+        --border: #30363d;
+        --accent: #4493f8;
+        --success: #238636;
+      }
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+      line-height: 1.5;
+    }
+    header {
+      border-bottom: 1px solid var(--border);
+      background: var(--bg-subtle);
+      padding: 12px 20px;
+    }
+    .header-inner {
+      max-width: 960px;
+      margin: 0 auto;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+    }
+    .brand {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-weight: 600;
+      font-size: 15px;
+      color: var(--fg);
+      text-decoration: none;
+    }
+    .nav-links {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 14px;
+      font-size: 13px;
+    }
+    .nav-links a {
+      color: var(--accent);
+      text-decoration: none;
+    }
+    .nav-links a:hover {
+      text-decoration: underline;
+    }
+    main {
+      max-width: 960px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 24px;
+      font-weight: 600;
+    }
+    .subtitle {
+      margin: 0 0 18px;
+      color: var(--fg-muted);
+      font-size: 14px;
+    }
+    .connect-box {
+      border: 1px solid var(--border);
+      background: var(--bg-subtle);
+      border-radius: 6px;
+      padding: 14px 16px;
+      margin-bottom: 24px;
+      font-size: 13px;
+    }
+    .connect-box code {
+      display: inline-block;
+      margin-top: 6px;
+      padding: 4px 8px;
+      border-radius: 4px;
+      border: 1px solid var(--border);
+      background: var(--bg);
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      word-break: break-all;
+    }
+    .connect-actions {
+      margin-top: 10px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+    .btn-connect {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 12px;
+      border-radius: 6px;
+      background: var(--success);
+      color: #ffffff;
+      text-decoration: none;
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <a class="brand" href="./index.html">coding-pages / MCP Page</a>
+      <nav class="nav-links" aria-label="Site navigation">
+        <a href="./index.html">Open Coding Pad</a>
+        <a href="./docs.html">Guide &amp; Docs</a>
+        <a href="https://github.com/ghpages/coding" target="_blank" rel="noopener noreferrer">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <h1>coding-pages WebMCP Endpoint</h1>
+    <p class="subtitle">
+      Zero-backend MCP Pages endpoint for <strong>coding-pages</strong>. Connects your local AI assistant via
+      <code>ai-proxy</code> to inspect supported runtimes, E2EE architecture, local IndexedDB sessions, edit history
+      revisions, and generate new encrypted room links without exposing private keys.
+    </p>
+
+    <section class="connect-box" aria-label="Register with ai-proxy">
+      <div><strong>Connect from your local AI tool via <code>ai-proxy</code>:</strong></div>
+      <code>npx ai-proxy add https://ghpages.github.io/coding/mcp.html</code>
+      <div class="connect-actions">
+        <span style="color: var(--fg-muted); font-size: 12px;">
+          All tools below are read-only and never expose room encryption keys or host signing keys.
+        </span>
+      </div>
+    </section>
+
+    <div id="mcp-catalog"></div>
+  </main>
+
+  <script type="module">
+    import { mountMcpPageUi } from './web/ui.mjs';
+
+    const RUNTIMES = [
+      {
+        id: 'javascript',
+        label: 'JavaScript',
+        filename: 'main.js',
+        locality: 'local',
+        engine: 'Browser native JS in opaque <iframe sandbox="allow-scripts"> (CSP connect-src none, 15s timeout)',
+        leavesBrowser: false,
+        offlineCapable: true
+      },
+      {
+        id: 'typescript',
+        label: 'TypeScript',
+        filename: 'main.ts',
+        locality: 'local',
+        engine: 'Bundled Sucrase transpiler + opaque <iframe sandbox="allow-scripts"> (CSP connect-src none, 15s timeout)',
+        leavesBrowser: false,
+        offlineCapable: true
+      },
+      {
+        id: 'python',
+        label: 'Python',
+        filename: 'main.py',
+        locality: 'local',
+        engine: 'Pyodide v0.29.5 (CPython Wasm) in opaque <iframe sandbox="allow-scripts"> (60s timeout)',
+        leavesBrowser: false,
+        offlineCapable: true
+      },
+      {
+        id: 'kotlin',
+        label: 'Kotlin',
+        filename: 'Main.kt',
+        locality: 'external',
+        engine: 'JetBrains public compiler API (api.kotlinlang.org)',
+        leavesBrowser: true,
+        offlineCapable: false
+      },
+      {
+        id: 'dart',
+        label: 'Dart',
+        filename: 'main.dart',
+        locality: 'external',
+        engine: 'Google DartPad DDC (stable.api.dartpad.dev) -> opaque <iframe sandbox="allow-scripts"> hotRestart()',
+        leavesBrowser: true,
+        offlineCapable: false
+      }
+    ];
+
+    const ARCHITECTURE_TOPICS = {
+      overview: {
+        title: 'coding-pages Overview',
+        summary: 'Zero-backend collaborative coding pad deployed statically on GitHub Pages with Yjs CRDT real-time sync, E2EE Host Approval, Draw Over Code whiteboard, Git-like edit history, IndexedDB sessions, and 5 browser/compiler runtimes.',
+        urls: {
+          app: 'https://ghpages.github.io/coding/',
+          docs: 'https://ghpages.github.io/coding/docs.html',
+          mcp: 'https://ghpages.github.io/coding/mcp.html',
+          repo: 'https://github.com/ghpages/coding'
+        }
+      },
+      p2p: {
+        title: 'Serverless P2P Sync & Public MQTT-over-WSS Relay',
+        summary: 'GitHub Pages only serves static HTTP GET assets. coding-pages encrypts all Yjs CRDT & Awareness updates with AES-256-GCM + AAD(roomId) in the browser and relays ciphertext over TLS WebSockets (wss://broker.emqx.io:8084/mqtt with failover to wss://test.mosquitto.org:8081/mqtt) on SHA-256 hashed opaque topics. Same-browser tabs sync directly via BroadcastChannel with zero network traffic.'
+      },
+      security: {
+        title: 'Cryptography & Sandbox Isolation',
+        layers: [
+          'ECDSA P-256 host signatures with #h= public key fingerprint pinning in approval URLs',
+          '6-character SAS verification code SHA-256(hostFp || guestPub || roomId) for MITM protection',
+          'ECDH P-256 + HKDF-SHA-256 per-guest key wrapping; revoking a member rotates AES-256-GCM key & topic and purges cached IndexedDB plaintext',
+          'Opaque-origin <iframe sandbox="allow-scripts"> sandboxes for JS, TS, Python, and Dart without allow-same-origin',
+          'Strict awareness sanitization blocking CSS injection and untrusted remote drawing payloads'
+        ]
+      },
+      drawing: {
+        title: 'Collaborative Draw Over Code & Whiteboard',
+        summary: 'PyTogether-inspired scroll-anchored SVG drawing layer with Pen, Highlighter, Arrow, Box, Eraser (segment-sweep hit-testing with hover preview), solid dot-grid Whiteboard toggle, default pen color matching userColor, clustered clickable author name badges (click x to clear any author), compact live mid-drag Awareness streaming (80ms throttle), and Yjs CRDT persistence.'
+      },
+      history: {
+        title: 'Undo/Redo, Git-Like Edit History & IndexedDB Sessions',
+        summary: 'Y.UndoManager bound to toolbar buttons, Ctrl/Cmd+Z, and Vim u/Ctrl+r; automatic IndexedDB revisions after 3s idle (skipping no-change saves), pre-run snapshots, manual checkpoints, unified line diffs, one-click restore, and a multi-room Saved Sessions manager.'
+      },
+      vim: {
+        title: 'Shortcuts & Optional Vim Ex Commands',
+        globalShortcuts: [
+          { keys: 'Ctrl / Cmd + Enter', action: 'Run current buffer' },
+          { keys: 'Ctrl / Cmd + K', action: 'Clear console output' },
+          { keys: 'Ctrl / Cmd + Z', action: 'Undo edit (Y.UndoManager)' },
+          { keys: 'Ctrl / Cmd + Shift + Z', action: 'Redo edit' }
+        ],
+        vimExCommands: [
+          { command: 'u / Ctrl+r / :u / :undo / :redo', action: 'CRDT-safe undo/redo' },
+          { command: ':w / :run', action: 'Execute current buffer' },
+          { command: ':clear / :cl', action: 'Clear console output' },
+          { command: ':lang js|ts|py|kt|dart', action: 'Switch runtime language' },
+          { command: ':set nu|nonu|rnu|nornu|wrap|nowrap|ts=4|bg=light|dark', action: 'Configure editor settings' },
+          { command: ':share / :help', action: 'Copy offline #s= snapshot or open Room & Access tab' }
+        ]
+      }
+    };
+
+    const ADJECTIVES = ['amber', 'brisk', 'cedar', 'coral', 'crisp', 'delta', 'ember', 'frost', 'lunar', 'mint', 'nova', 'opal', 'pine', 'prism', 'quartz', 'river', 'solar', 'spark', 'swift', 'velvet'];
+    const NOUNS = ['atlas', 'beacon', 'comet', 'falcon', 'fjord', 'grove', 'harbor', 'kernel', 'lantern', 'lynx', 'meadow', 'nebula', 'otter', 'pebble', 'pulse', 'raven', 'ridge', 'signal', 'spruce', 'summit'];
+
+    function randomBase64Url(byteLength) {
+      const bytes = new Uint8Array(byteLength);
+      crypto.getRandomValues(bytes);
+      let bin = '';
+      for (const b of bytes) bin += String.fromCharCode(b);
+      return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    }
+
+    function generateRoomId() {
+      const bytes = new Uint8Array(7);
+      crypto.getRandomValues(bytes);
+      const adj = ADJECTIVES[bytes[0] % ADJECTIVES.length];
+      const noun = NOUNS[bytes[1] % NOUNS.length];
+      const hex = Array.from(bytes.slice(2), (b) => b.toString(16).padStart(2, '0')).join('');
+      return `${adj}-${noun}-${hex}`;
+    }
+
+    function openMetaDb() {
+      return new Promise((resolve, reject) => {
+        if (typeof indexedDB === 'undefined') {
+          resolve(null);
+          return;
+        }
+        const req = indexedDB.open('coding-pages-meta');
+        let createdFresh = false;
+        req.onupgradeneeded = () => {
+          createdFresh = true;
+        };
+        req.onsuccess = () => {
+          const db = req.result;
+          if (createdFresh && !db.objectStoreNames.contains('sessions')) {
+            db.close();
+            indexedDB.deleteDatabase('coding-pages-meta');
+            resolve(null);
+            return;
+          }
+          resolve(db);
+        };
+        req.onerror = () => reject(req.error || new Error('Failed to open IndexedDB'));
+      });
+    }
+
+    function readAllFromStore(db, storeName) {
+      return new Promise((resolve, reject) => {
+        if (!db || !db.objectStoreNames.contains(storeName)) {
+          resolve([]);
+          return;
+        }
+        const tx = db.transaction(storeName, 'readonly');
+        const req = tx.objectStore(storeName).getAll();
+        req.onsuccess = () => resolve(Array.isArray(req.result) ? req.result : []);
+        req.onerror = () => reject(req.error || new Error(`Failed to read ${storeName}`));
+      });
+    }
+
+    const tools = [
+      {
+        name: 'list_runtimes',
+        description: 'List all 5 programming language runtimes supported by coding-pages, including local opaque-iframe sandboxes vs external compiler APIs.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            locality: {
+              type: 'string',
+              enum: ['all', 'local', 'external'],
+              description: 'Filter runtimes by execution locality (default: all).'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'List Supported Runtimes',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute({ locality = 'all' } = {}) {
+          const items =
+            locality === 'all'
+              ? RUNTIMES
+              : RUNTIMES.filter((r) => r.locality === locality);
+          return { count: items.length, runtimes: items };
+        }
+      },
+      {
+        name: 'get_architecture_and_security',
+        description: 'Get structured documentation for coding-pages architecture, serverless E2EE MQTT sync, cryptography, Draw Over Code, edit history, and Vim Ex commands.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            topic: {
+              type: 'string',
+              enum: ['all', 'overview', 'p2p', 'security', 'drawing', 'history', 'vim'],
+              description: 'Documentation topic to inspect (default: all).'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Get Architecture & Security Docs',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute({ topic = 'all' } = {}) {
+          if (topic === 'all') {
+            return ARCHITECTURE_TOPICS;
+          }
+          return { topic, data: ARCHITECTURE_TOPICS[topic] || ARCHITECTURE_TOPICS.overview };
+        }
+      },
+      {
+        name: 'list_local_sessions',
+        description: 'List saved coding-pages sessions stored locally in this browser IndexedDB (metadata and code previews only; private encryption keys are never exposed).',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            limit: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 100,
+              description: 'Maximum number of recent sessions to return (default: 20).'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'List Local Saved Sessions',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute({ limit = 20 } = {}) {
+          const db = await openMetaDb();
+          if (!db) return { count: 0, sessions: [] };
+          try {
+            const rows = await readAllFromStore(db, 'sessions');
+            rows.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+            const sanitized = rows.slice(0, limit).map((s) => ({
+              roomId: s.roomId,
+              title: s.title,
+              language: s.language,
+              preview: s.preview,
+              accessMode: s.accessMode,
+              role: s.role,
+              createdAt: s.createdAt,
+              updatedAt: s.updatedAt
+            }));
+            return { count: sanitized.length, sessions: sanitized };
+          } finally {
+            db.close();
+          }
+        }
+      },
+      {
+        name: 'get_session_revisions',
+        description: 'Read Git-like edit history revisions stored locally in IndexedDB for a specific roomId.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            roomId: {
+              type: 'string',
+              description: 'Room ID to inspect (from list_local_sessions).'
+            },
+            limit: {
+              type: 'integer',
+              minimum: 1,
+              maximum: 50,
+              description: 'Maximum number of revisions to return (default: 15).'
+            },
+            includeCode: {
+              type: 'boolean',
+              description: 'Include full code snapshot text for each revision (default: false).'
+            }
+          },
+          required: ['roomId'],
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Get Session Edit History',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: true,
+          openWorldHint: false
+        },
+        async execute({ roomId, limit = 15, includeCode = false } = {}) {
+          const db = await openMetaDb();
+          if (!db) return { roomId, count: 0, revisions: [] };
+          try {
+            const rows = await readAllFromStore(db, 'revisions');
+            const matching = rows
+              .filter((r) => r && r.roomId === roomId)
+              .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0))
+              .slice(0, limit)
+              .map((r) => {
+                const entry = {
+                  id: r.id,
+                  shortHash: r.shortHash,
+                  reason: r.reason,
+                  label: r.label,
+                  language: r.language,
+                  authorName: r.authorName,
+                  addedLines: r.addedLines,
+                  removedLines: r.removedLines,
+                  createdAt: r.createdAt
+                };
+                if (includeCode) entry.code = r.code;
+                return entry;
+              });
+            return { roomId, count: matching.length, revisions: matching };
+          } finally {
+            db.close();
+          }
+        }
+      },
+      {
+        name: 'generate_room_url',
+        description: 'Generate a fresh coding-pages room URL ready to open in a browser. Defaults to e2ee-link mode with a freshly generated 256-bit AES-GCM key in the URL fragment (#k=), or approval mode.',
+        inputSchema: {
+          type: 'object',
+          properties: {
+            accessMode: {
+              type: 'string',
+              enum: ['e2ee-link', 'approval'],
+              description: 'Room access mode (default: e2ee-link).'
+            }
+          },
+          additionalProperties: false
+        },
+        annotations: {
+          title: 'Generate New Room URL',
+          readOnlyHint: true,
+          destructiveHint: false,
+          idempotentHint: false,
+          openWorldHint: false
+        },
+        async execute({ accessMode = 'e2ee-link' } = {}) {
+          const roomId = generateRoomId();
+          const base = new URL('./index.html', window.location.href);
+          base.search = '';
+          base.hash = '';
+          base.searchParams.set('room', roomId);
+          if (accessMode === 'approval') {
+            base.searchParams.set('access', 'approval');
+          } else {
+            base.hash = `#k=${randomBase64Url(32)}`;
+          }
+          return {
+            roomId,
+            accessMode,
+            url: base.toString(),
+            note:
+              accessMode === 'e2ee-link'
+                ? 'The 256-bit AES-GCM key lives only in the #k= URL fragment and is never sent to GitHub Pages or MQTT brokers.'
+                : 'Open the URL first as Host to generate and pin your ECDSA fingerprint (#h=), then share the signed invite link.'
+          };
+        }
+      }
+    ];
+
+    mountMcpPageUi({
+      container: document.getElementById('mcp-catalog'),
+      title: 'coding-pages WebMCP Tools',
+      tools
+    });
+  </script>
+</body>
+</html>

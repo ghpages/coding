@@ -1,6 +1,6 @@
 # coding-pages
 
-**English** | [繁體中文](README.zh-TW.md) · [Live Coding Pad](https://ghpages.github.io/coding/) · [Guide & Docs](https://ghpages.github.io/coding/docs.html)
+**English** | [繁體中文](README.zh-TW.md) · [Live Coding Pad](https://ghpages.github.io/coding/) · [Guide & Docs](https://ghpages.github.io/coding/docs.html) · [MCP Page](https://ghpages.github.io/coding/mcp.html)
 
 [![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
 

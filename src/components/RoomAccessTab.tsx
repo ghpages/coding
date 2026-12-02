@@ -573,6 +573,30 @@ export function RoomAccessTab({
           </div>
         </div>
       </div>
+
+      {/* MCP Pages (WebMCP) Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+            MCP Pages (WebMCP)
+          </h2>
+          <a
+            href="./mcp.html"
+            className="text-[12px] font-medium text-[var(--accent-fg)] hover:underline"
+          >
+            MCP Page
+          </a>
+        </div>
+        <div className="bg-[var(--bg-canvas-default)] p-3 space-y-2 text-[12px] text-[var(--fg-muted)]">
+          <p className="m-0">
+            Connect local AI assistants via <code>ai-proxy</code> (read-only tools; room keys are
+            never exposed):
+          </p>
+          <code className="block overflow-x-auto rounded-[4px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-2.5 py-1.5 font-mono text-[11.5px] text-[var(--fg-default)]">
+            npx ai-proxy add https://ghpages.github.io/coding/mcp.html
+          </code>
+        </div>
+      </div>
     </div>
   );
 }

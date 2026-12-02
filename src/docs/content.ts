@@ -114,6 +114,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       { id: 'runtimes', label: 'Local vs External Runtimes' },
       { id: 'history-sessions', label: 'History & Sessions' },
       { id: 'shortcuts', label: 'Shortcuts & Vim Ex' },
+      { id: 'mcp-pages', label: 'MCP Pages' },
     ],
     hero: {
       eyebrow: 'Static GitHub Pages · Zero Custom Backend',
@@ -206,20 +207,34 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
       ],
       diagramTitle: 'Zero-Backend Encrypted Sync Topology',
-      diagram: `Browser A (Host)                                    Browser B (Approved Guest)
-┌──────────────────────────────────┐               ┌──────────────────────────────────┐
-│ Y.Doc (code, output, drawings)   │               │ Y.Doc (code, output, drawings)   │
-│  ├─ AES-256-GCM + AAD (roomId)   │               │  ├─ AES-256-GCM + AAD (roomId)   │
-│  ├─ BroadcastChannel (same-tab)  │               │  ├─ BroadcastChannel (same-tab)  │
-│  └─ IndexedDB (offline & history)│               │  └─ IndexedDB (offline & history)│
-└────────────────┬─────────────────┘               └─────────────────┬────────────────┘
-                 │  WSS Binary (Ciphertext Only)                     │
-                 │  Topic: coding-pages/v1/t/<sha256(room+secret)>   │
-                 ▼                                                   ▼
-       ┌───────────────────────────────────────────────────────────────────────┐
-       │ Public MQTT-over-WSS Relay (emqx.io ⇄ mosquitto.org failover)        │
-       │ Cannot decrypt content · Cannot enumerate room IDs · Cannot forge key │
-       └───────────────────────────────────────────────────────────────────────┘`,
+      diagram: `flowchart TB
+  subgraph Host["Browser A (Host)"]
+    direction TB
+    DocA["Y.Doc (code, output, drawings)"]
+    CryptoA["AES-256-GCM + AAD (roomId)"]
+    BcA["BroadcastChannel (same browser)"]
+    IdbA["IndexedDB (offline & history)"]
+    DocA --> CryptoA
+    DocA --> BcA
+    DocA --> IdbA
+  end
+
+  subgraph Guest["Browser B (Approved Guest)"]
+    direction TB
+    DocB["Y.Doc (code, output, drawings)"]
+    CryptoB["AES-256-GCM + AAD (roomId)"]
+    BcB["BroadcastChannel (same browser)"]
+    IdbB["IndexedDB (offline & history)"]
+    DocB --> CryptoB
+    DocB --> BcB
+    DocB --> IdbB
+  end
+
+  Relay["Public MQTT-over-WSS Relay (emqx.io <-> mosquitto.org failover)\nCannot decrypt · Cannot enumerate rooms · Cannot forge host signature"]
+
+  BcA -. "Zero-network local tab sync" .- BcB
+  CryptoA <-->|"WSS Ciphertext Only\nTopic: coding-pages/v1/t/<sha256>"| Relay
+  CryptoB <-->|"WSS Ciphertext Only\nTopic: coding-pages/v1/t/<sha256>"| Relay`,
       callout:
         'Same-browser tabs sync directly via BroadcastChannel with zero network traffic, and offline #s= snapshots require no broker at all.',
     },
@@ -382,6 +397,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       { id: 'runtimes', label: '本地沙盒 vs 外部編譯器' },
       { id: 'history-sessions', label: '編輯歷史與 Sessions' },
       { id: 'shortcuts', label: '快捷鍵與 Vim 指令' },
+      { id: 'mcp-pages', label: 'MCP Pages' },
     ],
     hero: {
       eyebrow: '純靜態 GitHub Pages · 零自建後端伺服器',
@@ -474,20 +490,34 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
       ],
       diagramTitle: '零自建後端端對端加密同步架構',
-      diagram: `瀏覽器 A（房主）                                    瀏覽器 B（已核准訪客）
-┌──────────────────────────────────┐               ┌──────────────────────────────────┐
-│ Y.Doc（程式碼、輸出、繪圖塗鴉）  │               │ Y.Doc（程式碼、輸出、繪圖塗鴉）  │
-│  ├─ AES-256-GCM + AAD (roomId)   │               │  ├─ AES-256-GCM + AAD (roomId)   │
-│  ├─ BroadcastChannel（同瀏覽器） │               │  ├─ BroadcastChannel（同瀏覽器） │
-│  └─ IndexedDB（離線與編輯歷史）  │               │  └─ IndexedDB（離線與編輯歷史）  │
-└────────────────┬─────────────────┘               └─────────────────┬────────────────┘
-                 │  WSS 二進位加密封包（僅傳密文）                    │
-                 │  Topic: coding-pages/v1/t/<sha256(room+secret)>   │
-                 ▼                                                   ▼
-       ┌───────────────────────────────────────────────────────────────────────┐
-       │ 公開 MQTT-over-WSS 中繼（emqx.io ⇄ mosquitto.org 自動備援）          │
-       │ 無法解密內容 · 無法枚舉房間名稱 · 無法偽造房主簽章                    │
-       └───────────────────────────────────────────────────────────────────────┘`,
+      diagram: `flowchart TB
+  subgraph Host["瀏覽器 A（房主）"]
+    direction TB
+    DocA["Y.Doc（程式碼、輸出、繪圖塗鴉）"]
+    CryptoA["AES-256-GCM + AAD (roomId)"]
+    BcA["BroadcastChannel（同瀏覽器）"]
+    IdbA["IndexedDB（離線與編輯歷史）"]
+    DocA --> CryptoA
+    DocA --> BcA
+    DocA --> IdbA
+  end
+
+  subgraph Guest["瀏覽器 B（已核准訪客）"]
+    direction TB
+    DocB["Y.Doc（程式碼、輸出、繪圖塗鴉）"]
+    CryptoB["AES-256-GCM + AAD (roomId)"]
+    BcB["BroadcastChannel（同瀏覽器）"]
+    IdbB["IndexedDB（離線與編輯歷史）"]
+    DocB --> CryptoB
+    DocB --> BcB
+    DocB --> IdbB
+  end
+
+  Relay["公開 MQTT-over-WSS 中繼（emqx.io ⇄ mosquitto.org 自動備援）\n無法解密內容 · 無法枚舉房間名稱 · 無法偽造房主簽章"]
+
+  BcA -. "同瀏覽器零延遲直連" .- BcB
+  CryptoA <-->|"WSS 二進位加密封包（僅傳密文）\nTopic: coding-pages/v1/t/<sha256>"| Relay
+  CryptoB <-->|"WSS 二進位加密封包（僅傳密文）\nTopic: coding-pages/v1/t/<sha256>"| Relay`,
       callout:
         '補充：同一台電腦的不同分頁透過 BroadcastChannel 直接互通完全不經網路；而 #s= 離線快照則是將程式碼壓縮編碼於網址列，完全不依賴任何外部 Broker。',
     },

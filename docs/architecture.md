@@ -4,17 +4,35 @@
 
 ## System Overview
 
-```text
-Browser A (Host)                             Browser B (Approved Guest)
-┌────────────────────────────────────┐      ┌────────────────────────────────────┐
-│ CodeMirror 6 + Y.UndoManager       │      │ CodeMirror 6 + Y.UndoManager       │
-│  └── y-codemirror.next binding     │      │  └── y-codemirror.next binding     │
-│       └── Y.Doc (text/meta/output) │◄────►│       └── Y.Doc (text/meta/output) │
-│            ├── AES-256-GCM + AAD   │      │            ├── AES-256-GCM + AAD   │
-│            ├── MQTT-over-WSS Relay │      │            ├── MQTT-over-WSS Relay │
-│            ├── BroadcastChannel    │      │            ├── BroadcastChannel    │
-│            └── IndexedDB (y + meta)│      │            └── IndexedDB (y + meta)│
-└────────────────────────────────────┘      └────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph Host["Browser A (Host)"]
+    direction TB
+    DocA["Y.Doc (code, output, drawings)"]
+    CryptoA["AES-256-GCM + AAD (roomId)"]
+    BcA["BroadcastChannel (same browser)"]
+    IdbA["IndexedDB (offline & history)"]
+    DocA --> CryptoA
+    DocA --> BcA
+    DocA --> IdbA
+  end
+
+  subgraph Guest["Browser B (Approved Guest)"]
+    direction TB
+    DocB["Y.Doc (code, output, drawings)"]
+    CryptoB["AES-256-GCM + AAD (roomId)"]
+    BcB["BroadcastChannel (same browser)"]
+    IdbB["IndexedDB (offline & history)"]
+    DocB --> CryptoB
+    DocB --> BcB
+    DocB --> IdbB
+  end
+
+  Relay["Public MQTT-over-WSS Relay (emqx.io <-> mosquitto.org failover)<br/>Cannot decrypt · Cannot enumerate rooms · Cannot forge host signature"]
+
+  BcA -. "Zero-network local tab sync" .- BcB
+  CryptoA <-->|"WSS Ciphertext Only<br/>Topic: coding-pages/v1/t/<sha256>"| Relay
+  CryptoB <-->|"WSS Ciphertext Only<br/>Topic: coding-pages/v1/t/<sha256>"| Relay
 ```
 
 ## Module Layout

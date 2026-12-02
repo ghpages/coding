@@ -6,17 +6,35 @@
 
 ## 系統總覽
 
-```text
-瀏覽器 A（房主）                              瀏覽器 B（已核准訪客）
-┌────────────────────────────────────┐      ┌────────────────────────────────────┐
-│ CodeMirror 6 + Y.UndoManager       │      │ CodeMirror 6 + Y.UndoManager       │
-│  └── y-codemirror.next + 繪圖圖層  │      │  └── y-codemirror.next + 繪圖圖層  │
-│       └── Y.Doc (程式/輸出/繪圖)   │◄────►│       └── Y.Doc (程式/輸出/繪圖)   │
-│            ├── AES-256-GCM + AAD   │      │            ├── AES-256-GCM + AAD   │
-│            ├── MQTT-over-WSS 中繼  │      │            ├── MQTT-over-WSS 中繼  │
-│            ├── BroadcastChannel    │      │            ├── BroadcastChannel    │
-│            └── IndexedDB (y + meta)│      │            └── IndexedDB (y + meta)│
-└────────────────────────────────────┘      └────────────────────────────────────┘
+```mermaid
+flowchart TB
+  subgraph Host["瀏覽器 A（房主）"]
+    direction TB
+    DocA["Y.Doc（程式碼、輸出、繪圖塗鴉）"]
+    CryptoA["AES-256-GCM + AAD (roomId)"]
+    BcA["BroadcastChannel（同瀏覽器）"]
+    IdbA["IndexedDB（離線與編輯歷史）"]
+    DocA --> CryptoA
+    DocA --> BcA
+    DocA --> IdbA
+  end
+
+  subgraph Guest["瀏覽器 B（已核准訪客）"]
+    direction TB
+    DocB["Y.Doc（程式碼、輸出、繪圖塗鴉）"]
+    CryptoB["AES-256-GCM + AAD (roomId)"]
+    BcB["BroadcastChannel（同瀏覽器）"]
+    IdbB["IndexedDB（離線與編輯歷史）"]
+    DocB --> CryptoB
+    DocB --> BcB
+    DocB --> IdbB
+  end
+
+  Relay["公開 MQTT-over-WSS 中繼（emqx.io ⇄ mosquitto.org 自動備援）<br/>無法解密內容 · 無法枚舉房間名稱 · 無法偽造房主簽章"]
+
+  BcA -. "同瀏覽器零延遲直連" .- BcB
+  CryptoA <-->|"WSS 二進位加密封包（僅傳密文）<br/>Topic: coding-pages/v1/t/<sha256>"| Relay
+  CryptoB <-->|"WSS 二進位加密封包（僅傳密文）<br/>Topic: coding-pages/v1/t/<sha256>"| Relay
 ```
 
 ## 為什麼需要公開 Broker？GitHub Pages vs Conclave (WebRTC)
