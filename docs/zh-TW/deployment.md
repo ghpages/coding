@@ -17,11 +17,16 @@ npm run dev
 ## 常用驗證與建置指令
 
 ```bash
-npm run typecheck   # TypeScript 型別檢查（tsc -b --noEmit）
-npm test            # 執行全部 Vitest 單元測試
-npm run build       # 型別檢查並建置多頁靜態產物至 dist/（index.html + docs.html）
-npm run preview     # 本地預覽 dist/ 正式建置版本
+npm run typecheck      # TypeScript 型別檢查（tsc -b --noEmit）
+npm test               # 執行全部 Vitest 單元測試
+npm run test:coverage  # 執行 Vitest 並產生 V8 LCOV 覆蓋率報告（coverage/lcov.info）
+npm run build          # 型別檢查並建置多頁靜態產物至 dist/（index.html + docs.html）
+npm run preview        # 本地預覽 dist/ 正式建置版本
 ```
+
+## Dev Container（VS Code / GitHub Codespaces）
+
+專案內建 [`.devcontainer/devcontainer.json`](../../.devcontainer/devcontainer.json)（Node.js 22、Git、GitHub CLI、Docker-outside-of-Docker、預轉發 `5173`/`4173` 埠與 Vitest / Coverage Gutters / Tailwind 擴充套件），可一鍵在 **GitHub Codespaces** 或 **VS Code Dev Containers** 開啟開發。詳見 [`.devcontainer/README.md`](../../.devcontainer/README.md)。
 
 ## GitHub Pages 自動化部署
 

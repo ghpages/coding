@@ -530,14 +530,16 @@ export function DocsApp() {
 
           <footer className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-default)] pt-6 text-[12.5px] text-[var(--fg-muted)]">
             <span>{copy.footer.text}</span>
-            <a
-              href="https://github.com/ghpages/coding"
-              target="_blank"
-              rel="noopener noreferrer"
-              className="text-[var(--accent-fg)] hover:underline"
-            >
-              {copy.footer.repoLink}
-            </a>
+            <div className="flex items-center gap-4">
+              <a
+                href="https://github.com/ghpages/coding"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="text-[var(--accent-fg)] hover:underline"
+              >
+                {copy.footer.repoLink}
+              </a>
+            </div>
           </footer>
         </main>
       </div>

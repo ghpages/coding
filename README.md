@@ -1,6 +1,8 @@
 # coding-pages
 
-**English** | [繁體中文](README.zh-TW.md) · [Live Coding Pad](https://ghpages.github.io/coding/) · [Interactive Guide & Docs (GH Pages)](https://ghpages.github.io/coding/docs.html)
+**English** | [繁體中文](README.zh-TW.md) · [Live Coding Pad](https://ghpages.github.io/coding/) · [Guide & Docs](https://ghpages.github.io/coding/docs.html)
+
+[![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
 
 Serverless real-time collaborative coding pad built for **GitHub Pages** with **GitHub Primer + shadcn/ui**, featuring **end-to-end encryption (AES-256-GCM)**, **signed Host Approval (ECDSA + ECDH + SAS)**, **PyTogether-style Draw Over Code & Whiteboard**, **IndexedDB saved sessions**, **Undo/Redo + Git-like edit history with diff compare & restore**, **optional Vim keybindings**, **offline URL snapshots**, and **JavaScript / TypeScript / Python (Pyodide Wasm) / Kotlin / Dart** execution.
 

@@ -14,11 +14,16 @@ Open the local Vite URL printed in the terminal (default `http://localhost:5173`
 ## Scripts & Verification
 
 ```bash
-npm run typecheck   # TypeScript project reference check (tsc -b --noEmit)
-npm test            # Run all Vitest unit tests once
-npm run build       # Typecheck and build static production bundle to dist/
-npm run preview     # Preview production dist/ bundle locally
+npm run typecheck      # TypeScript project reference check (tsc -b --noEmit)
+npm test               # Run all Vitest unit tests once
+npm run test:coverage  # Run Vitest unit tests with V8 LCOV coverage (coverage/lcov.info)
+npm run build          # Typecheck and build static production bundle to dist/ (index.html + docs.html)
+npm run preview        # Preview production dist/ bundle locally
 ```
+
+### Dev Container (VS Code & GitHub Codespaces)
+
+Open the repository in VS Code (**Dev Containers: Reopen in Container**) or **GitHub Codespaces** using [`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json) (Node.js 22, Git, GitHub CLI, Docker-outside-of-Docker, forwarded ports `5173`/`4173`, and Vitest/Coverage/Tailwind extensions). See [`.devcontainer/README.md`](../.devcontainer/README.md).
 
 ### Unit Test Suite
 

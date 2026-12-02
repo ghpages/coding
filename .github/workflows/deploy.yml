@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
 
       - name: Setup Node
         uses: actions/setup-node@v4
@@ -30,10 +32,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Typecheck & Test
-        run: npm run typecheck && npm test
+      - name: Typecheck & Test with Coverage
+        run: npm run typecheck && npm run test:coverage
 
-      - name: Build
+      - name: Build app & docs
         run: npm run build
 
       - name: Setup Pages

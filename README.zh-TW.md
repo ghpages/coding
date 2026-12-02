@@ -1,6 +1,8 @@
 # coding-pages
 
-[English](README.md) | **繁體中文** · [立即開啟線上編輯器](https://ghpages.github.io/coding/) · [互動介紹頁與說明文件 (GH Pages)](https://ghpages.github.io/coding/docs.html)
+[English](README.md) | **繁體中文** · [立即開啟線上編輯器](https://ghpages.github.io/coding/) · [互動介紹頁與文件](https://ghpages.github.io/coding/docs.html)
+
+[![Devcontainer](https://img.shields.io/badge/devcontainer-ready-blue.svg)](.devcontainer/README.md)
 
 專為 **GitHub Pages** 打造的零後端即時協作程式編輯器，採用 **GitHub Primer + shadcn/ui** 設計語言，內建 **端對端加密（AES-256-GCM）**、**ECDSA 簽章房主核准與 SAS 驗證碼**、**類 PyTogether 程式碼覆蓋繪圖與白板**、**IndexedDB 歷史工作階段記憶**、**Undo/Redo 與類 Git 編輯歷史（Diff 比對與還原）**、**選用 Vim 鍵位**、**離線壓縮快照連結**，以及 **JavaScript / TypeScript / Python (Pyodide Wasm) / Kotlin / Dart** 五種語言執行環境。
 
