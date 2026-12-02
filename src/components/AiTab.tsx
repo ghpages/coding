@@ -14,15 +14,19 @@ import {
   Trash2,
   Wand2,
 } from 'lucide-react';
+import { MarkdownText } from '@/components/MarkdownText';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
   type AiChatMessage,
   buildCodingAssistantMessages,
+  clearAiChatSession,
+  loadAiChatSession,
   loadAiProxyEndpoint,
   parseAiMarkdownSegments,
   probeAiProxyHealth,
+  saveAiChatSession,
   saveAiProxyEndpoint,
   sendAiProxyChat,
 } from '@/lib/aiProxyClient';
@@ -33,6 +37,7 @@ import { collapseDiffContext, computeLineDiff } from '@/lib/lineDiff';
 import type { ConsoleEntry, Language } from '@/types';
 
 interface AiTabProps {
+  roomId: string;
   language: Language;
   currentCode: string;
   entries: ConsoleEntry[];
@@ -49,9 +54,11 @@ const QUICK_PROMPTS = [
 
 function resolveBlockLanguage(fenceLang: string): Language | undefined {
   const norm = fenceLang.trim().toLowerCase();
-  if (norm === 'js' || norm === 'jsx' || norm === 'javascript') return 'javascript';
+  if (norm === 'js' || norm === 'jsx' || norm === 'mjs' || norm === 'cjs' || norm === 'javascript') {
+    return 'javascript';
+  }
   if (norm === 'ts' || norm === 'tsx' || norm === 'typescript') return 'typescript';
-  if (norm === 'py' || norm === 'python') return 'python';
+  if (norm === 'py' || norm === 'python' || norm === 'python3') return 'python';
   if (norm === 'kt' || norm === 'kts' || norm === 'kotlin') return 'kotlin';
   if (norm === 'dart') return 'dart';
   return isSupportedLanguage(norm) ? norm : undefined;
@@ -74,12 +81,17 @@ function AiCodeBlockCard({
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState(false);
 
-  const diff = useMemo(() => computeLineDiff(currentCode, code), [currentCode, code]);
-  const collapsedRows = useMemo(
-    () => (showDiff ? collapseDiffContext(diff.lines, 2) : []),
-    [diff.lines, showDiff],
-  );
   const detectedLang = resolveBlockLanguage(lang);
+  const canApplyToEditor = detectedLang !== undefined;
+
+  const diff = useMemo(
+    () => (canApplyToEditor ? computeLineDiff(currentCode, code) : null),
+    [canApplyToEditor, currentCode, code],
+  );
+  const collapsedRows = useMemo(
+    () => (showDiff && diff ? collapseDiffContext(diff.lines, 2) : []),
+    [diff, showDiff],
+  );
 
   const handleCopy = async () => {
     const ok = await copyText(code);
@@ -90,7 +102,7 @@ function AiCodeBlockCard({
   };
 
   const handleApply = async () => {
-    if (readOnly) return;
+    if (readOnly || !canApplyToEditor) return;
     await onApply(code, detectedLang);
     setApplied(true);
     window.setTimeout(() => setApplied(false), 2000);
@@ -101,8 +113,8 @@ function AiCodeBlockCard({
       <div className="flex flex-wrap items-center justify-between gap-1.5 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-2.5 py-1.5 text-[11.5px]">
         <div className="flex items-center gap-1.5 font-mono text-[var(--fg-muted)]">
           <Code2 className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>{lang || 'code'}</span>
-          {(diff.additions > 0 || diff.deletions > 0) && (
+          <span>{lang || 'text'}</span>
+          {diff && (diff.additions > 0 || diff.deletions > 0) && (
             <span className="tabular-nums text-[11px]">
               <span className="text-[var(--success-fg)]">+{diff.additions}</span>{' '}
               <span className="text-[var(--danger-fg)]">-{diff.deletions}</span>
@@ -111,16 +123,18 @@ function AiCodeBlockCard({
         </div>
 
         <div className="flex items-center gap-1">
-          <Button
-            variant="toggle"
-            size="sm"
-            aria-pressed={showDiff}
-            onClick={() => setShowDiff((v) => !v)}
-            className="h-[22px] px-1.5 text-[11px]"
-          >
-            <GitCompare className="h-3 w-3" aria-hidden="true" />
-            <span>Diff</span>
-          </Button>
+          {canApplyToEditor && (
+            <Button
+              variant="toggle"
+              size="sm"
+              aria-pressed={showDiff}
+              onClick={() => setShowDiff((v) => !v)}
+              className="h-[22px] px-1.5 text-[11px]"
+            >
+              <GitCompare className="h-3 w-3" aria-hidden="true" />
+              <span>Diff</span>
+            </Button>
+          )}
           <Button
             variant="ghost"
             size="sm"
@@ -134,7 +148,7 @@ function AiCodeBlockCard({
             )}
             <span>{copied ? 'Copied' : 'Copy'}</span>
           </Button>
-          {!readOnly && (
+          {canApplyToEditor && !readOnly && (
             <Button
               variant="accent"
               size="sm"
@@ -152,7 +166,7 @@ function AiCodeBlockCard({
         </div>
       </div>
 
-      {showDiff ? (
+      {showDiff && diff ? (
         <div className="max-h-[260px] overflow-auto font-mono text-[11.5px] leading-[1.55] tabular-nums">
           {!diff.hasChanges ? (
             <div className="px-3 py-2 text-[var(--fg-muted)] font-sans text-[12px]">
@@ -197,6 +211,7 @@ function AiCodeBlockCard({
 }
 
 export function AiTab({
+  roomId,
   language,
   currentCode,
   entries,
@@ -209,14 +224,52 @@ export function AiTab({
   const [relayOnline, setRelayOnline] = useState<boolean | null>(null);
   const [needsOriginAllow, setNeedsOriginAllow] = useState(false);
   const [includeContext, setIncludeContext] = useState(true);
-  const [messages, setMessages] = useState<AiChatMessage[]>([]);
+  const [chatSession, setChatSession] = useState(() => ({
+    roomId,
+    ...loadAiChatSession(roomId, () => `cp-ai-${randomId(8)}`),
+  }));
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const [cmdCopied, setCmdCopied] = useState(false);
 
-  const sessionIdRef = useRef(`cp-ai-${randomId(8)}`);
   const abortRef = useRef<AbortController | null>(null);
   const scrollEndRef = useRef<HTMLDivElement | null>(null);
+  const messages = chatSession.messages;
+
+  const updateRoomMessages = useCallback(
+    (targetRoomId: string, updater: (prev: AiChatMessage[]) => AiChatMessage[]) => {
+      setChatSession((prev) => {
+        if (prev.roomId !== targetRoomId) return prev;
+        return {
+          ...prev,
+          messages: updater(prev.messages),
+        };
+      });
+    },
+    [],
+  );
+
+  // Switch cleanly to each room's persisted AI chat session when switching rooms
+  useEffect(() => {
+    setChatSession((prev) => {
+      if (prev.roomId === roomId) return prev;
+      abortRef.current?.abort();
+      abortRef.current = null;
+      setBusy(false);
+      return {
+        roomId,
+        ...loadAiChatSession(roomId, () => `cp-ai-${randomId(8)}`),
+      };
+    });
+  }, [roomId]);
+
+  // Persist current room's AI chat session locally so tab switches & reloads never lose history
+  useEffect(() => {
+    saveAiChatSession(chatSession.roomId, {
+      sessionId: chatSession.sessionId,
+      messages: chatSession.messages,
+    });
+  }, [chatSession]);
 
   const currentOrigin =
     typeof window !== 'undefined' && window.location.origin
@@ -253,14 +306,17 @@ export function AiTab({
       if (!overridePrompt) setInput('');
       setNeedsOriginAllow(false);
 
+      const targetRoomId = chatSession.roomId;
+      const targetSessionId = chatSession.sessionId;
+      const priorMessages = chatSession.messages;
+
       const userMsg: AiChatMessage = {
         id: `u-${randomId(6)}`,
         role: 'user',
         content: prompt,
         createdAt: Date.now(),
       };
-      const nextHistory = [...messages, userMsg];
-      setMessages(nextHistory);
+      updateRoomMessages(targetRoomId, (prev) => [...prev, userMsg]);
       setBusy(true);
 
       const controller = new AbortController();
@@ -271,7 +327,7 @@ export function AiTab({
           language,
           code: currentCode,
           entries,
-          history: messages,
+          history: priorMessages,
           prompt,
           includeContext,
         });
@@ -279,7 +335,7 @@ export function AiTab({
         const res = await sendAiProxyChat({
           endpoint,
           messages: payloadMessages,
-          sessionId: sessionIdRef.current,
+          sessionId: targetSessionId,
           signal: controller.signal,
         });
 
@@ -287,7 +343,7 @@ export function AiTab({
 
         if (res.ok) {
           setRelayOnline(true);
-          setMessages((prev) => [
+          updateRoomMessages(targetRoomId, (prev) => [
             ...prev,
             {
               id: `a-${randomId(6)}`,
@@ -299,7 +355,7 @@ export function AiTab({
         } else {
           if (res.offline) setRelayOnline(false);
           if (res.unauthorizedOrigin) setNeedsOriginAllow(true);
-          setMessages((prev) => [
+          updateRoomMessages(targetRoomId, (prev) => [
             ...prev,
             {
               id: `e-${randomId(6)}`,
@@ -316,7 +372,7 @@ export function AiTab({
         }
       } catch {
         if (!controller.signal.aborted) {
-          setMessages((prev) => [
+          updateRoomMessages(targetRoomId, (prev) => [
             ...prev,
             {
               id: `e-${randomId(6)}`,
@@ -328,12 +384,40 @@ export function AiTab({
           ]);
         }
       } finally {
-        abortRef.current = null;
-        setBusy(false);
+        if (abortRef.current === controller) {
+          abortRef.current = null;
+          setBusy(false);
+        }
       }
     },
-    [busy, currentCode, currentOrigin, endpoint, entries, includeContext, input, language, messages, setupCmd],
+    [
+      busy,
+      chatSession.messages,
+      chatSession.roomId,
+      chatSession.sessionId,
+      currentCode,
+      currentOrigin,
+      endpoint,
+      entries,
+      includeContext,
+      input,
+      language,
+      setupCmd,
+      updateRoomMessages,
+    ],
   );
+
+  const handleClearChat = useCallback(() => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setBusy(false);
+    clearAiChatSession(roomId);
+    setChatSession({
+      roomId,
+      sessionId: `cp-ai-${randomId(8)}`,
+      messages: [],
+    });
+  }, [roomId]);
 
   const handleStop = () => {
     abortRef.current?.abort();
@@ -420,7 +504,7 @@ export function AiTab({
             <Button
               variant="ghost"
               size="icon"
-              onClick={() => setMessages([])}
+              onClick={handleClearChat}
               aria-label="Clear AI chat history"
               className="h-[24px] w-[24px]"
             >
@@ -561,9 +645,7 @@ export function AiTab({
                         onApply={onApplyCode}
                       />
                     ) : (
-                      <div key={`${msg.id}-t-${i}`} className="whitespace-pre-wrap break-words">
-                        {seg.text}
-                      </div>
+                      <MarkdownText key={`${msg.id}-t-${i}`} text={seg.text} />
                     ),
                   )}
                 </div>

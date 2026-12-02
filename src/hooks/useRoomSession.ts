@@ -4,6 +4,7 @@ import {
   loadHostRoomRecord,
   saveHostRoomRecord,
 } from '@/lib/accessControl';
+import { clearAiChatSession, clearAllAiChatSessions } from '@/lib/aiProxyClient';
 import { copyText } from '@/lib/clipboard';
 import { CollabSession, EMPTY_OUTPUT_META } from '@/lib/collab';
 import {
@@ -781,6 +782,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const handleDeletePastSession = useCallback(
     async (targetRoomId: string) => {
       await deleteSessionAndRoomData(targetRoomId);
+      clearAiChatSession(targetRoomId);
       await refreshPastSessions();
       if (targetRoomId === roomId) {
         handleNewRoom();
@@ -794,6 +796,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const handleClearAllLocalSessions = useCallback(async () => {
     await sessionRef.current?.purgeLocalData();
     await clearAllLocalData();
+    clearAllAiChatSessions();
     await refreshPastSessions();
     showStatus('Cleared all local rooms, edit histories & keys');
     handleNewRoom();

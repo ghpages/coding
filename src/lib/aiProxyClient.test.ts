@@ -2,8 +2,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_AI_PROXY_ENDPOINT,
   buildCodingAssistantMessages,
+  clearAiChatSession,
+  clearAllAiChatSessions,
+  loadAiChatSession,
   normalizeAiProxyEndpoint,
   parseAiMarkdownSegments,
+  saveAiChatSession,
   sendAiProxyChat,
 } from './aiProxyClient';
 
@@ -96,5 +100,50 @@ describe('aiProxyClient', () => {
     expect(deniedRes.ok).toBe(false);
     expect(deniedRes.unauthorizedOrigin).toBe(true);
     expect(deniedRes.content).toContain('Origin not allowed');
+  });
+
+  it('persists, isolates, and clears AI chat sessions per roomId', () => {
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      get length() {
+        return store.size;
+      },
+      key: (i: number) => Array.from(store.keys())[i] ?? null,
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    });
+
+    saveAiChatSession('room-a', {
+      sessionId: 'sess-a',
+      messages: [{ id: '1', role: 'user', content: 'Hello A', createdAt: 100 }],
+    });
+    saveAiChatSession('room-b', {
+      sessionId: 'sess-b',
+      messages: [{ id: '2', role: 'user', content: 'Hello B', createdAt: 200 }],
+    });
+
+    expect(loadAiChatSession('room-a', () => 'fallback')).toEqual({
+      sessionId: 'sess-a',
+      messages: [{ id: '1', role: 'user', content: 'Hello A', createdAt: 100 }],
+    });
+    expect(loadAiChatSession('room-b', () => 'fallback')).toEqual({
+      sessionId: 'sess-b',
+      messages: [{ id: '2', role: 'user', content: 'Hello B', createdAt: 200 }],
+    });
+
+    clearAiChatSession('room-a');
+    expect(loadAiChatSession('room-a', () => 'fresh-a')).toEqual({
+      sessionId: 'fresh-a',
+      messages: [],
+    });
+    expect(loadAiChatSession('room-b', () => 'fresh-b').messages).toHaveLength(1);
+
+    clearAllAiChatSessions();
+    expect(loadAiChatSession('room-b', () => 'fresh-b').messages).toHaveLength(0);
   });
 });

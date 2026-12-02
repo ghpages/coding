@@ -296,8 +296,13 @@ export function ConsolePanel({
           <OutputTab entries={entries} language={language} />
         </TabsContent>
 
-        <TabsContent value="ai" className="flex flex-col min-h-0">
+        <TabsContent
+          value="ai"
+          forceMount
+          className="flex flex-col min-h-0 data-[state=inactive]:hidden"
+        >
           <AiTab
+            roomId={roomId}
             language={language}
             currentCode={currentCode}
             entries={entries}

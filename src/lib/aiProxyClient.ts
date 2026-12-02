@@ -3,6 +3,8 @@ import type { ConsoleEntry, Language } from '@/types';
 
 export const DEFAULT_AI_PROXY_ENDPOINT = 'http://127.0.0.1:8788';
 const ENDPOINT_STORAGE_KEY = 'coding-pages:ai-proxy-endpoint';
+const AI_CHAT_STORAGE_PREFIX = 'coding-pages:ai-chat:';
+const MAX_PERSISTED_AI_MESSAGES = 40;
 
 export interface AiChatMessage {
   id: string;
@@ -10,6 +12,11 @@ export interface AiChatMessage {
   content: string;
   createdAt: number;
   error?: boolean;
+}
+
+export interface PersistedAiChatSession {
+  sessionId: string;
+  messages: AiChatMessage[];
 }
 
 export type MarkdownSegment =
@@ -57,31 +64,150 @@ export function saveAiProxyEndpoint(raw: string): string {
   return clean;
 }
 
+export function loadAiChatSession(
+  roomId: string,
+  createSessionId: () => string,
+): PersistedAiChatSession {
+  if (roomId) {
+    try {
+      const raw = localStorage.getItem(`${AI_CHAT_STORAGE_PREFIX}${roomId}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<PersistedAiChatSession>;
+        const sessionId =
+          typeof parsed.sessionId === 'string' && parsed.sessionId.trim()
+            ? parsed.sessionId
+            : createSessionId();
+        const messages = Array.isArray(parsed.messages)
+          ? parsed.messages
+              .filter(
+                (m): m is AiChatMessage =>
+                  Boolean(m) &&
+                  typeof m.id === 'string' &&
+                  (m.role === 'user' || m.role === 'assistant') &&
+                  typeof m.content === 'string' &&
+                  typeof m.createdAt === 'number',
+              )
+              .slice(-MAX_PERSISTED_AI_MESSAGES)
+          : [];
+        return { sessionId, messages };
+      }
+    } catch {
+      // ignore malformed storage
+    }
+  }
+  return { sessionId: createSessionId(), messages: [] };
+}
+
+export function saveAiChatSession(roomId: string, session: PersistedAiChatSession): void {
+  if (!roomId) return;
+  try {
+    const key = `${AI_CHAT_STORAGE_PREFIX}${roomId}`;
+    if (session.messages.length === 0) {
+      localStorage.removeItem(key);
+      return;
+    }
+    const trimmed: PersistedAiChatSession = {
+      sessionId: session.sessionId,
+      messages: session.messages.slice(-MAX_PERSISTED_AI_MESSAGES),
+    };
+    localStorage.setItem(key, JSON.stringify(trimmed));
+  } catch {
+    // ignore quota errors
+  }
+}
+
+export function clearAiChatSession(roomId: string): void {
+  if (!roomId) return;
+  try {
+    localStorage.removeItem(`${AI_CHAT_STORAGE_PREFIX}${roomId}`);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAllAiChatSessions(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(AI_CHAT_STORAGE_PREFIX)) {
+        keys.push(k);
+      }
+    }
+    for (const k of keys) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function dedentLines(lines: string[]): string {
+  const nonEmpty = lines.filter((l) => l.trim().length > 0);
+  if (nonEmpty.length === 0) return lines.join('\n').trim();
+  let minIndent = Infinity;
+  for (const l of nonEmpty) {
+    const match = l.match(/^[ \t]*/);
+    const len = match ? match[0].length : 0;
+    if (len < minIndent) minIndent = len;
+  }
+  if (!Number.isFinite(minIndent) || minIndent === 0) {
+    return lines.join('\n');
+  }
+  return lines.map((l) => (l.trim().length === 0 ? '' : l.slice(minIndent))).join('\n');
+}
+
 /**
  * Splits an AI assistant reply into prose segments and fenced code blocks
+ * (supporting both top-level and list-indented ``` / ~~~ fences with clean dedenting)
  * so each proposed code block can offer Copy, Preview Diff, and Apply to Editor.
  */
 export function parseAiMarkdownSegments(markdown: string): MarkdownSegment[] {
+  const lines = markdown.replace(/\r\n/g, '\n').split('\n');
   const segments: MarkdownSegment[] = [];
-  const regex = /```([a-zA-Z0-9_-]*)\r?\n([\s\S]*?)```/g;
-  let lastIndex = 0;
-  let match: RegExpExecArray | null;
+  let proseBuf: string[] = [];
+  let i = 0;
 
-  while ((match = regex.exec(markdown)) !== null) {
-    if (match.index > lastIndex) {
-      const prose = markdown.slice(lastIndex, match.index).trim();
-      if (prose) segments.push({ type: 'text', text: prose });
+  const flushProse = () => {
+    const text = proseBuf.join('\n').trim();
+    if (text) segments.push({ type: 'text', text });
+    proseBuf = [];
+  };
+
+  while (i < lines.length) {
+    const openMatch = lines[i].match(/^[ \t]*(`{3,}|~{3,})[ \t]*([a-zA-Z0-9_+-]*)[ \t]*$/);
+    if (openMatch) {
+      const fenceChar = openMatch[1][0];
+      const fenceLen = openMatch[1].length;
+      const lang = (openMatch[2] || '').toLowerCase();
+      const closeRe = new RegExp(`^[ \\t]*${fenceChar}{${fenceLen},}[ \\t]*$`);
+
+      let endIdx = -1;
+      for (let j = i + 1; j < lines.length; j++) {
+        if (closeRe.test(lines[j])) {
+          endIdx = j;
+          break;
+        }
+      }
+
+      if (endIdx !== -1) {
+        flushProse();
+        const codeLines = lines.slice(i + 1, endIdx);
+        segments.push({
+          type: 'code',
+          lang,
+          code: dedentLines(codeLines),
+        });
+        i = endIdx + 1;
+        continue;
+      }
     }
-    const lang = (match[1] || '').toLowerCase();
-    const code = match[2].replace(/\n$/, '');
-    segments.push({ type: 'code', lang, code });
-    lastIndex = match.index + match[0].length;
+
+    proseBuf.push(lines[i]);
+    i++;
   }
 
-  if (lastIndex < markdown.length) {
-    const tail = markdown.slice(lastIndex).trim();
-    if (tail) segments.push({ type: 'text', text: tail });
-  }
+  flushProse();
 
   if (segments.length === 0 && markdown.trim()) {
     segments.push({ type: 'text', text: markdown.trim() });
