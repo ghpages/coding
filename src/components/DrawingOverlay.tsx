@@ -271,6 +271,7 @@ export function DrawingOverlay({
   const [hoveredEraseId, setHoveredEraseId] = useState<string | null>(null);
   const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
   const [remoteDrafts, setRemoteDrafts] = useState<DrawingStroke[]>([]);
+  const [graceDrafts, setGraceDrafts] = useState<Array<{ stroke: DrawingStroke; expiresAt: number }>>([]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const isDrawingRef = useRef(false);
@@ -279,11 +280,28 @@ export function DrawingOverlay({
   const lastPointerPtRef = useRef<DrawingPoint | null>(null);
   const lastErasePtRef = useRef<DrawingPoint | null>(null);
   const presenceFlushTimerRef = useRef<number | null>(null);
+  const clearDraftTimerRef = useRef<number | null>(null);
+  const holdingDraftRef = useRef<DrawingStroke | null>(null);
+  const prevRemoteDraftsRef = useRef<Map<number, DrawingStroke>>(new Map());
+  const committedIdsRef = useRef<Set<string>>(new Set());
   const pendingPresenceRef = useRef<{
     pt: DrawingPoint | null;
     draft: DrawingStroke | null;
     isStrokeActive: boolean;
   } | null>(null);
+
+  const committedIds = useMemo(() => new Set(strokes.map((s) => s.id)), [strokes]);
+  committedIdsRef.current = committedIds;
+
+  // Prune any held grace drafts as soon as their committed CRDT stroke arrives (or expires)
+  useEffect(() => {
+    setGraceDrafts((prev) => {
+      if (prev.length === 0) return prev;
+      const now = Date.now();
+      const next = prev.filter((item) => !committedIds.has(item.stroke.id) && item.expiresAt > now);
+      return next.length === prev.length ? prev : next;
+    });
+  }, [committedIds]);
 
   // Follow userColor by default unless the user explicitly picked another swatch
   useEffect(() => {
@@ -294,9 +312,13 @@ export function DrawingOverlay({
 
   // Subscribe to remote peers' live drawing cursors AND live in-progress strokes via Awareness
   useEffect(() => {
+    const graceTimers = new Set<number>();
+
     const syncRemoteDrawingState = () => {
       const nextCursors: RemoteDrawingCursor[] = [];
       const nextDrafts: DrawingStroke[] = [];
+      const nextDraftByClient = new Map<number, DrawingStroke>();
+
       session.awareness.getStates().forEach((state, clientId) => {
         if (clientId === session.doc.clientID) return;
         const dc = state?.drawingCursor as
@@ -323,9 +345,50 @@ export function DrawingOverlay({
           const cleanDraft = sanitizeDrawingStroke(state.drawingDraft, clientId);
           if (cleanDraft) {
             nextDrafts.push(cleanDraft);
+            nextDraftByClient.set(clientId, cleanDraft);
           }
         }
       });
+
+      // Keep recently finished remote drafts visible briefly while their Yjs CRDT commit
+      // is in flight so a stroke never flickers or disappears on mouse release.
+      const newlyFinished: DrawingStroke[] = [];
+      prevRemoteDraftsRef.current.forEach((prevDraft, clientId) => {
+        const currDraft = nextDraftByClient.get(clientId);
+        if (
+          (!currDraft || currDraft.id !== prevDraft.id) &&
+          !committedIdsRef.current.has(prevDraft.id)
+        ) {
+          newlyFinished.push(prevDraft);
+        }
+      });
+      prevRemoteDraftsRef.current = nextDraftByClient;
+
+      if (newlyFinished.length > 0) {
+        const expiresAt = Date.now() + 4500;
+        setGraceDrafts((prev) => {
+          const byId = new Map<string, { stroke: DrawingStroke; expiresAt: number }>();
+          const now = Date.now();
+          for (const item of prev) {
+            if (!committedIdsRef.current.has(item.stroke.id) && item.expiresAt > now) {
+              byId.set(item.stroke.id, item);
+            }
+          }
+          for (const s of newlyFinished) {
+            byId.set(s.id, { stroke: s, expiresAt });
+          }
+          return Array.from(byId.values());
+        });
+        const t = window.setTimeout(() => {
+          graceTimers.delete(t);
+          const now = Date.now();
+          setGraceDrafts((prev) =>
+            prev.filter((item) => !committedIdsRef.current.has(item.stroke.id) && item.expiresAt > now),
+          );
+        }, 4600);
+        graceTimers.add(t);
+      }
+
       setRemoteCursors(nextCursors);
       setRemoteDrafts(nextDrafts);
     };
@@ -334,6 +397,10 @@ export function DrawingOverlay({
     session.awareness.on('change', syncRemoteDrawingState);
     return () => {
       session.awareness.off('change', syncRemoteDrawingState);
+      for (const t of graceTimers) {
+        window.clearTimeout(t);
+      }
+      graceTimers.clear();
     };
   }, [session]);
 
@@ -344,6 +411,11 @@ export function DrawingOverlay({
         window.clearTimeout(presenceFlushTimerRef.current);
         presenceFlushTimerRef.current = null;
       }
+      if (clearDraftTimerRef.current !== null) {
+        window.clearTimeout(clearDraftTimerRef.current);
+        clearDraftTimerRef.current = null;
+      }
+      holdingDraftRef.current = null;
       pendingPresenceRef.current = null;
       const prev = session.awareness.getLocalState();
       if (prev && (prev.drawingCursor != null || prev.drawingDraft != null)) {
@@ -479,6 +551,12 @@ export function DrawingOverlay({
     } catch {
       // Synthetic or unsupported pointer capture
     }
+    if (clearDraftTimerRef.current !== null) {
+      window.clearTimeout(clearDraftTimerRef.current);
+      clearDraftTimerRef.current = null;
+    }
+    holdingDraftRef.current = null;
+
     isDrawingRef.current = true;
     lastPointerPtRef.current = pt;
 
@@ -515,7 +593,7 @@ export function DrawingOverlay({
       if (tool === 'eraser') {
         setHoveredEraseId(findTopStrokeAtPoint(pt));
       }
-      publishDrawingPresence(pt, null, false);
+      publishDrawingPresence(pt, holdingDraftRef.current, false);
       return;
     }
 
@@ -550,14 +628,37 @@ export function DrawingOverlay({
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     lastErasePtRef.current = null;
+    if (presenceFlushTimerRef.current !== null) {
+      window.clearTimeout(presenceFlushTimerRef.current);
+      presenceFlushTimerRef.current = null;
+    }
+    pendingPresenceRef.current = null;
+
     const finished = draftRef.current;
     draftRef.current = null;
     setDraftStroke(null);
-    // Commit to Yjs CRDT first, then clear the ephemeral live draft so remote peers
-    // transition seamlessly from live draft to committed stroke without flicker.
+
+    // 1. Commit to Yjs CRDT first (with 350ms idempotent reliability retry in CollabSession).
     if (finished && finished.points.length > 0) {
       session.addDrawingStroke(finished);
+      // 2. Keep the finalized draft in Awareness briefly (300ms) instead of firing a
+      //    back-to-back clear packet that could race ahead of or collide with the CRDT commit.
+      holdingDraftRef.current = finished;
+      if (clearDraftTimerRef.current !== null) {
+        window.clearTimeout(clearDraftTimerRef.current);
+      }
+      clearDraftTimerRef.current = window.setTimeout(() => {
+        clearDraftTimerRef.current = null;
+        if (holdingDraftRef.current?.id === finished.id) {
+          holdingDraftRef.current = null;
+          if (!isDrawingRef.current) {
+            publishDrawingPresence(lastPointerPtRef.current, null, false, true);
+          }
+        }
+      }, 300);
+      return;
     }
+
     publishDrawingPresence(lastPointerPtRef.current, null, false, true);
   };
 
@@ -565,15 +666,24 @@ export function DrawingOverlay({
     setHoveredEraseId(null);
     if (!isDrawingRef.current) {
       lastPointerPtRef.current = null;
-      publishDrawingPresence(null, null, false, true);
+      publishDrawingPresence(null, holdingDraftRef.current, false, true);
     }
   };
 
-  const committedIds = useMemo(() => new Set(strokes.map((s) => s.id)), [strokes]);
-  const liveRemoteDrafts = useMemo(
-    () => remoteDrafts.filter((d) => !committedIds.has(d.id)),
-    [committedIds, remoteDrafts],
-  );
+  const liveRemoteDrafts = useMemo(() => {
+    const byId = new Map<string, DrawingStroke>();
+    for (const item of graceDrafts) {
+      if (!committedIds.has(item.stroke.id)) {
+        byId.set(item.stroke.id, item.stroke);
+      }
+    }
+    for (const d of remoteDrafts) {
+      if (!committedIds.has(d.id)) {
+        byId.set(d.id, d);
+      }
+    }
+    return Array.from(byId.values());
+  }, [committedIds, graceDrafts, remoteDrafts]);
 
   const authorLabels = useMemo(() => selectStrokeAuthorLabels(strokes), [strokes]);
   const draftAnchor = draftStroke ? getStrokeLabelAnchor(draftStroke) : null;

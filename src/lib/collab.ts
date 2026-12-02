@@ -34,6 +34,8 @@ export const MSG_AWARENESS = 1;
 export const MSG_QUERY_AWARENESS = 2;
 
 const REMOTE_ORIGIN = 'collab-remote';
+const DRAWING_TX_ORIGIN = 'collab-drawing';
+const DRAWING_RETRY_DELAY_MS = 350;
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
 const MAX_SHARED_OUTPUT_ENTRIES = 500;
@@ -290,6 +292,7 @@ export class CollabSession {
   private lastQueryReplyAt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
+  private retryUpdateTimers = new Set<ReturnType<typeof setTimeout>>();
   private unsubscribers: Array<() => void> = [];
   private destroyed = false;
 
@@ -370,7 +373,20 @@ export class CollabSession {
     // Broadcast local Y.Doc updates to BroadcastChannel + MQTT WSS relay
     const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
       if (origin === REMOTE_ORIGIN || this.destroyed) return;
-      this.broadcast(encodeDocUpdateMessage(update));
+      const msg = encodeDocUpdateMessage(update);
+      this.broadcast(msg);
+      // Drawing commits occur right after a stream of live awareness frames, which can
+      // momentarily trip public MQTT QoS-0 rate limits. Re-broadcast the idempotent Yjs
+      // update once after 350ms (fresh AES-GCM IV) so peers never lose a finished stroke.
+      if (origin === DRAWING_TX_ORIGIN && this.networkEnabled && typeof setTimeout !== 'undefined') {
+        const timer = setTimeout(() => {
+          this.retryUpdateTimers.delete(timer);
+          if (!this.destroyed && this.canTransmit()) {
+            this.broadcast(msg);
+          }
+        }, DRAWING_RETRY_DELAY_MS);
+        this.retryUpdateTimers.add(timer);
+      }
     };
     this.doc.on('update', handleDocUpdate);
     this.unsubscribers.push(() => this.doc.off('update', handleDocUpdate));
@@ -884,7 +900,7 @@ export class CollabSession {
         this.yDrawings.delete(0, this.yDrawings.length - MAX_DRAWING_STROKES + 1);
       }
       this.yDrawings.push([clean]);
-    });
+    }, DRAWING_TX_ORIGIN);
   }
 
   removeDrawingStroke(strokeId: string): boolean {
@@ -906,7 +922,7 @@ export class CollabSession {
       for (const idx of indices) {
         this.yDrawings.delete(idx, 1);
       }
-    });
+    }, DRAWING_TX_ORIGIN);
     return indices.length;
   }
 
@@ -923,7 +939,7 @@ export class CollabSession {
       for (const idx of indices) {
         this.yDrawings.delete(idx, 1);
       }
-    });
+    }, DRAWING_TX_ORIGIN);
     return indices.length;
   }
 
@@ -933,7 +949,7 @@ export class CollabSession {
       if (authorId === undefined || arr[i]?.authorId === authorId) {
         this.doc.transact(() => {
           this.yDrawings.delete(i, 1);
-        });
+        }, DRAWING_TX_ORIGIN);
         return true;
       }
     }
@@ -944,7 +960,7 @@ export class CollabSession {
     if (this.yDrawings.length === 0) return;
     this.doc.transact(() => {
       this.yDrawings.delete(0, this.yDrawings.length);
-    });
+    }, DRAWING_TX_ORIGIN);
   }
 
   /**
@@ -992,6 +1008,10 @@ export class CollabSession {
       clearTimeout(this.retrySyncTimer);
       this.retrySyncTimer = null;
     }
+    for (const timer of this.retryUpdateTimers) {
+      clearTimeout(timer);
+    }
+    this.retryUpdateTimers.clear();
 
     awarenessProtocol.removeAwarenessStates(this.awareness, [this.doc.clientID], 'session-destroy');
     for (const unsub of this.unsubscribers) {
