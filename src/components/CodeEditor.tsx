@@ -118,12 +118,13 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         fontVariantNumeric: 'tabular-nums',
       },
       '.cm-lineNumbers .cm-gutterElement': {
-        padding: '0 12px 0 16px',
-        minWidth: '46px',
-        fontSize: '12px',
+        padding: '0 5px 0 8px',
+        minWidth: '28px',
+        fontSize: '11.5px',
       },
       '.cm-foldGutter .cm-gutterElement': {
-        padding: '0 4px',
+        padding: '0 3px 0 0',
+        fontSize: '11px',
       },
       '.cm-matchingBracket, .cm-nonmatchingBracket': {
         backgroundColor: 'var(--editor-bracket-bg)',
