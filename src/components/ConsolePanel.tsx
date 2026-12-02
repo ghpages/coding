@@ -36,12 +36,14 @@ import type {
   ParticipantRole,
   PeerUser,
   RuntimeState,
+  SharedOutputMeta,
 } from '@/types';
 
 interface ConsolePanelProps {
   activeTab: 'output' | 'info';
   onTabChange: (tab: 'output' | 'info') => void;
   entries: ConsoleEntry[];
+  outputMeta: SharedOutputMeta;
   language: Language;
   runtimeState: RuntimeState;
   runtimeDetail: string;
@@ -129,6 +131,7 @@ export function ConsolePanel({
   activeTab,
   onTabChange,
   entries,
+  outputMeta,
   language,
   runtimeState,
   runtimeDetail,
@@ -216,15 +219,33 @@ export function ConsolePanel({
 
           {activeTab === 'output' && (
             <div className="flex items-center gap-1.5 shrink-0">
-              {(runtimeState === 'running' || runtimeState === 'loading') && (
+              {outputMeta.runnerName && outputMeta.status !== 'idle' && (
+                <Badge variant="default" className="hidden md:inline-flex gap-1.5 max-w-[140px]">
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: outputMeta.runnerColor ?? 'var(--accent-fg)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{outputMeta.runnerName}</span>
+                </Badge>
+              )}
+
+              {(runtimeState === 'running' ||
+                runtimeState === 'loading' ||
+                outputMeta.status === 'running') && (
                 <Badge variant="accent" className="font-mono tabular-nums">
                   <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  <span>{runtimeDetail || 'Running'}</span>
+                  <span>
+                    {runtimeState === 'running' || runtimeState === 'loading'
+                      ? runtimeDetail || 'Running'
+                      : `${outputMeta.runnerName ?? 'Peer'} running`}
+                  </span>
                 </Badge>
               )}
 
               {runtimeState !== 'running' &&
                 runtimeState !== 'loading' &&
+                outputMeta.status !== 'running' &&
                 lastDurationMs !== null && (
                   <Badge
                     variant={lastRunOk ? 'success' : 'danger'}

@@ -12,7 +12,7 @@ import {
   loadHostRoomRecord,
   saveHostRoomRecord,
 } from '@/lib/accessControl';
-import { CollabSession } from '@/lib/collab';
+import { CollabSession, EMPTY_OUTPUT_META } from '@/lib/collab';
 import { generateRoomKeyBase64Url, importRoomKey } from '@/lib/crypto';
 import {
   STARTER_CODE,
@@ -46,6 +46,7 @@ import type {
   ParticipantRole,
   PeerUser,
   RuntimeState,
+  SharedOutputMeta,
   SnapshotPayload,
   SyncState,
   VimMode,
@@ -213,6 +214,7 @@ export function App() {
   const [syncState, setSyncState] = useState<SyncState>('connecting');
   const [peers, setPeers] = useState<PeerUser[]>([]);
   const [entries, setEntries] = useState<ConsoleEntry[]>([]);
+  const [outputMeta, setOutputMeta] = useState<SharedOutputMeta>(EMPTY_OUTPUT_META);
   const [runtimeState, setRuntimeState] = useState<RuntimeState>('idle');
   const [runtimeDetail, setRuntimeDetail] = useState('');
   const [lastDurationMs, setLastDurationMs] = useState<number | null>(null);
@@ -291,6 +293,18 @@ export function App() {
       },
       onLanguageChange: (nextLang) => {
         if (active) setLanguage(nextLang);
+      },
+      onOutputChange: (snapshot) => {
+        if (!active) return;
+        setEntries(snapshot.entries);
+        setOutputMeta(snapshot.meta);
+        if (snapshot.meta.status === 'ok' || snapshot.meta.status === 'error') {
+          setLastDurationMs(snapshot.meta.durationMs);
+          setLastRunOk(snapshot.meta.status === 'ok');
+        } else if (snapshot.meta.status === 'idle' || snapshot.meta.status === 'running') {
+          setLastDurationMs(null);
+          setLastRunOk(null);
+        }
       },
     });
 
@@ -392,6 +406,15 @@ export function App() {
         if (persistedLang) {
           setLanguage(persistedLang);
         }
+        const persistedOut = nextSession.getOutputSnapshot();
+        if (persistedOut.entries.length > 0 || persistedOut.meta.status !== 'idle') {
+          setEntries(persistedOut.entries);
+          setOutputMeta(persistedOut.meta);
+          if (persistedOut.meta.status === 'ok' || persistedOut.meta.status === 'error') {
+            setLastDurationMs(persistedOut.meta.durationMs);
+            setLastRunOk(persistedOut.meta.status === 'ok');
+          }
+        }
       }
     });
 
@@ -429,10 +452,21 @@ export function App() {
     ]);
   }, []);
 
+  const localUserRef = useRef(localUser);
+  localUserRef.current = localUser;
+
+  const roleRef = useRef(role);
+  roleRef.current = role;
+
   const handleClear = useCallback(() => {
-    setEntries([]);
-    setLastDurationMs(null);
-    setLastRunOk(null);
+    if (roleRef.current !== 'viewer' && sessionRef.current) {
+      sessionRef.current.clearSharedOutput();
+    } else {
+      setEntries([]);
+      setOutputMeta(EMPTY_OUTPUT_META);
+      setLastDurationMs(null);
+      setLastRunOk(null);
+    }
   }, []);
 
   const languageRef = useRef(language);
@@ -443,21 +477,69 @@ export function App() {
     if (!activeSession) return;
     const code = activeSession.getCode();
     const lang = languageRef.current;
+    const canShare = roleRef.current !== 'viewer';
+    const user = localUserRef.current;
+
     setActiveRightTab('output');
-    setEntries([]);
-    setLastDurationMs(null);
-    setLastRunOk(null);
+
+    let sharedRunToken: string | undefined;
+    if (canShare) {
+      sharedRunToken = activeSession.startSharedRun({
+        runnerName: user.name,
+        runnerColor: user.color,
+        language: lang,
+      });
+    } else {
+      setEntries([]);
+      setOutputMeta({
+        runToken: null,
+        runnerName: `${user.name} (local)`,
+        runnerColor: user.color,
+        language: lang,
+        status: 'running',
+        durationMs: null,
+      });
+      setLastDurationMs(null);
+      setLastRunOk(null);
+    }
 
     runnerRef.current?.run(lang, code, {
-      onLog: (level, text) => appendLog(level, text),
-      onClear: () => setEntries([]),
+      onLog: (level, text) => {
+        const entry: ConsoleEntry = {
+          id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          level,
+          text,
+          timestamp: Date.now(),
+        };
+        if (canShare) {
+          activeSession.appendSharedOutput(entry, sharedRunToken);
+        } else {
+          appendLog(level, text);
+        }
+      },
+      onClear: () => {
+        if (canShare) {
+          activeSession.clearSharedOutput();
+        } else {
+          setEntries([]);
+        }
+      },
       onRuntimeState: (state, detail) => {
         setRuntimeState(state);
         setRuntimeDetail(detail ?? '');
       },
       onComplete: ({ ok, durationMs, aborted }) => {
-        setLastDurationMs(durationMs);
-        setLastRunOk(ok);
+        if (canShare) {
+          activeSession.finishSharedRun({ ok, durationMs, aborted }, sharedRunToken);
+        } else {
+          setLastDurationMs(durationMs);
+          setLastRunOk(ok);
+          setOutputMeta((prev) => ({
+            ...prev,
+            status: aborted ? 'aborted' : ok ? 'ok' : 'error',
+            durationMs,
+          }));
+        }
         if (!aborted) {
           showStatus(ok ? `Executed in ${durationMs}ms` : `Exited with error (${durationMs}ms)`);
         }
@@ -551,6 +633,7 @@ export function App() {
     setApprovedMembers([]);
     setSnapshotBanner(false);
     setEntries([]);
+    setOutputMeta(EMPTY_OUTPUT_META);
     setLastDurationMs(null);
     setLastRunOk(null);
     setRoomId(nextRoom);
@@ -888,6 +971,7 @@ export function App() {
               activeTab={activeRightTab}
               onTabChange={setActiveRightTab}
               entries={entries}
+              outputMeta={outputMeta}
               language={language}
               runtimeState={runtimeState}
               runtimeDetail={runtimeDetail}

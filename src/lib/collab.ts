@@ -6,7 +6,14 @@ import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import { decryptBytes, encryptBytes } from './crypto';
 import { MqttRelayTransport } from './mqttTransport';
-import type { Language, PeerUser, SyncState } from '../types';
+import type {
+  ConsoleEntry,
+  Language,
+  PeerUser,
+  SharedOutputMeta,
+  SharedOutputSnapshot,
+  SyncState,
+} from '../types';
 
 export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
@@ -16,6 +23,16 @@ const TOPIC_PREFIX = 'coding-pages/v1/room/';
 const REMOTE_ORIGIN = 'collab-remote';
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
+const MAX_SHARED_OUTPUT_ENTRIES = 500;
+
+export const EMPTY_OUTPUT_META: SharedOutputMeta = {
+  runToken: null,
+  runnerName: null,
+  runnerColor: null,
+  language: null,
+  status: 'idle',
+  durationMs: null,
+};
 
 function isSupportedLanguage(value: string | undefined): value is Language {
   return (
@@ -131,6 +148,7 @@ export interface CollabSessionOptions {
   onSyncStateChange?: (state: SyncState) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
   onLanguageChange?: (lang: Language) => void;
+  onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
 }
 
 export class CollabSession {
@@ -138,6 +156,8 @@ export class CollabSession {
   readonly doc: Y.Doc;
   readonly yText: Y.Text;
   readonly yMeta: Y.Map<string>;
+  readonly yOutput: Y.Array<ConsoleEntry>;
+  readonly yOutputMeta: Y.Map<unknown>;
   readonly awareness: awarenessProtocol.Awareness;
   readonly undoManager: Y.UndoManager;
   readonly indexeddbReady: Promise<void>;
@@ -157,6 +177,7 @@ export class CollabSession {
   private readonly onSyncStateChange?: (state: SyncState) => void;
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
   private readonly onLanguageChange?: (lang: Language) => void;
+  private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
@@ -165,10 +186,13 @@ export class CollabSession {
     this.onSyncStateChange = options.onSyncStateChange;
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
+    this.onOutputChange = options.onOutputChange;
 
     this.doc = new Y.Doc();
     this.yText = this.doc.getText('codemirror');
     this.yMeta = this.doc.getMap<string>('meta');
+    this.yOutput = this.doc.getArray<ConsoleEntry>('output');
+    this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.undoManager = new Y.UndoManager(this.yText);
 
@@ -195,6 +219,17 @@ export class CollabSession {
     };
     this.yMeta.observe(handleMetaChange);
     this.unsubscribers.push(() => this.yMeta.unobserve(handleMetaChange));
+
+    // Observe shared console output & run telemetry synced across peers
+    const handleOutputChange = () => {
+      this.emitOutput();
+    };
+    this.yOutput.observe(handleOutputChange);
+    this.yOutputMeta.observe(handleOutputChange);
+    this.unsubscribers.push(() => {
+      this.yOutput.unobserve(handleOutputChange);
+      this.yOutputMeta.unobserve(handleOutputChange);
+    });
 
     // Broadcast local Y.Doc updates to BroadcastChannel + MQTT WSS relay
     const handleDocUpdate = (update: Uint8Array, origin: unknown) => {
@@ -511,6 +546,97 @@ export class CollabSession {
 
   getCode(): string {
     return this.yText.toString();
+  }
+
+  getOutputSnapshot(): SharedOutputSnapshot {
+    const rawLang = this.yOutputMeta.get('language');
+    const rawStatus = this.yOutputMeta.get('status');
+    const rawDuration = this.yOutputMeta.get('durationMs');
+    const meta: SharedOutputMeta = {
+      runToken: typeof this.yOutputMeta.get('runToken') === 'string'
+        ? (this.yOutputMeta.get('runToken') as string)
+        : null,
+      runnerName: typeof this.yOutputMeta.get('runnerName') === 'string'
+        ? (this.yOutputMeta.get('runnerName') as string)
+        : null,
+      runnerColor: typeof this.yOutputMeta.get('runnerColor') === 'string'
+        ? (this.yOutputMeta.get('runnerColor') as string)
+        : null,
+      language: typeof rawLang === 'string' && isSupportedLanguage(rawLang) ? rawLang : null,
+      status:
+        rawStatus === 'running' ||
+        rawStatus === 'ok' ||
+        rawStatus === 'error' ||
+        rawStatus === 'aborted'
+          ? rawStatus
+          : 'idle',
+      durationMs: typeof rawDuration === 'number' ? rawDuration : null,
+    };
+    return {
+      entries: this.yOutput.toArray(),
+      meta,
+    };
+  }
+
+  private emitOutput(): void {
+    this.onOutputChange?.(this.getOutputSnapshot());
+  }
+
+  startSharedRun(params: { runnerName: string; runnerColor: string; language: Language }): string {
+    const runToken = `${this.doc.clientID}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    this.doc.transact(() => {
+      if (this.yOutput.length > 0) {
+        this.yOutput.delete(0, this.yOutput.length);
+      }
+      this.yOutputMeta.set('runToken', runToken);
+      this.yOutputMeta.set('runnerName', params.runnerName);
+      this.yOutputMeta.set('runnerColor', params.runnerColor);
+      this.yOutputMeta.set('language', params.language);
+      this.yOutputMeta.set('status', 'running');
+      this.yOutputMeta.set('durationMs', null);
+    });
+    return runToken;
+  }
+
+  appendSharedOutput(entry: ConsoleEntry, expectedRunToken?: string): void {
+    if (expectedRunToken && this.yOutputMeta.get('runToken') !== expectedRunToken) {
+      return;
+    }
+    this.doc.transact(() => {
+      if (this.yOutput.length >= MAX_SHARED_OUTPUT_ENTRIES) {
+        this.yOutput.delete(0, this.yOutput.length - MAX_SHARED_OUTPUT_ENTRIES + 1);
+      }
+      this.yOutput.push([entry]);
+    });
+  }
+
+  finishSharedRun(
+    result: { ok: boolean; durationMs: number; aborted?: boolean },
+    expectedRunToken?: string,
+  ): void {
+    if (expectedRunToken && this.yOutputMeta.get('runToken') !== expectedRunToken) {
+      return;
+    }
+    this.doc.transact(() => {
+      this.yOutputMeta.set(
+        'status',
+        result.aborted ? 'aborted' : result.ok ? 'ok' : 'error',
+      );
+      this.yOutputMeta.set('durationMs', result.durationMs);
+    });
+  }
+
+  clearSharedOutput(): void {
+    this.doc.transact(() => {
+      if (this.yOutput.length > 0) {
+        this.yOutput.delete(0, this.yOutput.length);
+      }
+      this.yOutputMeta.set('runToken', null);
+      this.yOutputMeta.set('runnerName', null);
+      this.yOutputMeta.set('runnerColor', null);
+      this.yOutputMeta.set('status', 'idle');
+      this.yOutputMeta.set('durationMs', null);
+    });
   }
 
   destroy(): void {

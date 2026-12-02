@@ -21,6 +21,7 @@ Browser A (Device 1)                         Browser B (Device 2 / Incognito)
 1. **CRDT State (`Y.Doc`)**
    - `yText` (`doc.getText('codemirror')`): stores the collaborative editor buffer with shared undo/redo via `Y.UndoManager`.
    - `yMeta` (`doc.getMap('meta')`): synchronizes the active runtime language (`javascript`, `typescript`, `python`, `kotlin`, `dart`) across every participant in the room.
+   - `yOutput` (`doc.getArray('output')`) & `yOutputMeta` (`doc.getMap('outputMeta')`): synchronizes execution console logs, run status, duration, and runner attribution (`name`, `color`) across everyone in the room (encrypted with the same AES-256-GCM room key; View-only guests run locally without overwriting room output).
    - `Awareness`: broadcasts each peer's display name, Primer avatar color, and live cursor/selection ranges rendered by `y-codemirror.next`.
 2. **Three-Layer Sync & Persistence**
    - **Local persistence (`y-indexeddb`)**: persists room content in IndexedDB (`coding-pages:<roomId>`) so page reloads keep your work even offline.

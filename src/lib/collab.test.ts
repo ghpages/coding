@@ -112,4 +112,62 @@ describe('Yjs collab wire protocol & CollabSession', () => {
 
     session.destroy();
   });
+
+  it('syncs shared console output, runner metadata, and clear actions across peers via Yjs', () => {
+    const outputsA: number[] = [];
+    const sessionA = new CollabSession({
+      roomId: 'shared-output-test-a',
+      userName: 'Alice',
+      userColor: '#2f81f7',
+      requireEncryption: false,
+      enableNetwork: false,
+      onOutputChange: (snap) => outputsA.push(snap.entries.length),
+    });
+
+    const sessionB = new CollabSession({
+      roomId: 'shared-output-test-b',
+      userName: 'Bob',
+      userColor: '#3fb950',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+
+    // Alice starts a shared run and logs output
+    const token = sessionA.startSharedRun({
+      runnerName: 'Alice',
+      runnerColor: '#2f81f7',
+      language: 'javascript',
+    });
+    sessionA.appendSharedOutput(
+      { id: '1', level: 'log', text: 'Hello everyone!', timestamp: 1000 },
+      token,
+    );
+    // Stale runToken should be ignored
+    sessionA.appendSharedOutput(
+      { id: 'stale', level: 'log', text: 'Should ignore', timestamp: 1001 },
+      'wrong-token',
+    );
+    sessionA.finishSharedRun({ ok: true, durationMs: 42 }, token);
+
+    // Sync Alice's Y.Doc state -> Bob via standard SyncStep1/SyncStep2
+    const step1 = encodeSyncStep1Message(sessionB.doc);
+    const reply = processCollabMessage(step1, sessionA.doc, sessionA.awareness);
+    processCollabMessage(reply.reply!, sessionB.doc, sessionB.awareness);
+
+    const bobOut = sessionB.getOutputSnapshot();
+    expect(bobOut.entries).toHaveLength(1);
+    expect(bobOut.entries[0].text).toBe('Hello everyone!');
+    expect(bobOut.meta.runnerName).toBe('Alice');
+    expect(bobOut.meta.status).toBe('ok');
+    expect(bobOut.meta.durationMs).toBe(42);
+    expect(outputsA.length).toBeGreaterThan(0);
+
+    // Clear resets entries and status
+    sessionA.clearSharedOutput();
+    expect(sessionA.getOutputSnapshot().entries).toHaveLength(0);
+    expect(sessionA.getOutputSnapshot().meta.status).toBe('idle');
+
+    sessionA.destroy();
+    sessionB.destroy();
+  });
 });

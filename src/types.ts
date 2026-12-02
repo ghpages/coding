@@ -13,6 +13,20 @@ export interface ConsoleEntry {
   timestamp: number;
 }
 
+export interface SharedOutputMeta {
+  runToken: string | null;
+  runnerName: string | null;
+  runnerColor: string | null;
+  language: Language | null;
+  status: 'idle' | 'running' | 'ok' | 'error' | 'aborted';
+  durationMs: number | null;
+}
+
+export interface SharedOutputSnapshot {
+  entries: ConsoleEntry[];
+  meta: SharedOutputMeta;
+}
+
 export interface EditorSettings {
   vimEnabled: boolean;
   lineNumbers: boolean;
