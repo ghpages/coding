@@ -233,17 +233,17 @@
         }
       },
       p2p: {
-        title: 'Serverless P2P Sync & Public MQTT-over-WSS Relay',
-        summary: 'GitHub Pages only serves static HTTP GET assets. coding-pages encrypts all Yjs CRDT & Awareness updates with AES-256-GCM + AAD(roomId) in the browser and relays ciphertext over TLS WebSockets (wss://broker.emqx.io:8084/mqtt with failover to wss://test.mosquitto.org:8081/mqtt) on SHA-256 hashed opaque topics. Same-browser tabs sync directly via BroadcastChannel with zero network traffic.'
+        title: '3-Tier Serverless Sync (Nostr P2P -> MQTT-Signaled P2P -> MQTT Relay + #p2p= Fallback)',
+        summary: 'GitHub Pages only serves static HTTP GET assets. coding-pages encrypts all Yjs CRDT & Awareness updates with AES-256-GCM + AAD(roomId) in the browser and uses a 3-tier automatic cascade: (1) P2P WebRTC via Trystero decentralized Nostr relays by default; (2) MQTT-signaled WebRTC P2P over emqx.io / mosquitto.org WSS brokers exchanging only Offer/Answer/ICE before upgrading to direct DataChannels; (3) encrypted MQTT data relay fallback when symmetric NAT blocks UDP. Plus 1-on-1 zero-relay #p2p= compressed URL hash Offer/Answer fallback for offline LANs, and BroadcastChannel for same-browser tabs.'
       },
       security: {
-        title: 'Cryptography & Sandbox Isolation',
+        title: 'Cryptography, Host Session Reset & Sandbox Isolation',
         layers: [
-          'ECDSA P-256 host signatures with #h= public key fingerprint pinning in approval URLs',
+          'ECDSA P-256 host signatures with #h= public key fingerprint pinning in approval URLs and always-visible Host/Editor/Viewer badges',
           '6-character SAS verification code SHA-256(hostFp || guestPub || roomId) for MITM protection',
           'ECDH P-256 + HKDF-SHA-256 per-guest key wrapping; revoking a member rotates AES-256-GCM key & topic and purges cached IndexedDB plaintext',
-          'Opaque-origin <iframe sandbox="allow-scripts"> sandboxes for JS, TS, Python, and Dart without allow-same-origin',
-          'Strict awareness sanitization blocking CSS injection and untrusted remote drawing payloads'
+          'Authenticated room-closed broadcast (ECDSA + closeProof) resets all connected clients and wipes their local data & URL keys when the Host deletes a session',
+          'Opaque-origin <iframe sandbox="allow-scripts"> sandboxes for JS, TS, and Python without allow-same-origin; strict awareness sanitization'
         ]
       },
       drawing: {

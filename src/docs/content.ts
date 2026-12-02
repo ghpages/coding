@@ -124,20 +124,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       primaryCta: 'Launch Live Coding Pad',
       secondaryCta: 'Read P2P Architecture',
       pills: [
+        'P2P WebRTC → MQTT Cascade',
         'AES-256-GCM + ECDSA',
         'Draw Over Code (Yjs)',
         '5 Language Runtimes',
-        'Git-like Diff & Restore',
-        'IndexedDB Sessions',
+        'Local AI + MCP Pages',
       ],
     },
     features: {
       heading: 'What is included',
       items: [
         {
-          title: 'Signed Host Approval (Default)',
+          title: 'Signed Host Approval & Session Reset',
           badge: 'E2EE + SAS',
-          desc: 'New rooms keep the 256-bit AES-GCM key off the URL, pin the host ECDSA fingerprint in #h=, display a 6-char SAS code, and wrap keys via ECDH P-256 + HKDF.',
+          desc: 'New rooms keep the 256-bit AES-GCM key off the URL, show an always-visible Host/role badge, pin the host ECDSA fingerprint in #h=, display a 6-char SAS code, and reset all connected clients when the Host deletes a room.',
         },
         {
           title: 'Draw Over Code & Whiteboard',
@@ -160,9 +160,9 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
           desc: 'Toolbar & keyboard Undo/Redo plus automatic IndexedDB revisions after 3s idle, pre-run snapshots, manual checkpoints, unified line diffs, and one-click restore.',
         },
         {
-          title: 'IndexedDB Saved Sessions & Snapshots',
+          title: 'Multi-Room Switcher & Offline Snapshots',
           badge: 'Offline Ready',
-          desc: 'Browse, switch, rename, or wipe past coding sessions stored locally in IndexedDB, or export any buffer as a self-contained #s= offline URL snapshot.',
+          desc: 'Switch between rooms right from the top-bar dropdown (with search & browser Back/Forward), manage IndexedDB sessions, or share #s= snapshots & #p2p= zero-relay 1-on-1 WebRTC links.',
         },
       ],
     },
@@ -176,37 +176,37 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         'GitHub Pages only serves immutable static assets from CDN edge nodes—it exposes zero server-side sockets or message queues.',
         'Therefore, all static-hosted collaborative editors rely on an external rendezvous service: either a WebRTC Signaling Server (+ STUN / TURN) or a public WebSocket pub/sub broker.',
       ],
-      conclaveTitle: 'How Conclave (WebRTC + PeerJS) compares to coding-pages (E2EE MQTT-over-WSS)',
+      conclaveTitle: 'How Conclave (WebRTC + PeerJS) compares to coding-pages (3-Tier P2P → MQTT Cascade)',
       conclaveBody:
-        'Projects like Conclave use PeerJS + WebRTC DataChannels: PeerJS still connects to a public Signaling Server (and STUN servers) to exchange SDP offers and ICE candidates. Once connected, edits travel directly peer-to-peer—which works well on open home networks, but frequently stalls at ice=checking behind symmetric NATs, VPNs, or corporate firewalls unless you also operate a public TURN relay server. coding-pages takes a pragmatic zero-ops path: Yjs CRDT updates are encrypted end-to-end with AES-256-GCM + AAD in the browser and published over standard TLS WebSockets (wss://broker.emqx.io:8084/mqtt with failover to wss://test.mosquitto.org:8081/mqtt) on SHA-256 opaque hashed topics—achieving near-100% firewall traversal while keeping public brokers cryptographically blind.',
-      tableHeaders: ['Capability', 'GitHub Pages Alone', 'WebRTC + PeerJS (Conclave)', 'E2EE MQTT-over-WSS (coding-pages)'],
+        'Projects like Conclave rely on a single PeerJS signaling server (+ STUN) to broker WebRTC DataChannels—meaning they depend on one signaling host and stall behind symmetric NATs or corporate VPNs unless you also run a paid TURN server. coding-pages combines the best of both worlds with zero self-hosted servers in a 3-tier automatic cascade: (1) P2P WebRTC via Trystero (decentralized Nostr relays) by default; (2) if Nostr is unreachable or you choose MQTT → P2P, public MQTT-over-WSS brokers (emqx.io / mosquitto.org failover) exchange only lightweight WebRTC Offer/Answer/ICE signaling and upgrade straight to direct peer-to-peer DataChannels; (3) if corporate NAT blocks WebRTC UDP entirely, traffic seamlessly falls back to AES-256-GCM encrypted MQTT relay. For air-gapped or offline LANs, a 1-on-1 #p2p= compressed URL hash Offer/Answer fallback works with zero relays at all.',
+      tableHeaders: ['Capability', 'GitHub Pages Alone', 'WebRTC + PeerJS (Conclave)', '3-Tier P2P → MQTT (coding-pages)'],
       rows: [
         {
-          aspect: 'Needs public IP / server?',
+          aspect: 'Signaling & rendezvous layer',
           ghPages: 'Cannot exchange messages at all',
-          conclaveWebRtc: 'Yes — Signaling Server + STUN (and TURN for strict NAT)',
-          codingPagesMqtt: 'Yes — Public WSS MQTT brokers (auto-failover)',
+          conclaveWebRtc: 'Single PeerJS Signaling Server + STUN',
+          codingPagesMqtt: 'Decentralized Nostr relays (Trystero) → MQTT signaling failover',
         },
         {
-          aspect: 'Corporate firewall / VPN / 4G NAT',
+          aspect: 'Direct P2P DataChannels',
           ghPages: 'N/A',
-          conclaveWebRtc: 'Can stall at ICE checking without TURN relay',
-          codingPagesMqtt: 'Connects reliably over standard TLS WebSocket',
+          conclaveWebRtc: 'Yes (breaks behind symmetric NAT without TURN)',
+          codingPagesMqtt: 'Yes — P2P first via Nostr or MQTT signaling; auto-falls back to MQTT data if UDP is blocked',
         },
         {
-          aspect: 'What the third-party relay sees',
+          aspect: 'What third-party relays see',
           ghPages: 'N/A',
           conclaveWebRtc: 'Signaling metadata (IPs, Peer IDs); DTLS between peers',
-          codingPagesMqtt: 'Only opaque SHA-256 topic + AES-256-GCM ciphertext',
+          codingPagesMqtt: 'Opaque SHA-256 room topic + AES-256-GCM + AAD ciphertext (plus ECDSA host signatures)',
         },
         {
-          aspect: 'Same-browser & offline support',
+          aspect: 'Offline / zero-relay fallback',
           ghPages: 'Static page only',
-          conclaveWebRtc: 'Requires peer online for handshake',
-          codingPagesMqtt: 'BroadcastChannel + IndexedDB + #s= offline snapshots',
+          conclaveWebRtc: 'Requires PeerJS server online',
+          codingPagesMqtt: 'BroadcastChannel + IndexedDB + #p2p= 1-on-1 URL hash WebRTC + #s= snapshots',
         },
       ],
-      diagramTitle: 'Zero-Backend Encrypted Sync Topology',
+      diagramTitle: '3-Tier Zero-Backend Encrypted Sync Topology',
       diagram: `flowchart TB
   subgraph Host["Browser A (Host)"]
     direction TB
@@ -230,13 +230,17 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
     DocB --> IdbB
   end
 
-  Relay["Public MQTT-over-WSS Relay (emqx.io <-> mosquitto.org failover)\nCannot decrypt · Cannot enumerate rooms · Cannot forge host signature"]
+  Nostr["Tier 1: Decentralized Nostr Relays (Trystero)\nWebRTC SDP/ICE Signaling"]
+  Mqtt["Tier 2 & 3: Public MQTT-over-WSS (emqx.io <-> mosquitto.org)\nOffer/Answer Signaling -> Encrypted Data Fallback"]
 
   BcA -. "Zero-network local tab sync" .- BcB
-  CryptoA <-->|"WSS Ciphertext Only\nTopic: coding-pages/v1/t/<sha256>"| Relay
-  CryptoB <-->|"WSS Ciphertext Only\nTopic: coding-pages/v1/t/<sha256>"| Relay`,
+  CryptoA <==>|"Direct WebRTC DataChannel (E2EE Ciphertext)\nAlso reachable offline via #p2p= URL Hash"| CryptoB
+  CryptoA -. "Tier 1 Signaling" .- Nostr
+  CryptoB -. "Tier 1 Signaling" .- Nostr
+  CryptoA <-->|"Tier 2 Signaling / Tier 3 Ciphertext Fallback"| Mqtt
+  CryptoB <-->|"Tier 2 Signaling / Tier 3 Ciphertext Fallback"| Mqtt`,
       callout:
-        'Same-browser tabs sync directly via BroadcastChannel with zero network traffic, and offline #s= snapshots require no broker at all.',
+        'Same-browser tabs sync via BroadcastChannel with zero network traffic; offline LANs can establish direct 1-on-1 WebRTC via compressed #p2p= Offer/Answer hashes or share #s= snapshots with zero external relays.',
     },
     drawing: {
       heading: 'Collaborative Draw Over Code & Whiteboard',
@@ -282,7 +286,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       boundariesTitle: 'Honest security boundaries',
       boundaries: [
         'View-only mode is enforced at the client editor layer for cooperative sessions; revoking a member cryptographically rotates the room key so they cannot read future edits.',
-        'Clicking Run on Kotlin or Dart sends code over HTTPS to JetBrains (api.kotlinlang.org) or Google DartPad (stable.api.dartpad.dev). If a peer switches the room to Kotlin/Dart remotely, coding-pages prompts once before sending.',
+        'Clicking Run on Kotlin or Dart sends code over HTTPS to JetBrains (api.kotlinlang.org) or Compiler Explorer (godbolt.org, with Judge0 CE failover). If a peer switches the room to Kotlin/Dart remotely, coding-pages prompts once before sending.',
         'GitHub Pages repositories under <user>.github.io share one browser origin (IndexedDB/localStorage). Use a dedicated custom domain if you host unrelated untrusted apps on the same account.',
       ],
     },
@@ -407,20 +411,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       primaryCta: '立即開啟協作編輯器',
       secondaryCta: '了解無後端 P2P 通訊原理',
       pills: [
+        '三階 P2P WebRTC → MQTT',
         'AES-256-GCM + ECDSA 簽章',
         '程式碼覆蓋繪圖 / 白板',
         '5 種程式語言執行環境',
-        '類 Git Diff 比對與還原',
-        'IndexedDB 記憶工作階段',
+        '本機 AI + MCP Pages',
       ],
     },
     features: {
       heading: '核心功能一覽',
       items: [
         {
-          title: '預設房主簽章核准（Waiting Room）',
+          title: '房主簽章核准、身分徽章與刪房重置',
           badge: 'E2EE + SAS',
-          desc: '新房間預設不將 256-bit AES 金鑰放進網址，改以 #h= 釘選房主 ECDSA 公鑰指紋並顯示 6 碼 SAS 驗證碼，核准後再以 ECDH P-256 + HKDF 交付金鑰。',
+          desc: '新房間預設將金鑰移出網址並常駐顯示 Host／角色徽章，以 #h= 釘選 ECDSA 公鑰指紋與 6 碼 SAS 驗證；房主刪除 Session 時會廣播簽章重置所有連線中客戶端。',
         },
         {
           title: '程式碼覆蓋繪圖與白板（Draw Over Code）',
@@ -443,9 +447,9 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
           desc: '內建 Undo/Redo 與 3 秒閒置自動版本紀錄、執行前快照與手動 Checkpoint，支援 GitHub 風格統一 Diff 比對與一鍵還原。',
         },
         {
-          title: 'IndexedDB 歷史 Sessions 與離線快照',
+          title: '多房間快速切換與無中繼備援',
           badge: '離線可用',
-          desc: '自動記憶曾開啟或建立的房間於 IndexedDB，可快速切換、重新命名、個別刪除或一鍵清空全部本地資料，亦支援 #s= 離線壓縮快照連結。',
+          desc: '頂部下拉選單即可快速切換、搜尋與刪除多個 IndexedDB 房間（支援瀏覽器上一頁／下一頁），並提供 #s= 離線快照與 #p2p= 1 對 1 免中繼 WebRTC 直連。',
         },
       ],
     },
@@ -459,37 +463,37 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         'GitHub Pages 只提供靜態檔案 CDN 分發，沒有後端程式與雙向訊息轉發能力。',
         '因此無論走 WebRTC 或 WebSocket 路線，都至少需要一個位於公網的「會合點（Rendezvous）」來交換連線資訊或轉發加密封包。',
       ],
-      conclaveTitle: 'Conclave（WebRTC + PeerJS）與 coding-pages（E2EE MQTT-over-WSS）的取捨',
+      conclaveTitle: 'Conclave（WebRTC + PeerJS）與 coding-pages（三階 P2P → MQTT 自動降級）的比較',
       conclaveBody:
-        '像 Conclave 使用 PeerJS + WebRTC DataChannel：在建立點對點直連前，依然需要透過具備公網 IP 的 Signaling Server（PeerJS Server）與 STUN Server 來交換 SDP 與 ICE 資訊。連線建立後資料確實直接 P2P 傳輸，但在公司防火牆、VPN、Symmetric NAT 或行動網路下，只靠 STUN 常會卡在 ice=checking，若要穩定穿透仍必須架設或租用公網 TURN 中繼伺服器。因此 coding-pages 採取零維運且高穿透的務實架構：所有 Yjs CRDT 更新在離開瀏覽器前先以 AES-256-GCM + AAD 端對端加密，並使用 SHA-256 雜湊的不透明 Topic 透過標準 TLS WebSocket 走公開 MQTT Broker（emqx.io 搭配 mosquitto.org 自動備援），幾乎在任何網路環境都能秒連，同時確保第三方 Broker 只能看到無法解密的亂碼封包。',
-      tableHeaders: ['比較項目', '單靠 GitHub Pages', 'WebRTC + PeerJS（如 Conclave）', 'E2EE MQTT-over-WSS（coding-pages）'],
+        '像 Conclave 使用單一 PeerJS Signaling Server 搭配 STUN 交換 SDP 與 ICE：雖然建立後可 P2P 直連，但除了單一信令伺服器風險外，在公司防火牆、VPN 或對稱 NAT 下沒有付費 TURN 中繼就容易卡在 ice=checking。coding-pages 在零自建後端的前提下結合了雙方優勢，採用「三階自動降級」架構：(1) 預設優先透過 Trystero（多節點分散式 Nostr Relays）交換信令並建立直連 WebRTC DataChannel；(2) 若 Nostr 不通（或手動切換 MQTT → P2P），改以公開 MQTT-over-WSS（emqx.io / mosquitto.org 備援）只交換輕量 WebRTC Offer/Answer/ICE 信令並直接升級為瀏覽器點對點直連；(3) 若防火牆連 WebRTC UDP 打洞也封鎖，自動退回 AES-256-GCM 端對端加密的 MQTT 中繼兜底。若是完全離線的區網環境，還提供 #p2p= 壓縮網址 Hash 手動交換 Offer/Answer 的 1 對 1 零中繼備援模式。',
+      tableHeaders: ['比較項目', '單靠 GitHub Pages', 'WebRTC + PeerJS（如 Conclave）', '三階 P2P → MQTT（coding-pages）'],
       rows: [
         {
-          aspect: '是否需要公網伺服器窗口？',
+          aspect: '信令與會合層（Signaling）',
           ghPages: '無法交換任何即時資訊',
-          conclaveWebRtc: '需要 — Signaling Server + STUN（嚴格 NAT 還需 TURN）',
-          codingPagesMqtt: '需要 — 公開 WSS MQTT Broker（雙節點自動切換）',
+          conclaveWebRtc: '單一 PeerJS Signaling Server + STUN',
+          codingPagesMqtt: '分散式 Nostr Relays（Trystero）優先 → MQTT 信令自動備援',
         },
         {
-          aspect: '公司防火牆 / VPN / 行動網路穿透率',
+          aspect: '瀏覽器點對點直連與防火牆穿透',
           ghPages: '不適用',
-          conclaveWebRtc: '無 TURN 時容易卡在 ICE checking',
-          codingPagesMqtt: '標準 TLS WebSocket，幾乎 100% 秒連',
+          conclaveWebRtc: '支援 P2P，但嚴格 NAT 無 TURN 時容易失敗',
+          codingPagesMqtt: 'Nostr / MQTT 信令皆優先升級 WebRTC P2P；UDP 被擋時自動走加密 MQTT 兜底',
         },
         {
           aspect: '第三方節點看得到什麼？',
           ghPages: '不適用',
-          conclaveWebRtc: 'Signaling 階段的 IP / Peer ID；通道本身採 DTLS',
-          codingPagesMqtt: '僅見雜湊後的不透明 Topic 與 AES-256-GCM 密文',
+          conclaveWebRtc: 'Signaling 階段的 IP / Peer ID；通道採 DTLS',
+          codingPagesMqtt: '僅見雜湊後的不透明 Topic 與 AES-256-GCM + AAD 密文（外加 ECDSA 房主簽章）',
         },
         {
-          aspect: '同瀏覽器多分頁與離線支援',
+          aspect: '離線／零中繼與多分頁支援',
           ghPages: '僅能載入靜態頁',
-          conclaveWebRtc: '需對方在線完成握手',
-          codingPagesMqtt: 'BroadcastChannel 零延遲同步 + IndexedDB + #s= 離線快照',
+          conclaveWebRtc: '依賴 PeerJS 伺服器在線',
+          codingPagesMqtt: 'BroadcastChannel + IndexedDB + #p2p= 1 對 1 壓縮 Hash 直連 + #s= 離線快照',
         },
       ],
-      diagramTitle: '零自建後端端對端加密同步架構',
+      diagramTitle: '零自建後端三階加密同步架構（P2P WebRTC → MQTT 信令 P2P → MQTT 兜底）',
       diagram: `flowchart TB
   subgraph Host["瀏覽器 A（房主）"]
     direction TB
@@ -513,13 +517,17 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
     DocB --> IdbB
   end
 
-  Relay["公開 MQTT-over-WSS 中繼（emqx.io ⇄ mosquitto.org 自動備援）\n無法解密內容 · 無法枚舉房間名稱 · 無法偽造房主簽章"]
+  Nostr["第一階：分散式 Nostr Relays（Trystero）\n交換 WebRTC SDP/ICE 信令"]
+  Mqtt["第二／三階：公開 MQTT-over-WSS（emqx.io ⇄ mosquitto.org）\n先交換 Offer/Answer 升級 P2P → UDP 被擋則加密中繼兜底"]
 
   BcA -. "同瀏覽器零延遲直連" .- BcB
-  CryptoA <-->|"WSS 二進位加密封包（僅傳密文）\nTopic: coding-pages/v1/t/<sha256>"| Relay
-  CryptoB <-->|"WSS 二進位加密封包（僅傳密文）\nTopic: coding-pages/v1/t/<sha256>"| Relay`,
+  CryptoA <==>|"直連 WebRTC DataChannel（端對端密文）\n離線區網亦可用 #p2p= 壓縮網址手動建立"| CryptoB
+  CryptoA -. "第一階信令" .- Nostr
+  CryptoB -. "第一階信令" .- Nostr
+  CryptoA <-->|"第二階信令 / 第三階加密中繼兜底"| Mqtt
+  CryptoB <-->|"第二階信令 / 第三階加密中繼兜底"| Mqtt`,
       callout:
-        '補充：同一台電腦的不同分頁透過 BroadcastChannel 直接互通完全不經網路；而 #s= 離線快照則是將程式碼壓縮編碼於網址列，完全不依賴任何外部 Broker。',
+        '補充：同一台電腦的不同分頁透過 BroadcastChannel 零網路同步；完全無公網的區網環境可透過 Room & Access 內的 #p2p= 1 對 1 URL Hash 壓縮交換建立直連 WebRTC，或使用 #s= 單向離線快照。',
     },
     drawing: {
       heading: '即時程式碼繪圖與白板（Draw Over Code & Whiteboard）',
@@ -564,7 +572,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       boundariesTitle: '誠實揭露的安全邊界',
       boundaries: [
         'View-only（唯讀）角色是在前端編輯器層進行協作限制；若需徹底收回權限，請點擊 Revoke 輪換房間加密金鑰，使對方無法解密後續任何更新。',
-        '點擊執行 Kotlin 或 Dart 時，程式碼會透過 HTTPS 送至 JetBrains（api.kotlinlang.org）或 Google DartPad（stable.api.dartpad.dev）公開編譯 API。若同房他人切換至外部編譯語言，系統在送出前會先跳出一次確認提示。',
+        '點擊執行 Kotlin 或 Dart 時，程式碼會透過 HTTPS 送至 JetBrains（api.kotlinlang.org）或 Compiler Explorer（godbolt.org，搭配 Judge0 CE 自動備援）。若同房他人切換至外部編譯語言，系統在送出前會先跳出一次確認提示。',
         '部署於同一個 <user>.github.io 帳號下的所有專案共用瀏覽器 Origin（localStorage/IndexedDB）；若該帳號下有其他不可信靜態網站，建議改用獨立自訂網域。',
       ],
     },
