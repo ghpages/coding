@@ -1,15 +1,14 @@
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string';
+import { isSupportedLanguage } from './defaults';
 import type { AccessMode, Language, SnapshotPayload } from '../types';
 
-const VALID_LANGUAGES: ReadonlySet<string> = new Set([
-  'javascript',
-  'typescript',
-  'python',
-  'kotlin',
-  'dart',
-]);
 const SNAPSHOT_HASH_PREFIX = '#s=';
 const KEY_HASH_PREFIX = '#k=';
+const HOST_HASH_PREFIX = '#h=';
+
+const MAX_ENCODED_SNAPSHOT_CHARS = 65_536;
+const MAX_DECOMPRESSED_SNAPSHOT_CHARS = 512_000;
+const MAX_SNAPSHOT_CODE_CHARS = 256_000;
 
 export function encodeSnapshot(lang: Language, code: string): string {
   const payload: SnapshotPayload = { v: 1, lang, code };
@@ -17,20 +16,20 @@ export function encodeSnapshot(lang: Language, code: string): string {
 }
 
 export function decodeSnapshot(encoded: string): SnapshotPayload | null {
-  if (!encoded) return null;
+  if (!encoded || encoded.length > MAX_ENCODED_SNAPSHOT_CHARS) return null;
   try {
     const raw = decompressFromEncodedURIComponent(encoded);
-    if (!raw) return null;
+    if (!raw || raw.length > MAX_DECOMPRESSED_SNAPSHOT_CHARS) return null;
     const parsed = JSON.parse(raw) as Partial<SnapshotPayload>;
     if (
       parsed.v === 1 &&
-      typeof parsed.lang === 'string' &&
-      VALID_LANGUAGES.has(parsed.lang) &&
-      typeof parsed.code === 'string'
+      isSupportedLanguage(parsed.lang) &&
+      typeof parsed.code === 'string' &&
+      parsed.code.length <= MAX_SNAPSHOT_CODE_CHARS
     ) {
       return {
         v: 1,
-        lang: parsed.lang as Language,
+        lang: parsed.lang,
         code: parsed.code,
       };
     }
@@ -52,6 +51,13 @@ export function parseKeyFromHash(hash: string): string | null {
   return candidate;
 }
 
+export function parseHostFingerprintFromHash(hash: string): string | null {
+  if (!hash.startsWith(HOST_HASH_PREFIX)) return null;
+  const candidate = hash.slice(HOST_HASH_PREFIX.length).trim();
+  if (!candidate || !/^[A-Za-z0-9_-]{16,64}$/.test(candidate)) return null;
+  return candidate;
+}
+
 export function parseAccessModeFromSearch(search: string): AccessMode {
   const params = new URLSearchParams(search);
   return params.get('access') === 'approval' ? 'approval' : 'e2ee-link';
@@ -67,6 +73,7 @@ export function buildSnapshotUrl(baseHref: string, lang: Language, code: string)
 
 export interface BuildRoomUrlOptions {
   keyB64?: string | null;
+  hostFingerprint?: string | null;
   accessMode?: AccessMode;
 }
 
@@ -80,7 +87,7 @@ export function buildRoomUrl(
 
   if (options?.accessMode === 'approval') {
     url.searchParams.set('access', 'approval');
-    url.hash = '';
+    url.hash = options?.hostFingerprint ? `${HOST_HASH_PREFIX}${options.hostFingerprint}` : '';
   } else {
     url.searchParams.delete('access');
     url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';

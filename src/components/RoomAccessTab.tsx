@@ -1,0 +1,577 @@
+import { useEffect, useState } from 'react';
+import {
+  Copy,
+  Eye,
+  FolderClock,
+  KeyRound,
+  Link2,
+  Lock,
+  Pencil,
+  ShieldCheck,
+  Trash2,
+} from 'lucide-react';
+import { ApprovalActions } from '@/components/ApprovalActions';
+import { Badge } from '@/components/ui/badge';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { LANGUAGE_META } from '@/lib/defaults';
+import type {
+  AccessMode,
+  ApprovedMember,
+  GuestRole,
+  JoinRequest,
+  ParticipantRole,
+  PeerUser,
+  SessionRecord,
+} from '@/types';
+
+const VIM_EX_COMMANDS: Array<{ cmd: string; desc: string }> = [
+  { cmd: ':w  /  :run', desc: 'Execute current buffer in browser runtime' },
+  { cmd: ':clear', desc: 'Clear console output' },
+  { cmd: ':lang js|ts|py|kt|dart', desc: 'Switch runtime (synced across room peers)' },
+  { cmd: ':set rnu  /  :set nornu', desc: 'Toggle relative line numbers (:set rnu!)' },
+  { cmd: ':set nu  /  :set nonu', desc: 'Show or hide line numbers' },
+  { cmd: ':set wrap  /  :set nowrap', desc: 'Toggle soft line wrapping' },
+  { cmd: ':set ts=4', desc: 'Set indentation tab width (1–8 spaces)' },
+  { cmd: ':set vim  /  :set novim', desc: 'Enable or disable Vim keybindings' },
+  { cmd: ':set bg=light|dark', desc: 'Switch between Primer Light and Dark' },
+  { cmd: ':share', desc: 'Copy compressed offline snapshot URL' },
+  { cmd: ':help', desc: 'Open this Room & Access tab' },
+];
+
+interface RoomAccessTabProps {
+  roomId: string;
+  userName: string;
+  peers: PeerUser[];
+  accessMode: AccessMode;
+  role: ParticipantRole;
+  pendingRequests: JoinRequest[];
+  approvedMembers: ApprovedMember[];
+  pastSessions: SessionRecord[];
+  onCopyRoomLink: () => Promise<boolean>;
+  onCopySnapshotLink: () => Promise<boolean>;
+  onRenameUser: (name: string) => void;
+  onChangeAccessMode: (mode: AccessMode) => void;
+  onApproveRequest: (guestId: string, role: GuestRole) => void;
+  onDenyRequest: (guestId: string) => void;
+  onUpdateMemberRole: (guestId: string, role: GuestRole) => void;
+  onRevokeMember: (guestId: string) => void;
+  onSwitchSession: (session: SessionRecord) => void;
+  onRenameSession: (roomId: string, title: string) => Promise<void>;
+  onDeleteSession: (roomId: string) => Promise<void>;
+  onClearAllLocalSessions: () => Promise<void>;
+}
+
+function formatSessionAge(ts: number): string {
+  const diffMin = Math.max(0, Math.floor((Date.now() - ts) / 60_000));
+  if (diffMin < 1) return 'now';
+  if (diffMin < 60) return `${diffMin}m ago`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h ago`;
+  return new Date(ts).toLocaleDateString();
+}
+
+export function RoomAccessTab({
+  roomId,
+  userName,
+  peers,
+  accessMode,
+  role,
+  pendingRequests,
+  approvedMembers,
+  pastSessions,
+  onCopyRoomLink,
+  onCopySnapshotLink,
+  onRenameUser,
+  onChangeAccessMode,
+  onApproveRequest,
+  onDenyRequest,
+  onUpdateMemberRole,
+  onRevokeMember,
+  onSwitchSession,
+  onRenameSession,
+  onDeleteSession,
+  onClearAllLocalSessions,
+}: RoomAccessTabProps) {
+  const [nameInput, setNameInput] = useState(userName);
+  const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState('');
+  const [confirmClearAll, setConfirmClearAll] = useState(false);
+
+  useEffect(() => {
+    setNameInput(userName);
+  }, [userName]);
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = nameInput.trim().slice(0, 24);
+    if (clean && clean !== userName) {
+      onRenameUser(clean);
+    }
+  };
+
+  const commitSessionRename = async (targetRoomId: string) => {
+    const clean = renameDraft.trim().slice(0, 48);
+    setRenamingRoomId(null);
+    if (clean) {
+      await onRenameSession(targetRoomId, clean);
+    }
+  };
+
+  return (
+    <div className="flex-1 min-h-0 overflow-auto p-4 space-y-5 text-[13px]">
+      {/* Privacy & Access Control Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+            <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+              Privacy &amp; Access Control
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge variant="success">AES-256-GCM</Badge>
+            <Badge
+              variant={role === 'host' ? 'accent' : role === 'viewer' ? 'attention' : 'default'}
+            >
+              {role === 'host' ? 'Host' : role === 'viewer' ? 'View-only' : 'Editor'}
+            </Badge>
+          </div>
+        </div>
+
+        <div className="p-3 space-y-3 bg-[var(--bg-canvas-default)]">
+          {role === 'host' ? (
+            <div className="space-y-2">
+              <p className="text-[12px] font-medium text-[var(--fg-muted)] m-0">
+                Who can join this room
+              </p>
+              <div
+                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                role="radiogroup"
+                aria-label="Room access mode"
+              >
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={accessMode === 'approval'}
+                  onClick={() => onChangeAccessMode('approval')}
+                  className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                    accessMode === 'approval'
+                      ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                      : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                    <Lock className="h-3.5 w-3.5 text-[var(--attention-fg)]" aria-hidden="true" />
+                    <span>Host Approval</span>
+                  </span>
+                  <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                    Signed waiting room (<code className="font-mono">#h=...</code>). Guests receive
+                    the key only after you approve.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={accessMode === 'e2ee-link'}
+                  onClick={() => onChangeAccessMode('e2ee-link')}
+                  className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                    accessMode === 'e2ee-link'
+                      ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                      : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                    <KeyRound className="h-3.5 w-3.5 text-[var(--accent-fg)]" aria-hidden="true" />
+                    <span>E2EE Link</span>
+                  </span>
+                  <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                    Anyone with the full <code className="font-mono">#k=...</code> link can edit.
+                  </span>
+                </button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-[12px] leading-relaxed text-[var(--fg-muted)] m-0">
+              All edits, cursors, and shared outputs are end-to-end encrypted with AES-256-GCM
+              before reaching the public MQTT WebSocket relay.
+            </p>
+          )}
+
+          {/* Pending Approval Requests (Host only) */}
+          {role === 'host' && pendingRequests.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-muted)]">
+              <div className="flex items-center justify-between">
+                <span className="text-[12px] font-semibold text-[var(--attention-fg)] tabular-nums">
+                  Pending approval ({pendingRequests.length})
+                </span>
+              </div>
+              <div className="space-y-2">
+                {pendingRequests.map((req) => (
+                  <div
+                    key={req.guestId}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-2.5 py-2"
+                  >
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: req.color }}
+                        aria-hidden="true"
+                      />
+                      <span className="text-[12.5px] font-medium text-[var(--fg-default)] truncate">
+                        {req.name}
+                      </span>
+                      <Badge variant="default" className="font-mono text-[11px] tabular-nums">
+                        SAS {req.sasCode}
+                      </Badge>
+                    </div>
+                    <ApprovalActions
+                      guestId={req.guestId}
+                      guestName={req.name}
+                      compact
+                      onApprove={onApproveRequest}
+                      onDeny={onDenyRequest}
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Approved Members (Host only) */}
+          {role === 'host' && approvedMembers.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-[var(--border-muted)]">
+              <span className="text-[12px] font-semibold text-[var(--fg-muted)] tabular-nums">
+                Approved guests ({approvedMembers.length})
+              </span>
+              <div className="divide-y divide-[var(--border-muted)] rounded-[6px] border border-[var(--border-default)]">
+                {approvedMembers.map((member) => (
+                  <div
+                    key={member.guestId}
+                    className="flex flex-wrap items-center justify-between gap-2 px-2.5 py-2"
+                  >
+                    <span className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--fg-default)]">
+                      <span
+                        className="h-2 w-2 rounded-full shrink-0"
+                        style={{ backgroundColor: member.color }}
+                        aria-hidden="true"
+                      />
+                      <span>{member.name}</span>
+                      <Badge variant={member.role === 'viewer' ? 'attention' : 'default'}>
+                        {member.role === 'viewer' ? 'View-only' : 'Editor'}
+                      </Badge>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <Button
+                        variant="default"
+                        size="sm"
+                        onClick={() =>
+                          onUpdateMemberRole(
+                            member.guestId,
+                            member.role === 'editor' ? 'viewer' : 'editor',
+                          )
+                        }
+                      >
+                        {member.role === 'editor' ? (
+                          <>
+                            <Eye className="h-3 w-3" aria-hidden="true" />
+                            <span>Make View-only</span>
+                          </>
+                        ) : (
+                          <>
+                            <Pencil className="h-3 w-3" aria-hidden="true" />
+                            <span>Make Editor</span>
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        variant="ghost"
+                        size="sm"
+                        onClick={() => onRevokeMember(member.guestId)}
+                        className="text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                      >
+                        Revoke
+                      </Button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Saved Sessions (IndexedDB) Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <div className="flex items-center gap-2">
+            <FolderClock className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+            <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+              Saved Sessions (IndexedDB)
+            </h2>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Badge variant="counter" className="tabular-nums">
+              {pastSessions.length}
+            </Badge>
+            {pastSessions.length > 0 && !confirmClearAll && (
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => setConfirmClearAll(true)}
+                className="h-[22px] px-1.5 text-[11px] text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+              >
+                Clear all
+              </Button>
+            )}
+            {confirmClearAll && (
+              <div className="flex items-center gap-1">
+                <Button
+                  variant="destructive"
+                  size="sm"
+                  onClick={() => {
+                    setConfirmClearAll(false);
+                    void onClearAllLocalSessions();
+                  }}
+                  className="h-[22px] px-2 text-[11px]"
+                >
+                  Confirm wipe
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setConfirmClearAll(false)}
+                  className="h-[22px] px-1.5 text-[11px]"
+                >
+                  Cancel
+                </Button>
+              </div>
+            )}
+          </div>
+        </div>
+
+        <div className="divide-y divide-[var(--border-muted)] bg-[var(--bg-canvas-default)]">
+          {pastSessions.length === 0 ? (
+            <div className="px-3 py-4 text-center text-[12px] text-[var(--fg-muted)]">
+              Rooms you open or create are remembered automatically in this browser.
+            </div>
+          ) : (
+            pastSessions.map((item) => {
+              const isCurrent = item.roomId === roomId;
+              const isRenaming = renamingRoomId === item.roomId;
+
+              return (
+                <div
+                  key={item.roomId}
+                  className={`flex items-center justify-between gap-2 px-3 py-2 ${
+                    isCurrent ? 'bg-[var(--accent-subtle)]' : ''
+                  }`}
+                >
+                  <div className="min-w-0 flex-1 space-y-0.5">
+                    {isRenaming ? (
+                      <form
+                        onSubmit={(e) => {
+                          e.preventDefault();
+                          void commitSessionRename(item.roomId);
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <Input
+                          value={renameDraft}
+                          onChange={(e) => setRenameDraft(e.target.value)}
+                          onBlur={() => void commitSessionRename(item.roomId)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Escape') setRenamingRoomId(null);
+                          }}
+                          autoFocus
+                          maxLength={48}
+                          className="h-[24px] text-[12px]"
+                        />
+                      </form>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onSwitchSession(item)}
+                        disabled={isCurrent}
+                        className={`flex items-center gap-1.5 text-left w-full min-w-0 ${
+                          isCurrent ? 'cursor-default' : 'cursor-pointer hover:underline'
+                        }`}
+                      >
+                        <span className="font-mono text-[12px] font-semibold text-[var(--fg-default)] truncate">
+                          {item.title}
+                        </span>
+                        <Badge variant="default" className="font-mono text-[11px] shrink-0">
+                          {LANGUAGE_META[item.language].short}
+                        </Badge>
+                        {isCurrent && (
+                          <Badge variant="accent" className="text-[11px] shrink-0">
+                            Current
+                          </Badge>
+                        )}
+                      </button>
+                    )}
+
+                    <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)] min-w-0">
+                      <span className="font-mono truncate">
+                        {item.preview || 'Empty buffer'}
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <span className="shrink-0 tabular-nums">
+                        {formatSessionAge(item.updatedAt)}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        setRenamingRoomId(item.roomId);
+                        setRenameDraft(item.title);
+                      }}
+                      aria-label={`Rename session ${item.title}`}
+                      className="h-[24px] w-[24px]"
+                    >
+                      <Pencil className="h-3 w-3" aria-hidden="true" />
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => void onDeleteSession(item.roomId)}
+                      aria-label={`Delete session ${item.title}`}
+                      className="h-[24px] w-[24px] text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+                    >
+                      <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    </Button>
+                  </div>
+                </div>
+              );
+            })
+          )}
+        </div>
+      </div>
+
+      {/* Room & Sharing Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+            Room &amp; Sharing
+          </h2>
+          <Badge variant="default" className="font-mono tabular-nums">
+            {peers.length} online
+          </Badge>
+        </div>
+        <div className="p-3 space-y-3 bg-[var(--bg-canvas-default)]">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="default" size="sm" onClick={() => void onCopyRoomLink()}>
+              <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+              <span>
+                {accessMode === 'approval'
+                  ? `Copy Signed Invite (?room=${roomId})`
+                  : `Copy E2EE Room (?room=${roomId})`}
+              </span>
+            </Button>
+            <Button variant="default" size="sm" onClick={() => void onCopySnapshotLink()}>
+              <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+              <span>Copy Offline Snapshot (#s=...)</span>
+            </Button>
+          </div>
+
+          <form onSubmit={handleRenameSubmit} className="flex items-center gap-2">
+            <label
+              htmlFor="peer-display-name"
+              className="text-[12px] text-[var(--fg-muted)] whitespace-nowrap"
+            >
+              Display name
+            </label>
+            <Input
+              id="peer-display-name"
+              value={nameInput}
+              onChange={(e) => setNameInput(e.target.value)}
+              maxLength={24}
+              className="max-w-[180px]"
+            />
+            <Button type="submit" variant="default" size="sm">
+              Save
+            </Button>
+          </form>
+
+          <p className="text-[12px] leading-relaxed text-[var(--fg-muted)] m-0">
+            Live rooms encrypt Yjs CRDT updates with AES-256-GCM over opaque hashed MQTT topics;
+            keys in <code className="font-mono">#k=</code> and host fingerprints in{' '}
+            <code className="font-mono">#h=</code> never leave the browser over HTTP.
+          </p>
+        </div>
+      </div>
+
+      {/* Vim Ex Commands Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+            Vim Ex Commands
+          </h2>
+        </div>
+        <div className="divide-y divide-[var(--border-muted)] bg-[var(--bg-canvas-default)]">
+          {VIM_EX_COMMANDS.map((item) => (
+            <div
+              key={item.cmd}
+              className="flex flex-col sm:flex-row sm:items-baseline sm:justify-between gap-1 px-3 py-2"
+            >
+              <code className="font-mono text-[12px] font-medium text-[var(--accent-fg)] whitespace-nowrap">
+                {item.cmd}
+              </code>
+              <span className="text-[12px] text-[var(--fg-muted)] sm:text-right">
+                {item.desc}
+              </span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Global Shortcuts Box */}
+      <div className="rounded-[6px] border border-[var(--border-default)] overflow-hidden">
+        <div className="border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
+          <h2 className="text-[12.5px] font-semibold text-[var(--fg-default)]">
+            Global Shortcuts
+          </h2>
+        </div>
+        <div className="divide-y divide-[var(--border-muted)] bg-[var(--bg-canvas-default)]">
+          <div className="flex items-center justify-between px-3 py-2">
+            <span className="text-[12.5px] text-[var(--fg-default)]">Run code</span>
+            <span className="flex items-center gap-1">
+              <kbd className="primer-kbd">Ctrl</kbd>
+              <span className="text-[var(--fg-subtle)]">/</span>
+              <kbd className="primer-kbd">⌘</kbd>
+              <span className="text-[var(--fg-subtle)]">+</span>
+              <kbd className="primer-kbd">Enter</kbd>
+            </span>
+          </div>
+          <div className="flex items-center justify-between px-3 py-2">
+            <span className="text-[12.5px] text-[var(--fg-default)]">Clear output</span>
+            <span className="flex items-center gap-1">
+              <kbd className="primer-kbd">Ctrl</kbd>
+              <span className="text-[var(--fg-subtle)]">/</span>
+              <kbd className="primer-kbd">⌘</kbd>
+              <span className="text-[var(--fg-subtle)]">+</span>
+              <kbd className="primer-kbd">K</kbd>
+            </span>
+          </div>
+          <div className="flex items-center justify-between px-3 py-2">
+            <span className="text-[12.5px] text-[var(--fg-default)]">Undo / Redo</span>
+            <span className="flex items-center gap-1">
+              <kbd className="primer-kbd">Ctrl</kbd>
+              <span className="text-[var(--fg-subtle)]">/</span>
+              <kbd className="primer-kbd">⌘</kbd>
+              <span className="text-[var(--fg-subtle)]">+</span>
+              <kbd className="primer-kbd">Z</kbd>
+              <span className="text-[var(--fg-subtle)]">/</span>
+              <kbd className="primer-kbd">⇧Z</kbd>
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

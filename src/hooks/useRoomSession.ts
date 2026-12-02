@@ -1,0 +1,1013 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  AccessController,
+  loadHostRoomRecord,
+  saveHostRoomRecord,
+} from '@/lib/accessControl';
+import { copyText } from '@/lib/clipboard';
+import { CollabSession, EMPTY_OUTPUT_META } from '@/lib/collab';
+import {
+  generateRoomKeyBase64Url,
+  importHostSigningKeyPair,
+  importRoomKey,
+  type HostSigningKeyPair,
+} from '@/lib/crypto';
+import {
+  LANGUAGE_META,
+  STARTER_CODE,
+  generateRoomId,
+  saveLocalUserName,
+} from '@/lib/defaults';
+import { EditHistoryTracker } from '@/lib/editHistory';
+import {
+  clearAllLocalData,
+  deleteSessionAndRoomData,
+  extractCodePreview,
+  getSession,
+  listSessions,
+  renameSession,
+  upsertSession,
+} from '@/lib/sessionStore';
+import {
+  buildRoomUrl,
+  buildSnapshotUrl,
+  parseAccessModeFromSearch,
+  parseHostFingerprintFromHash,
+  parseKeyFromHash,
+  parseRoomFromSearch,
+  parseSnapshotFromHash,
+} from '@/lib/snapshot';
+import type {
+  AccessGateState,
+  AccessMode,
+  ApprovedMember,
+  ConsoleEntry,
+  EditRevision,
+  GuestRole,
+  JoinRequest,
+  Language,
+  ParticipantRole,
+  PeerUser,
+  SessionRecord,
+  SharedOutputMeta,
+  SnapshotPayload,
+  SyncState,
+} from '@/types';
+
+const STARTER_SET = new Set(Object.values(STARTER_CODE).map((s) => s.trim()));
+
+interface InitialRoute {
+  roomId: string;
+  isNewRoom: boolean;
+  snapshot: SnapshotPayload | null;
+  roomKeyB64: string | null;
+  hostFingerprint: string | null;
+  accessMode: AccessMode;
+  role: ParticipantRole;
+  gateState: AccessGateState;
+}
+
+function resolveInitialRoute(): InitialRoute {
+  // 1. Offline compressed snapshot (#s=...)
+  const snapshot = parseSnapshotFromHash(window.location.hash);
+  if (snapshot) {
+    const roomId = generateRoomId();
+    const roomKeyB64 = generateRoomKeyBase64Url();
+    saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'approval' });
+    return {
+      roomId,
+      isNewRoom: true,
+      snapshot,
+      roomKeyB64,
+      hostFingerprint: null,
+      accessMode: 'approval',
+      role: 'host',
+      gateState: 'granted',
+    };
+  }
+
+  // 2. Joining or reloading an existing ?room=...
+  const existingRoom = parseRoomFromSearch(window.location.search);
+  if (existingRoom) {
+    const urlAccessMode = parseAccessModeFromSearch(window.location.search);
+    const hashKey = parseKeyFromHash(window.location.hash);
+    const hashHostFp = parseHostFingerprintFromHash(window.location.hash);
+    const savedHost = loadHostRoomRecord(existingRoom);
+
+    if (savedHost) {
+      const mode = urlAccessMode === 'approval' ? 'approval' : savedHost.accessMode;
+      if (mode !== savedHost.accessMode) {
+        saveHostRoomRecord(existingRoom, { ...savedHost, accessMode: mode });
+      }
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: savedHost.roomKeyB64,
+        hostFingerprint: savedHost.hostFingerprint ?? null,
+        accessMode: mode,
+        role: 'host',
+        gateState: 'granted',
+      };
+    }
+
+    if (urlAccessMode === 'approval') {
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: null,
+        hostFingerprint: hashHostFp,
+        accessMode: 'approval',
+        role: 'viewer',
+        gateState: 'waiting',
+      };
+    }
+
+    if (hashKey) {
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: hashKey,
+        hostFingerprint: null,
+        accessMode: 'e2ee-link',
+        role: 'editor',
+        gateState: 'granted',
+      };
+    }
+
+    // Bare ?room=<id> with no #k= key and no host record
+    return {
+      roomId: existingRoom,
+      isNewRoom: false,
+      snapshot: null,
+      roomKeyB64: null,
+      hostFingerprint: hashHostFp,
+      accessMode: 'approval',
+      role: 'viewer',
+      gateState: 'missing-key',
+    };
+  }
+
+  // 3. Brand-new room (default: Host Approval with 256-bit AES-GCM key kept off URL)
+  const roomId = generateRoomId();
+  const roomKeyB64 = generateRoomKeyBase64Url();
+  saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'approval' });
+  const nextUrl = buildRoomUrl(window.location.href, roomId, {
+    keyB64: roomKeyB64,
+    accessMode: 'approval',
+  });
+  window.history.replaceState(null, '', nextUrl);
+  return {
+    roomId,
+    isNewRoom: true,
+    snapshot: null,
+    roomKeyB64,
+    hostFingerprint: null,
+    accessMode: 'approval',
+    role: 'host',
+    gateState: 'granted',
+  };
+}
+
+export interface UseRoomSessionParams {
+  localUser: { name: string; color: string };
+  setLocalUser: React.Dispatch<React.SetStateAction<{ name: string; color: string }>>;
+  showStatus: (msg: string) => void;
+}
+
+export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomSessionParams) {
+  const initialRouteRef = useRef<InitialRoute | null>(null);
+  if (!initialRouteRef.current) {
+    initialRouteRef.current = resolveInitialRoute();
+  }
+
+  const [roomId, setRoomId] = useState<string>(() => initialRouteRef.current!.roomId);
+  const [roomKeyB64, setRoomKeyB64] = useState<string | null>(
+    () => initialRouteRef.current!.roomKeyB64,
+  );
+  const [hostFingerprint, setHostFingerprint] = useState<string | null>(
+    () => initialRouteRef.current!.hostFingerprint,
+  );
+  const [guestSasCode, setGuestSasCode] = useState<string | null>(null);
+  const [accessMode, setAccessMode] = useState<AccessMode>(
+    () => initialRouteRef.current!.accessMode,
+  );
+  const [role, setRole] = useState<ParticipantRole>(() => initialRouteRef.current!.role);
+  const [gateState, setGateState] = useState<AccessGateState>(
+    () => initialRouteRef.current!.gateState,
+  );
+  const [pendingRequests, setPendingRequests] = useState<JoinRequest[]>([]);
+  const [approvedMembers, setApprovedMembers] = useState<ApprovedMember[]>([]);
+
+  const [language, setLanguage] = useState<Language>(
+    () => initialRouteRef.current!.snapshot?.lang ?? 'javascript',
+  );
+  const [remoteExternalLangFlag, setRemoteExternalLangFlag] = useState(false);
+  const [syncState, setSyncState] = useState<SyncState>('connecting');
+  const [peers, setPeers] = useState<PeerUser[]>([]);
+  const [entries, setEntries] = useState<ConsoleEntry[]>([]);
+  const [outputMeta, setOutputMeta] = useState<SharedOutputMeta>(EMPTY_OUTPUT_META);
+  const [lastDurationMs, setLastDurationMs] = useState<number | null>(null);
+  const [lastRunOk, setLastRunOk] = useState<boolean | null>(null);
+  const [snapshotBanner, setSnapshotBanner] = useState<boolean>(() =>
+    Boolean(initialRouteRef.current!.snapshot),
+  );
+
+  // IndexedDB past sessions & Git-like edit history
+  const [pastSessions, setPastSessions] = useState<SessionRecord[]>([]);
+  const [revisions, setRevisions] = useState<EditRevision[]>([]);
+
+  const roomKeyB64Ref = useRef(roomKeyB64);
+  roomKeyB64Ref.current = roomKeyB64;
+
+  const hostFingerprintRef = useRef(hostFingerprint);
+  hostFingerprintRef.current = hostFingerprint;
+
+  const hostSigningPairRef = useRef<HostSigningKeyPair | null>(null);
+
+  const accessModeRef = useRef(accessMode);
+  accessModeRef.current = accessMode;
+
+  const roleRef = useRef(role);
+  roleRef.current = role;
+
+  const gateStateRef = useRef(gateState);
+  gateStateRef.current = gateState;
+
+  const languageRef = useRef(language);
+  languageRef.current = language;
+
+  const localUserRef = useRef(localUser);
+  localUserRef.current = localUser;
+
+  const pendingSeedRef = useRef<{ isNewRoom: boolean; snapshot: SnapshotPayload | null }>({
+    isNewRoom: initialRouteRef.current.isNewRoom,
+    snapshot: initialRouteRef.current.snapshot,
+  });
+
+  const [session, setSession] = useState<CollabSession | null>(null);
+  const sessionRef = useRef<CollabSession | null>(null);
+  sessionRef.current = session;
+
+  const accessCtrlRef = useRef<AccessController | null>(null);
+  const historyTrackerRef = useRef<EditHistoryTracker | null>(null);
+
+  const refreshPastSessions = useCallback(async () => {
+    const items = await listSessions();
+    setPastSessions(items);
+  }, []);
+
+  const persistCurrentSessionMeta = useCallback(
+    async (override?: { code?: string; lang?: Language; keyB64?: string | null; hostFp?: string | null }) => {
+      if (gateStateRef.current !== 'granted') return;
+      const activeSession = sessionRef.current;
+      const code = override?.code ?? activeSession?.getCode() ?? '';
+      const lang = override?.lang ?? languageRef.current;
+      const existing = await getSession(roomId);
+      const now = Date.now();
+      await upsertSession({
+        roomId,
+        title: existing?.title ?? roomId,
+        language: lang,
+        preview: extractCodePreview(code),
+        accessMode: accessModeRef.current,
+        role: roleRef.current,
+        roomKeyB64: override?.keyB64 !== undefined ? override.keyB64 : roomKeyB64Ref.current,
+        hostFingerprint:
+          override?.hostFp !== undefined ? override.hostFp : hostFingerprintRef.current,
+        createdAt: existing?.createdAt ?? now,
+        updatedAt: now,
+      });
+      await refreshPastSessions();
+    },
+    [roomId, refreshPastSessions],
+  );
+
+  // Load saved past sessions on startup
+  useEffect(() => {
+    void refreshPastSessions();
+  }, [refreshPastSessions]);
+
+  const persistHostRecord = useCallback(
+    (
+      targetRoomId: string,
+      keyB64: string,
+      mode: AccessMode,
+      members?: ApprovedMember[],
+      signingPair?: HostSigningKeyPair | null,
+    ) => {
+      const pair = signingPair ?? hostSigningPairRef.current;
+      saveHostRoomRecord(targetRoomId, {
+        roomKeyB64: keyB64,
+        accessMode: mode,
+        hostSigningPublicJwk: pair?.publicJwk,
+        hostSigningPrivateJwk: pair?.privateJwk,
+        hostFingerprint: pair?.fingerprint ?? hostFingerprintRef.current ?? undefined,
+        approvedMembers: members ?? accessCtrlRef.current?.getApprovedMembers() ?? [],
+      });
+    },
+    [],
+  );
+
+  // Initialize CollabSession + AccessController + EditHistoryTracker per roomId
+  useEffect(() => {
+    let active = true;
+    const isHost = roleRef.current === 'host';
+    const initialKeyB64 = roomKeyB64Ref.current;
+    const initialHostFp = hostFingerprintRef.current;
+    const savedHostRecord = isHost ? loadHostRoomRecord(roomId) : null;
+
+    setGuestSasCode(null);
+    setRevisions([]);
+    setRemoteExternalLangFlag(false);
+    hostSigningPairRef.current = null;
+
+    const nextSession = new CollabSession({
+      roomId,
+      userName: localUserRef.current.name,
+      userColor: localUserRef.current.color,
+      requireEncryption: true,
+      onSyncStateChange: (state) => {
+        if (active) setSyncState(state);
+      },
+      onPeersChange: (nextPeers) => {
+        if (active) setPeers(nextPeers);
+      },
+      onLanguageChange: (nextLang, isRemote) => {
+        if (!active) return;
+        setLanguage(nextLang);
+        if (isRemote && LANGUAGE_META[nextLang].locality === 'external') {
+          setRemoteExternalLangFlag(true);
+        } else if (!isRemote) {
+          setRemoteExternalLangFlag(false);
+        }
+      },
+      onOutputChange: (snapshot) => {
+        if (!active) return;
+        setEntries(snapshot.entries);
+        setOutputMeta(snapshot.meta);
+        if (snapshot.meta.status === 'ok' || snapshot.meta.status === 'error') {
+          setLastDurationMs(snapshot.meta.durationMs);
+          setLastRunOk(snapshot.meta.status === 'ok');
+        } else if (snapshot.meta.status === 'idle' || snapshot.meta.status === 'running') {
+          setLastDurationMs(null);
+          setLastRunOk(null);
+        }
+      },
+    });
+
+    sessionRef.current = nextSession;
+    setSession(nextSession);
+
+    const tracker = new EditHistoryTracker({
+      roomId,
+      onChange: (nextRevs) => {
+        if (active) setRevisions(nextRevs);
+      },
+    });
+    historyTrackerRef.current = tracker;
+
+    let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    const handleTextObserve = () => {
+      if (!active || gateStateRef.current !== 'granted') return;
+      const code = nextSession.getCode();
+      tracker.scheduleIdleRecord({
+        code,
+        language: languageRef.current,
+        authorName: localUserRef.current.name,
+        authorColor: localUserRef.current.color,
+      });
+      if (metaSaveTimer) clearTimeout(metaSaveTimer);
+      metaSaveTimer = setTimeout(() => {
+        if (active) {
+          void persistCurrentSessionMeta({ code });
+        }
+      }, 1500);
+    };
+    nextSession.yText.observe(handleTextObserve);
+
+    if (initialKeyB64) {
+      void importRoomKey(initialKeyB64).then((cryptoKey) => {
+        if (!active) return;
+        if (cryptoKey) {
+          nextSession.setRoomKey(cryptoKey, initialKeyB64);
+        } else {
+          setGateState('missing-key');
+        }
+      });
+    }
+
+    let ctrl: AccessController | null = null;
+
+    const initAccessController = async () => {
+      let restoredSigningPair: HostSigningKeyPair | null = null;
+      if (
+        isHost &&
+        savedHostRecord?.hostSigningPublicJwk &&
+        savedHostRecord?.hostSigningPrivateJwk
+      ) {
+        restoredSigningPair = await importHostSigningKeyPair(
+          savedHostRecord.hostSigningPublicJwk,
+          savedHostRecord.hostSigningPrivateJwk,
+        );
+      }
+      if (!active) return;
+
+      ctrl = new AccessController({
+        roomId,
+        isHost,
+        userName: localUserRef.current.name,
+        userColor: localUserRef.current.color,
+        hostSigningKeyPair: restoredSigningPair,
+        pinnedHostFingerprint: initialHostFp,
+        initialApprovedMembers: isHost ? savedHostRecord?.approvedMembers : undefined,
+        onHostReady: (keyPair) => {
+          if (!active) return;
+          hostSigningPairRef.current = keyPair;
+          hostFingerprintRef.current = keyPair.fingerprint;
+          setHostFingerprint(keyPair.fingerprint);
+
+          const activeKey = roomKeyB64Ref.current;
+          if (activeKey) {
+            persistHostRecord(
+              roomId,
+              activeKey,
+              accessModeRef.current,
+              savedHostRecord?.approvedMembers ?? [],
+              keyPair,
+            );
+          }
+
+          // Keep browser URL in sync with #h=<hostFingerprint> in approval mode (unless viewing #s= banner)
+          if (accessModeRef.current === 'approval' && !pendingSeedRef.current.snapshot) {
+            const nextUrl = buildRoomUrl(window.location.href, roomId, {
+              accessMode: 'approval',
+              hostFingerprint: keyPair.fingerprint,
+            });
+            window.history.replaceState(null, '', nextUrl);
+          }
+          void persistCurrentSessionMeta({ hostFp: keyPair.fingerprint });
+        },
+        onSasCodeReady: (sas) => {
+          if (active) setGuestSasCode(sas);
+        },
+        onPendingChange: (reqs) => {
+          if (!active) return;
+          setPendingRequests(reqs);
+          if (reqs.length > 0) {
+            showStatus(`${reqs[reqs.length - 1].name} is requesting access`);
+          }
+        },
+        onApprovedMembersChange: (members) => {
+          if (!active) return;
+          setApprovedMembers(members);
+          const activeKey = roomKeyB64Ref.current;
+          if (isHost && activeKey) {
+            persistHostRecord(roomId, activeKey, accessModeRef.current, members);
+          }
+        },
+        onGuestGranted: ({ roomKeyB64: grantedKey, role: grantedRole }) => {
+          if (!active) return;
+          setRoomKeyB64(grantedKey);
+          roomKeyB64Ref.current = grantedKey;
+          setRole(grantedRole);
+          roleRef.current = grantedRole;
+          setGateState('granted');
+          gateStateRef.current = 'granted';
+          void importRoomKey(grantedKey).then((cryptoKey) => {
+            if (active && cryptoKey) {
+              nextSession.setRoomKey(cryptoKey, grantedKey);
+              void persistCurrentSessionMeta({ keyB64: grantedKey });
+              showStatus(
+                grantedRole === 'viewer'
+                  ? 'Approved (View-only) — synced via E2EE'
+                  : 'Approved (Editor) — synced via E2EE',
+              );
+            }
+          });
+        },
+        onGuestDenied: () => {
+          if (!active) return;
+          setGateState('denied');
+        },
+        onGuestRoleChanged: (nextRole) => {
+          if (!active) return;
+          setRole(nextRole);
+          roleRef.current = nextRole;
+          showStatus(
+            nextRole === 'viewer'
+              ? 'Host changed your role to View-only'
+              : 'Host granted Edit access',
+          );
+        },
+        onGuestRekeyed: (rotatedKeyB64) => {
+          if (!active) return;
+          setRoomKeyB64(rotatedKeyB64);
+          roomKeyB64Ref.current = rotatedKeyB64;
+          void importRoomKey(rotatedKeyB64).then((cryptoKey) => {
+            if (active && cryptoKey) {
+              nextSession.setRoomKey(cryptoKey, rotatedKeyB64);
+              void persistCurrentSessionMeta({ keyB64: rotatedKeyB64 });
+              showStatus('Room encryption key rotated by host');
+            }
+          });
+        },
+        onGuestRevoked: () => {
+          if (!active) return;
+          setRoomKeyB64(null);
+          roomKeyB64Ref.current = null;
+          setGateState('revoked');
+          gateStateRef.current = 'revoked';
+          // Security [H-3]: purge cached local plaintext from IndexedDB immediately on revocation
+          void nextSession.purgeLocalData();
+          void deleteSessionAndRoomData(roomId).then(() => refreshPastSessions());
+        },
+      });
+      accessCtrlRef.current = ctrl;
+
+      if (!isHost && gateStateRef.current === 'waiting') {
+        void ctrl.startKnocking(localUserRef.current.name);
+      }
+    };
+
+    void initAccessController();
+
+    const { isNewRoom, snapshot } = pendingSeedRef.current;
+
+    void nextSession.indexeddbReady.then(async () => {
+      if (!active) return;
+      pendingSeedRef.current = { isNewRoom: false, snapshot: null };
+      let activeLang: Language = languageRef.current;
+      if (snapshot) {
+        nextSession.replaceContent(snapshot.code, snapshot.lang);
+        activeLang = snapshot.lang;
+        setLanguage(snapshot.lang);
+        showStatus(`Loaded ${snapshot.lang} snapshot into room ${roomId}`);
+      } else if (isNewRoom) {
+        nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
+        activeLang = nextSession.getLanguage() ?? 'javascript';
+        setLanguage(activeLang);
+      } else {
+        const persistedLang = nextSession.getLanguage();
+        if (persistedLang) {
+          activeLang = persistedLang;
+          setLanguage(persistedLang);
+        }
+        const persistedOut = nextSession.getOutputSnapshot();
+        if (persistedOut.entries.length > 0 || persistedOut.meta.status !== 'idle') {
+          setEntries(persistedOut.entries);
+          setOutputMeta(persistedOut.meta);
+          if (persistedOut.meta.status === 'ok' || persistedOut.meta.status === 'error') {
+            setLastDurationMs(persistedOut.meta.durationMs);
+            setLastRunOk(persistedOut.meta.status === 'ok');
+          }
+        }
+      }
+
+      const loadedRevs = await tracker.load();
+      if (!active) return;
+      if (loadedRevs.length === 0 && gateStateRef.current === 'granted') {
+        const initialCode = nextSession.getCode();
+        if (initialCode.length > 0) {
+          await tracker.recordNow('initial', {
+            code: initialCode,
+            language: activeLang,
+            authorName: localUserRef.current.name,
+            authorColor: localUserRef.current.color,
+          });
+        }
+      }
+      if (gateStateRef.current === 'granted') {
+        await persistCurrentSessionMeta({ code: nextSession.getCode(), lang: activeLang });
+      }
+    });
+
+    return () => {
+      active = false;
+      if (metaSaveTimer) clearTimeout(metaSaveTimer);
+      nextSession.yText.unobserve(handleTextObserve);
+      tracker.destroy();
+      historyTrackerRef.current = null;
+      ctrl?.destroy();
+      accessCtrlRef.current = null;
+      nextSession.destroy();
+    };
+  }, [roomId, persistCurrentSessionMeta, persistHostRecord, refreshPastSessions, showStatus]);
+
+  // --- Handlers ---
+
+  const handleChangeLanguage = useCallback(
+    (nextLang: Language) => {
+      if (roleRef.current === 'viewer') return;
+      setLanguage(nextLang);
+      setRemoteExternalLangFlag(false);
+      const activeSession = sessionRef.current;
+      if (activeSession) {
+        const currentCode = activeSession.getCode().trim();
+        if (currentCode === '' || STARTER_SET.has(currentCode)) {
+          activeSession.replaceContent(STARTER_CODE[nextLang], nextLang);
+        } else {
+          activeSession.setLanguage(nextLang);
+        }
+        void persistCurrentSessionMeta({ code: activeSession.getCode(), lang: nextLang });
+      }
+      showStatus(`Runtime: ${nextLang}`);
+    },
+    [persistCurrentSessionMeta, showStatus],
+  );
+
+  const handleCopyRoomLink = useCallback(async () => {
+    const url = buildRoomUrl(window.location.href, roomId, {
+      keyB64: roomKeyB64Ref.current,
+      hostFingerprint: hostFingerprintRef.current,
+      accessMode: accessModeRef.current,
+    });
+    window.history.replaceState(null, '', url);
+    setSnapshotBanner(false);
+    const ok = await copyText(url);
+    showStatus(
+      ok
+        ? accessModeRef.current === 'approval'
+          ? 'Signed invite link copied (host approval required)'
+          : 'Encrypted room link copied (#k=...)'
+        : 'Failed to copy room link',
+    );
+    return ok;
+  }, [roomId, showStatus]);
+
+  const handleCopySnapshotLink = useCallback(async () => {
+    const code = sessionRef.current?.getCode() ?? '';
+    const url = buildSnapshotUrl(window.location.href, languageRef.current, code);
+    const ok = await copyText(url);
+    showStatus(
+      ok
+        ? `Snapshot link copied (${url.length} chars, works offline)`
+        : 'Failed to copy snapshot link',
+    );
+    return ok;
+  }, [showStatus]);
+
+  const handleCopyCode = useCallback(async () => {
+    const code = sessionRef.current?.getCode() ?? '';
+    if (!code) return false;
+    const ok = await copyText(code);
+    showStatus(ok ? 'Source code copied' : 'Copy failed');
+    return ok;
+  }, [showStatus]);
+
+  const handleNewRoom = useCallback(() => {
+    const nextRoom = generateRoomId();
+    const nextKey = generateRoomKeyBase64Url();
+    saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'approval' });
+
+    pendingSeedRef.current = { isNewRoom: true, snapshot: null };
+    roomKeyB64Ref.current = nextKey;
+    hostFingerprintRef.current = null;
+    accessModeRef.current = 'approval';
+    roleRef.current = 'host';
+    gateStateRef.current = 'granted';
+
+    const nextUrl = buildRoomUrl(window.location.href, nextRoom, {
+      keyB64: nextKey,
+      accessMode: 'approval',
+    });
+    window.history.pushState(null, '', nextUrl);
+
+    setRoomKeyB64(nextKey);
+    setHostFingerprint(null);
+    setAccessMode('approval');
+    setRole('host');
+    setGateState('granted');
+    setPendingRequests([]);
+    setApprovedMembers([]);
+    setSnapshotBanner(false);
+    setEntries([]);
+    setOutputMeta(EMPTY_OUTPUT_META);
+    setLastDurationMs(null);
+    setLastRunOk(null);
+    setRoomId(nextRoom);
+    showStatus(`Created private room ${nextRoom} (Host Approval)`);
+  }, [showStatus]);
+
+  const handleSwitchSession = useCallback(
+    (target: SessionRecord) => {
+      if (target.roomId === roomId) return;
+      const savedHost = loadHostRoomRecord(target.roomId);
+      const nextRole: ParticipantRole = savedHost ? 'host' : target.role;
+      const nextKey = savedHost?.roomKeyB64 ?? target.roomKeyB64;
+      const nextMode: AccessMode = savedHost?.accessMode ?? target.accessMode;
+      const nextHostFp = savedHost?.hostFingerprint ?? target.hostFingerprint;
+      const nextGate: AccessGateState = nextKey
+        ? 'granted'
+        : nextMode === 'approval'
+          ? 'waiting'
+          : 'missing-key';
+
+      pendingSeedRef.current = { isNewRoom: false, snapshot: null };
+      roomKeyB64Ref.current = nextKey;
+      hostFingerprintRef.current = nextHostFp;
+      accessModeRef.current = nextMode;
+      roleRef.current = nextRole;
+      gateStateRef.current = nextGate;
+
+      const nextUrl = buildRoomUrl(window.location.href, target.roomId, {
+        keyB64: nextKey,
+        hostFingerprint: nextHostFp,
+        accessMode: nextMode,
+      });
+      window.history.pushState(null, '', nextUrl);
+
+      setRoomKeyB64(nextKey);
+      setHostFingerprint(nextHostFp);
+      setAccessMode(nextMode);
+      setRole(nextRole);
+      setGateState(nextGate);
+      setLanguage(target.language);
+      setPendingRequests([]);
+      setApprovedMembers([]);
+      setSnapshotBanner(false);
+      setEntries([]);
+      setOutputMeta(EMPTY_OUTPUT_META);
+      setLastDurationMs(null);
+      setLastRunOk(null);
+      setRoomId(target.roomId);
+      showStatus(`Switched to session ${target.title}`);
+    },
+    [roomId, showStatus],
+  );
+
+  const handleRenamePastSession = useCallback(
+    async (targetRoomId: string, nextTitle: string) => {
+      await renameSession(targetRoomId, nextTitle);
+      await refreshPastSessions();
+      showStatus(`Renamed session to ${nextTitle}`);
+    },
+    [refreshPastSessions, showStatus],
+  );
+
+  const handleDeletePastSession = useCallback(
+    async (targetRoomId: string) => {
+      await deleteSessionAndRoomData(targetRoomId);
+      await refreshPastSessions();
+      if (targetRoomId === roomId) {
+        handleNewRoom();
+      } else {
+        showStatus(`Removed session ${targetRoomId}`);
+      }
+    },
+    [handleNewRoom, refreshPastSessions, roomId, showStatus],
+  );
+
+  const handleClearAllLocalSessions = useCallback(async () => {
+    await sessionRef.current?.purgeLocalData();
+    await clearAllLocalData();
+    await refreshPastSessions();
+    showStatus('Cleared all local rooms, edit histories & keys');
+    handleNewRoom();
+  }, [handleNewRoom, refreshPastSessions, showStatus]);
+
+  const handleRenameUser = useCallback(
+    (nextName: string) => {
+      setLocalUser((prev) => {
+        const updated = { ...prev, name: nextName };
+        saveLocalUserName(updated.name, updated.color);
+        sessionRef.current?.updateLocalUser(updated.name, updated.color);
+        return updated;
+      });
+      showStatus(`Renamed to ${nextName}`);
+    },
+    [setLocalUser, showStatus],
+  );
+
+  // --- Edit history actions ---
+
+  const handleSaveCheckpoint = useCallback(
+    async (note?: string) => {
+      const activeSession = sessionRef.current;
+      const tracker = historyTrackerRef.current;
+      if (!activeSession || !tracker) return;
+      const rev = await tracker.recordNow(
+        'checkpoint',
+        {
+          code: activeSession.getCode(),
+          language: languageRef.current,
+          authorName: localUserRef.current.name,
+          authorColor: localUserRef.current.color,
+        },
+        note,
+      );
+      if (rev) {
+        showStatus(`Saved checkpoint ${rev.shortHash}`);
+      }
+    },
+    [showStatus],
+  );
+
+  const recordBeforeRun = useCallback(() => {
+    const activeSession = sessionRef.current;
+    const tracker = historyTrackerRef.current;
+    if (!activeSession || !tracker || roleRef.current === 'viewer') return;
+    void tracker.recordNow('run', {
+      code: activeSession.getCode(),
+      language: languageRef.current,
+      authorName: localUserRef.current.name,
+      authorColor: localUserRef.current.color,
+    });
+  }, []);
+
+  const handleRestoreRevision = useCallback(
+    async (rev: EditRevision) => {
+      const activeSession = sessionRef.current;
+      const tracker = historyTrackerRef.current;
+      if (!activeSession || roleRef.current === 'viewer') return;
+
+      activeSession.replaceContent(rev.code, rev.language);
+      setLanguage(rev.language);
+      await persistCurrentSessionMeta({ code: rev.code, lang: rev.language });
+      if (tracker) {
+        await tracker.recordNow(
+          'restore',
+          {
+            code: rev.code,
+            language: rev.language,
+            authorName: localUserRef.current.name,
+            authorColor: localUserRef.current.color,
+          },
+          `Restored from ${rev.shortHash}`,
+        );
+      }
+      showStatus(`Restored revision ${rev.shortHash}`);
+    },
+    [persistCurrentSessionMeta, showStatus],
+  );
+
+  // --- Host privacy & approval handlers ---
+
+  const handleChangeAccessMode = useCallback(
+    (nextMode: AccessMode) => {
+      if (roleRef.current !== 'host' || nextMode === accessModeRef.current) return;
+
+      let activeKeyB64 = roomKeyB64Ref.current ?? generateRoomKeyBase64Url();
+
+      if (nextMode === 'approval') {
+        activeKeyB64 = generateRoomKeyBase64Url();
+        roomKeyB64Ref.current = activeKeyB64;
+        setRoomKeyB64(activeKeyB64);
+        void importRoomKey(activeKeyB64).then((cryptoKey) => {
+          if (cryptoKey) {
+            sessionRef.current?.setRoomKey(cryptoKey, activeKeyB64);
+          }
+        });
+        void accessCtrlRef.current?.distributeNewKeyToApproved(activeKeyB64);
+      }
+
+      accessModeRef.current = nextMode;
+      setAccessMode(nextMode);
+      persistHostRecord(roomId, activeKeyB64, nextMode);
+
+      const nextUrl = buildRoomUrl(window.location.href, roomId, {
+        keyB64: activeKeyB64,
+        hostFingerprint: hostFingerprintRef.current,
+        accessMode: nextMode,
+      });
+      window.history.replaceState(null, '', nextUrl);
+      void persistCurrentSessionMeta({ keyB64: activeKeyB64 });
+
+      showStatus(
+        nextMode === 'approval'
+          ? 'Host Approval enabled & room key rotated'
+          : 'Switched to E2EE Link mode (#k= restored)',
+      );
+    },
+    [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
+  );
+
+  const handleApproveRequest = useCallback(
+    (guestId: string, guestRole: GuestRole) => {
+      const key = roomKeyB64Ref.current;
+      if (!key) return;
+      void accessCtrlRef.current?.approveRequest(guestId, guestRole, key).then((ok) => {
+        if (ok) {
+          showStatus(`Approved guest as ${guestRole === 'viewer' ? 'View-only' : 'Editor'}`);
+        }
+      });
+    },
+    [showStatus],
+  );
+
+  const handleDenyRequest = useCallback(
+    (guestId: string) => {
+      if (accessCtrlRef.current?.denyRequest(guestId)) {
+        showStatus('Access request denied');
+      }
+    },
+    [showStatus],
+  );
+
+  const handleUpdateMemberRole = useCallback(
+    (guestId: string, nextRole: GuestRole) => {
+      if (accessCtrlRef.current?.updateMemberRole(guestId, nextRole)) {
+        showStatus(`Updated member role to ${nextRole === 'viewer' ? 'View-only' : 'Editor'}`);
+      }
+    },
+    [showStatus],
+  );
+
+  const handleRevokeMember = useCallback(
+    (guestId: string) => {
+      const rotatedKey = generateRoomKeyBase64Url();
+      roomKeyB64Ref.current = rotatedKey;
+      setRoomKeyB64(rotatedKey);
+      persistHostRecord(roomId, rotatedKey, accessModeRef.current);
+
+      // Sync URL in E2EE Link mode so reloading doesn't revert to old key
+      const nextUrl = buildRoomUrl(window.location.href, roomId, {
+        keyB64: rotatedKey,
+        hostFingerprint: hostFingerprintRef.current,
+        accessMode: accessModeRef.current,
+      });
+      window.history.replaceState(null, '', nextUrl);
+
+      void importRoomKey(rotatedKey).then((cryptoKey) => {
+        if (cryptoKey) {
+          sessionRef.current?.setRoomKey(cryptoKey, rotatedKey);
+        }
+      });
+      void accessCtrlRef.current?.revokeMemberAndRekey(guestId, rotatedKey).then((ok) => {
+        if (ok) {
+          void persistCurrentSessionMeta({ keyB64: rotatedKey });
+          showStatus('Member revoked & room key rotated');
+        }
+      });
+    },
+    [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
+  );
+
+  const handleGuestRequestAccess = useCallback(
+    (displayName: string) => {
+      setLocalUser((prev) => {
+        const updated = { ...prev, name: displayName };
+        saveLocalUserName(updated.name, updated.color);
+        sessionRef.current?.updateLocalUser(updated.name, updated.color);
+        return updated;
+      });
+      setGateState('waiting');
+      gateStateRef.current = 'waiting';
+      void accessCtrlRef.current?.startKnocking(displayName);
+      showStatus('Access request sent to host');
+    },
+    [setLocalUser, showStatus],
+  );
+
+  return {
+    roomId,
+    session,
+    sessionRef,
+    accessMode,
+    role,
+    roleRef,
+    gateState,
+    guestSasCode,
+    pendingRequests,
+    approvedMembers,
+    language,
+    languageRef,
+    remoteExternalLangFlag,
+    clearRemoteExternalLangFlag: () => setRemoteExternalLangFlag(false),
+    syncState,
+    peers,
+    entries,
+    setEntries,
+    outputMeta,
+    setOutputMeta,
+    lastDurationMs,
+    setLastDurationMs,
+    lastRunOk,
+    setLastRunOk,
+    snapshotBanner,
+    setSnapshotBanner,
+    pastSessions,
+    revisions,
+    handleChangeLanguage,
+    handleCopyRoomLink,
+    handleCopySnapshotLink,
+    handleCopyCode,
+    handleNewRoom,
+    handleSwitchSession,
+    handleRenamePastSession,
+    handleDeletePastSession,
+    handleClearAllLocalSessions,
+    handleRenameUser,
+    handleSaveCheckpoint,
+    recordBeforeRun,
+    handleRestoreRevision,
+    handleChangeAccessMode,
+    handleApproveRequest,
+    handleDenyRequest,
+    handleUpdateMemberRole,
+    handleRevokeMember,
+    handleGuestRequestAccess,
+  };
+}

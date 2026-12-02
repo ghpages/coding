@@ -36,7 +36,7 @@ describe('defaults and language metadata', () => {
 
   it('generates URL-safe room IDs and readable display names', () => {
     const room = generateRoomId();
-    expect(room).toMatch(/^[a-z]+-[a-z]+-[a-z0-9]{4}$/);
+    expect(room).toMatch(/^[a-z]+-[a-z]+-[0-9a-f]{10}$/);
 
     const name = generateUserName();
     expect(name).toMatch(/^[A-Z][a-z]+[A-Z][a-z]+$/);

@@ -25,6 +25,7 @@ import {
 } from '@/components/ui/select';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
   AccessMode,
@@ -32,6 +33,7 @@ import type {
   Language,
   ParticipantRole,
   PeerUser,
+  RightPanelTab,
   RuntimeState,
   SyncState,
 } from '@/types';
@@ -48,7 +50,7 @@ interface HeaderToolbarProps {
   role: ParticipantRole;
   pendingCount: number;
   isLockedOut: boolean;
-  activeRightTab: 'output' | 'info';
+  activeRightTab: RightPanelTab;
   onChangeLanguage: (lang: Language) => void;
   onRun: () => void;
   onStop: () => void;
@@ -85,28 +87,12 @@ export function HeaderToolbar({
   onToggleTheme,
   onToggleInfoTab,
 }: HeaderToolbarProps) {
-  const [roomCopied, setRoomCopied] = useState(false);
-  const [snapCopied, setSnapCopied] = useState(false);
+  const { copied: roomCopied, trigger: handleCopyRoom } = useCopyFeedback(onCopyRoomLink);
+  const { copied: snapCopied, trigger: handleCopySnapshot } = useCopyFeedback(onCopySnapshotLink);
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(userName);
 
   const isRunning = runtimeState === 'running' || runtimeState === 'loading';
-
-  const handleCopyRoom = async () => {
-    const ok = await onCopyRoomLink();
-    if (ok) {
-      setRoomCopied(true);
-      window.setTimeout(() => setRoomCopied(false), 1800);
-    }
-  };
-
-  const handleCopySnapshot = async () => {
-    const ok = await onCopySnapshotLink();
-    if (ok) {
-      setSnapCopied(true);
-      window.setTimeout(() => setSnapCopied(false), 1800);
-    }
-  };
 
   const commitName = () => {
     const trimmed = draftName.trim().slice(0, 24);
@@ -156,7 +142,7 @@ export function HeaderToolbar({
               <Button
                 variant="default"
                 size="sm"
-                onClick={handleCopyRoom}
+                onClick={() => void handleCopyRoom()}
                 aria-label={`Copy room link for ${roomId}`}
                 className="font-mono text-[12px] gap-1.5 px-2"
               >
@@ -174,7 +160,7 @@ export function HeaderToolbar({
             </TooltipTrigger>
             <TooltipContent>
               {accessMode === 'approval'
-                ? 'Copy invite link (requires host approval)'
+                ? 'Copy signed invite link (requires host approval)'
                 : 'Copy encrypted E2EE room link (#k=...)'}
             </TooltipContent>
           </Tooltip>
@@ -325,7 +311,7 @@ export function HeaderToolbar({
                 <TooltipTrigger asChild>
                   <Button
                     variant="default"
-                    onClick={handleCopySnapshot}
+                    onClick={() => void handleCopySnapshot()}
                     aria-label="Copy offline snapshot link"
                   >
                     {snapCopied ? (
@@ -391,7 +377,7 @@ export function HeaderToolbar({
                   variant="toggle"
                   aria-pressed={activeRightTab === 'info'}
                   onClick={onToggleInfoTab}
-                  aria-label="Privacy, room access, and shortcuts"
+                  aria-label="Privacy, room access, and sessions"
                   className="px-2"
                 >
                   {accessMode === 'approval' ? (
@@ -409,7 +395,7 @@ export function HeaderToolbar({
                   )}
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Room access, E2EE privacy &amp; shortcuts (:help)</TooltipContent>
+              <TooltipContent>Room access, saved sessions &amp; shortcuts (:help)</TooltipContent>
             </Tooltip>
           )}
         </div>

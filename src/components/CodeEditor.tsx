@@ -35,12 +35,14 @@ import { python } from '@codemirror/lang-python';
 import { dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
 import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
-import { yCollab } from 'y-codemirror.next';
+import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
-import { Check, Copy, Eye, FileCode2 } from 'lucide-react';
+import { Check, Copy, Eye, FileCode2, Redo2, Undo2 } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
+import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type { CollabSession } from '@/lib/collab';
 import type { CursorPosition, EditorSettings, Language, ThemeMode, VimMode } from '@/types';
@@ -59,6 +61,7 @@ interface CodeEditorProps {
 
 /**
  * GitHub Primer Dark Default & Primer Light Default CodeMirror 6 theme.
+ * All surface/accent colors flow through semantic CSS variables defined in src/index.css.
  */
 function createPrimerEditorTheme(mode: ThemeMode): Extension {
   const isDark = mode === 'dark';
@@ -86,13 +89,13 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         borderLeftWidth: '2px',
       },
       '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
-        backgroundColor: isDark ? 'rgba(56, 139, 253, 0.28)' : 'rgba(9, 105, 218, 0.16)',
+        backgroundColor: 'var(--editor-selection)',
       },
       '.cm-activeLine': {
-        backgroundColor: isDark ? 'rgba(110, 118, 129, 0.08)' : 'rgba(208, 215, 222, 0.24)',
+        backgroundColor: 'var(--editor-active-line)',
       },
       '.cm-activeLineGutter': {
-        backgroundColor: isDark ? 'rgba(110, 118, 129, 0.12)' : 'rgba(208, 215, 222, 0.35)',
+        backgroundColor: 'var(--editor-active-line-gutter)',
         color: 'var(--fg-default)',
         fontWeight: '600',
       },
@@ -112,12 +115,12 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         padding: '0 4px',
       },
       '.cm-matchingBracket, .cm-nonmatchingBracket': {
-        backgroundColor: isDark ? 'rgba(56, 139, 253, 0.24)' : 'rgba(9, 105, 218, 0.14)',
-        outline: `1px solid ${isDark ? 'rgba(68, 147, 248, 0.55)' : 'rgba(9, 105, 218, 0.45)'}`,
+        backgroundColor: 'var(--editor-bracket-bg)',
+        outline: '1px solid var(--editor-bracket-outline)',
         borderRadius: '2px',
       },
       '.cm-selectionMatch': {
-        backgroundColor: isDark ? 'rgba(210, 153, 34, 0.22)' : 'rgba(255, 248, 197, 0.9)',
+        backgroundColor: 'var(--editor-match-bg)',
       },
       '.cm-panels': {
         backgroundColor: 'var(--bg-canvas-subtle)',
@@ -139,12 +142,12 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         fontSize: '12.5px',
       },
       '.cm-fat-cursor': {
-        backgroundColor: isDark ? 'rgba(68, 147, 248, 0.78) !important' : 'rgba(9, 105, 218, 0.76) !important',
-        color: '#ffffff !important',
+        backgroundColor: 'var(--editor-fat-cursor) !important',
+        color: 'var(--fg-on-emphasis) !important',
       },
       '&:not(.cm-focused) .cm-fat-cursor': {
         backgroundColor: 'transparent !important',
-        outline: `1px solid ${isDark ? 'rgba(68, 147, 248, 0.7)' : 'rgba(9, 105, 218, 0.7)'} !important`,
+        outline: '1px solid var(--editor-fat-cursor-outline) !important',
       },
       '.cm-ySelectionCaret': {
         borderLeftWidth: '2px',
@@ -276,7 +279,10 @@ export function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const [lineCount, setLineCount] = useState(1);
   const [byteCount, setByteCount] = useState(0);
-  const [codeCopied, setCodeCopied] = useState(false);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
+
+  const { copied: codeCopied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
 
   const onRunRef = useRef(onRun);
   const onClearRef = useRef(onClear);
@@ -301,6 +307,24 @@ export function CodeEditor({
     tabSize: new Compartment(),
     readOnly: new Compartment(),
   });
+
+  // Track Y.UndoManager stack state for visible Undo/Redo controls
+  useEffect(() => {
+    const um = session.undoManager;
+    const syncStacks = () => {
+      setCanUndo(um.undoStack.length > 0);
+      setCanRedo(um.redoStack.length > 0);
+    };
+    syncStacks();
+    um.on('stack-item-added', syncStacks);
+    um.on('stack-item-popped', syncStacks);
+    um.on('stack-cleared', syncStacks);
+    return () => {
+      um.off('stack-item-added', syncStacks);
+      um.off('stack-item-popped', syncStacks);
+      um.off('stack-cleared', syncStacks);
+    };
+  }, [session]);
 
   useEffect(() => {
     const container = containerRef.current;
@@ -348,6 +372,7 @@ export function CodeEditor({
                 return true;
               },
             },
+            ...yUndoManagerKeymap,
           ]),
         ),
         keymap.of([
@@ -385,7 +410,6 @@ export function CodeEditor({
               line: line.number,
               col: head - line.from + 1,
             });
-            // Keep remote peers aware of our cursor even if the tab loses focus momentarily
             const anchorPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.anchor);
             const headPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.head);
             const prevCursor = session.awareness.getLocalState()?.cursor as
@@ -430,35 +454,15 @@ export function CodeEditor({
     const view = new EditorView({ state, parent: container });
     viewRef.current = view;
 
-    // Publish initial cursor position immediately so remote peers see our caret right away
     const initialPos = Y.createRelativePositionFromTypeIndex(session.yText, 0);
     session.awareness.setLocalStateField('cursor', {
       anchor: initialPos,
       head: initialPos,
     });
 
-    const attachVimListener = () => {
-      const cm = getCM(view);
-      if (cm) {
-        const handler = (event: { mode?: string; subMode?: string }) => {
-          onVimModeChangeRef.current(parseVimMode(event.mode, event.subMode));
-        };
-        cm.on('vim-mode-change', handler);
-        onVimModeChangeRef.current('NORMAL');
-        return () => cm.off('vim-mode-change', handler);
-      }
-      return undefined;
-    };
-
-    const detachVim = settings.vimEnabled ? attachVimListener() : undefined;
-    if (!settings.vimEnabled) {
-      onVimModeChangeRef.current('OFF');
-    }
-
     view.focus();
 
     return () => {
-      detachVim?.();
       view.destroy();
       viewRef.current = null;
     };
@@ -481,6 +485,7 @@ export function CodeEditor({
     });
   }, [settings.theme]);
 
+  // Single deduplicated Vim mode effect (handles both mount and toggles)
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -506,7 +511,7 @@ export function CodeEditor({
     return () => {
       cm.off('vim-mode-change', handler);
     };
-  }, [settings.vimEnabled]);
+  }, [session, settings.vimEnabled]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -550,12 +555,16 @@ export function CodeEditor({
     });
   }, [readOnly]);
 
-  const handleCopy = async () => {
-    const ok = await onCopyCode();
-    if (ok) {
-      setCodeCopied(true);
-      window.setTimeout(() => setCodeCopied(false), 1800);
-    }
+  const handleUndo = () => {
+    if (readOnly || !canUndo) return;
+    session.undoManager.undo();
+    viewRef.current?.focus();
+  };
+
+  const handleRedo = () => {
+    if (readOnly || !canRedo) return;
+    session.undoManager.redo();
+    viewRef.current?.focus();
   };
 
   const formattedSize =
@@ -594,23 +603,61 @@ export function CodeEditor({
           )}
         </div>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={handleCopy}
-              aria-label="Copy source code"
-            >
-              {codeCopied ? (
-                <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
-              ) : (
-                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Copy raw code</TooltipContent>
-        </Tooltip>
+        <div className="flex items-center gap-1 shrink-0">
+          {!readOnly && (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleUndo}
+                    disabled={!canUndo}
+                    aria-label="Undo edit"
+                  >
+                    <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Undo (Ctrl/⌘+Z)</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="ghost"
+                    size="icon"
+                    onClick={handleRedo}
+                    disabled={!canRedo}
+                    aria-label="Redo edit"
+                  >
+                    <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Redo (Ctrl/⌘+Shift+Z)</TooltipContent>
+              </Tooltip>
+
+              <Separator orientation="vertical" className="mx-0.5 h-4" />
+            </>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleCopy()}
+                aria-label="Copy source code"
+              >
+                {codeCopied ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Copy raw code</TooltipContent>
+          </Tooltip>
+        </div>
       </div>
 
       <div

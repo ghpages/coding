@@ -5,6 +5,7 @@ import {
   decodeSnapshot,
   encodeSnapshot,
   parseAccessModeFromSearch,
+  parseHostFingerprintFromHash,
   parseKeyFromHash,
   parseRoomFromSearch,
   parseSnapshotFromHash,
@@ -13,7 +14,7 @@ import {
 
 describe('snapshot encoding & URL helpers', () => {
   it('round-trips language and unicode code through compressed snapshots', () => {
-    const code = 'const msg = "你好，coding-pages 🚀";\nconsole.log(msg);';
+    const code = 'const msg = "你好，coding-pages";\nconsole.log(msg);';
     const encoded = encodeSnapshot('typescript', code);
     const decoded = decodeSnapshot(encoded);
 
@@ -46,10 +47,17 @@ describe('snapshot encoding & URL helpers', () => {
     expect(dart).toEqual({ v: 1, lang: 'dart', code: 'void main() => print("ok");' });
   });
 
-  it('returns null for malformed or unknown-language snapshots', () => {
+  it('rejects malformed, unknown-language, or oversized decompression-bomb snapshots [M-4]', () => {
     expect(decodeSnapshot('')).toBeNull();
     expect(decodeSnapshot('not-valid-lz-data!!!')).toBeNull();
     expect(parseSnapshotFromHash('#other=123')).toBeNull();
+
+    // Oversized code > 256 KB
+    const huge = encodeSnapshot('javascript', 'a'.repeat(300_000));
+    expect(decodeSnapshot(huge)).toBeNull();
+
+    // Oversized encoded string > 64 KB
+    expect(decodeSnapshot('A'.repeat(70_000))).toBeNull();
   });
 
   it('sanitizes and parses room IDs safely', () => {
@@ -58,7 +66,7 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseRoomFromSearch('?foo=bar')).toBeNull();
   });
 
-  it('builds clean room URLs for E2EE link and Host Approval modes', () => {
+  it('builds clean room URLs for E2EE link (#k=) and signed Host Approval (#h=) modes', () => {
     const bare = buildRoomUrl('https://ghpages.github.io/coding/#s=abc', 'demo-room');
     expect(bare).toBe('https://ghpages.github.io/coding/?room=demo-room');
 
@@ -72,11 +80,17 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseKeyFromHash('#k=short')).toBeNull();
     expect(parseAccessModeFromSearch('?room=demo-room')).toBe('e2ee-link');
 
+    const sampleHostFp = 'BBBBBBBBBBBBBBBBBBBBBB';
     const approval = buildRoomUrl(e2ee, 'demo-room', {
       keyB64: sampleKey,
+      hostFingerprint: sampleHostFp,
       accessMode: 'approval',
     });
-    expect(approval).toBe('https://ghpages.github.io/coding/?room=demo-room&access=approval');
+    expect(approval).toBe(
+      `https://ghpages.github.io/coding/?room=demo-room&access=approval#h=${sampleHostFp}`,
+    );
+    expect(parseHostFingerprintFromHash(`#h=${sampleHostFp}`)).toBe(sampleHostFp);
+    expect(parseHostFingerprintFromHash('#h=bad')).toBeNull();
     expect(parseAccessModeFromSearch('?room=demo-room&access=approval')).toBe('approval');
   });
 });

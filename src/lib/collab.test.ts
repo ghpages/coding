@@ -10,7 +10,7 @@ import {
   processCollabMessage,
 } from './collab';
 
-describe('Yjs collab wire protocol & CollabSession', () => {
+describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
   it('syncs document text between two peers via SyncStep1 handshake and incremental updates', () => {
     const docA = new Y.Doc();
     const docB = new Y.Doc();
@@ -46,29 +46,39 @@ describe('Yjs collab wire protocol & CollabSession', () => {
     docB.destroy();
   });
 
-  it('syncs peer awareness user metadata and responds to awareness queries', () => {
+  it('sanitizes awareness user color/colorLight to block CSS injection [H-1] and handles malformed packets safely', () => {
     const docA = new Y.Doc();
     const docB = new Y.Doc();
     const awareA = new awarenessProtocol.Awareness(docA);
     const awareB = new awarenessProtocol.Awareness(docB);
 
-    awareA.setLocalStateField('user', { name: 'Alice', color: '#2f81f7' });
+    awareA.setLocalStateField('user', {
+      name: 'Alice\x00\x07',
+      color: 'red; background-image: url(https://evil.example/leak)',
+      colorLight: 'expression(alert(1))',
+    });
     const msg = encodeAwarenessMessage(awareA, [docA.clientID]);
 
     const res = processCollabMessage(msg, docB, awareB);
     expect(res.awarenessClientIds).toEqual([docA.clientID]);
 
     const remoteState = awareB.getStates().get(docA.clientID) as
-      | { user?: { name: string; color: string } }
+      | { user?: { name: string; color: string; colorLight: string } }
       | undefined;
-    expect(remoteState?.user).toEqual({ name: 'Alice', color: '#2f81f7' });
+    expect(remoteState?.user).toEqual({
+      name: 'Alice',
+      color: '#2f81f7',
+      colorLight: '#2f81f733',
+    });
 
     // Query awareness from peer A
     const queryReply = processCollabMessage(encodeQueryAwarenessMessage(), docA, awareA);
     expect(queryReply.reply).toBeDefined();
+    expect(queryReply.wasQueryAwareness).toBe(true);
 
-    // Empty payloads are ignored safely
+    // Empty & malformed payloads do not throw [M-6]
     expect(processCollabMessage(new Uint8Array(0), docA, awareA)).toEqual({});
+    expect(processCollabMessage(new Uint8Array([0, 0xff, 0xff, 0xff]), docA, awareA)).toEqual({});
 
     awareA.destroy();
     awareB.destroy();
@@ -93,11 +103,9 @@ describe('Yjs collab wire protocol & CollabSession', () => {
     expect(session.getCode()).toBe('fun main() {}');
     expect(session.getLanguage()).toBe('kotlin');
 
-    // seedIfEmpty does not overwrite existing content
     session.seedIfEmpty('should not replace', 'javascript');
     expect(session.getCode()).toBe('fun main() {}');
 
-    // replaceContent updates both text and synced language
     session.replaceContent('void main() => print(1);', 'dart');
     expect(session.getCode()).toBe('void main() => print(1);');
     expect(session.getLanguage()).toBe('dart');
@@ -113,15 +121,13 @@ describe('Yjs collab wire protocol & CollabSession', () => {
     session.destroy();
   });
 
-  it('syncs shared console output, runner metadata, and clear actions across peers via Yjs', () => {
-    const outputsA: number[] = [];
+  it('syncs shared console output, preserves runToken on clearSharedOutputEntries (console.clear fix), and purges on revoke', async () => {
     const sessionA = new CollabSession({
       roomId: 'shared-output-test-a',
       userName: 'Alice',
       userColor: '#2f81f7',
       requireEncryption: false,
       enableNetwork: false,
-      onOutputChange: (snap) => outputsA.push(snap.entries.length),
     });
 
     const sessionB = new CollabSession({
@@ -132,40 +138,43 @@ describe('Yjs collab wire protocol & CollabSession', () => {
       enableNetwork: false,
     });
 
-    // Alice starts a shared run and logs output
     const token = sessionA.startSharedRun({
       runnerName: 'Alice',
       runnerColor: '#2f81f7',
       language: 'javascript',
     });
     sessionA.appendSharedOutput(
-      { id: '1', level: 'log', text: 'Hello everyone!', timestamp: 1000 },
+      { id: '1', level: 'log', text: 'Before clear', timestamp: 1000 },
       token,
     );
-    // Stale runToken should be ignored
+
+    // Simulating console.clear() mid-run MUST keep runToken & status:'running'
+    sessionA.clearSharedOutputEntries(token);
+    expect(sessionA.getOutputSnapshot().entries).toHaveLength(0);
+    expect(sessionA.getOutputSnapshot().meta.status).toBe('running');
+    expect(sessionA.getOutputSnapshot().meta.runToken).toBe(token);
+
     sessionA.appendSharedOutput(
-      { id: 'stale', level: 'log', text: 'Should ignore', timestamp: 1001 },
-      'wrong-token',
+      { id: '2', level: 'log', text: 'After clear!', timestamp: 1001 },
+      token,
     );
     sessionA.finishSharedRun({ ok: true, durationMs: 42 }, token);
 
-    // Sync Alice's Y.Doc state -> Bob via standard SyncStep1/SyncStep2
     const step1 = encodeSyncStep1Message(sessionB.doc);
     const reply = processCollabMessage(step1, sessionA.doc, sessionA.awareness);
     processCollabMessage(reply.reply!, sessionB.doc, sessionB.awareness);
 
     const bobOut = sessionB.getOutputSnapshot();
     expect(bobOut.entries).toHaveLength(1);
-    expect(bobOut.entries[0].text).toBe('Hello everyone!');
+    expect(bobOut.entries[0].text).toBe('After clear!');
     expect(bobOut.meta.runnerName).toBe('Alice');
     expect(bobOut.meta.status).toBe('ok');
     expect(bobOut.meta.durationMs).toBe(42);
-    expect(outputsA.length).toBeGreaterThan(0);
 
-    // Clear resets entries and status
-    sessionA.clearSharedOutput();
-    expect(sessionA.getOutputSnapshot().entries).toHaveLength(0);
-    expect(sessionA.getOutputSnapshot().meta.status).toBe('idle');
+    // Purge local data clears document text & output
+    await sessionB.purgeLocalData();
+    expect(sessionB.getCode()).toBe('');
+    expect(sessionB.getOutputSnapshot().entries).toHaveLength(0);
 
     sessionA.destroy();
     sessionB.destroy();

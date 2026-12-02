@@ -1,3 +1,5 @@
+import { randomId } from './crypto';
+
 /**
  * Zero-dependency MQTT 3.1.1 over WebSocket binary pub/sub transport.
  *
@@ -10,12 +12,15 @@ export const DEFAULT_MQTT_BROKERS = [
   'wss://test.mosquitto.org:8081/mqtt',
 ] as const;
 
+export const MAX_MQTT_PAYLOAD_BYTES = 512 * 1024; // 512 KB cap
+
 const PACKET_CONNECT = 1;
 const PACKET_CONNACK = 2;
 const PACKET_PUBLISH = 3;
 const PACKET_SUBSCRIBE = 8;
 const PACKET_SUBACK = 9;
 const PACKET_PINGREQ = 12;
+const PACKET_PINGRESP = 13;
 const PACKET_DISCONNECT = 14;
 
 const textEncoder = new TextEncoder();
@@ -163,7 +168,7 @@ export function parseMqttPackets(buffer: Uint8Array): ParsedMqttPacket[] {
       if (topicEnd <= packetEnd) {
         const topic = textDecoder.decode(buffer.subarray(topicStart, topicEnd));
         const payloadStart = topicEnd + (qos > 0 ? 2 : 0);
-        if (payloadStart <= packetEnd) {
+        if (payloadStart <= packetEnd && packetEnd - payloadStart <= MAX_MQTT_PAYLOAD_BYTES) {
           packets.push({
             type: 'publish',
             topic,
@@ -171,7 +176,7 @@ export function parseMqttPackets(buffer: Uint8Array): ParsedMqttPacket[] {
           });
         }
       }
-    } else if (packetType === 13) {
+    } else if (packetType === PACKET_PINGRESP) {
       packets.push({ type: 'pingresp' });
     } else {
       packets.push({ type: 'other', packetType });
@@ -246,10 +251,9 @@ export class MqttRelayTransport {
   }
 
   publish(payload: Uint8Array): void {
-    if (this.destroyed) return;
+    if (this.destroyed || payload.byteLength > MAX_MQTT_PAYLOAD_BYTES) return;
     const framed = frameWithSender(this.senderId, payload);
     if (!this.isConnected) {
-      // Cap queued messages while connecting so bursts don't grow unbounded
       if (this.pendingQueue.length < 32) {
         this.pendingQueue.push(framed);
       }
@@ -268,7 +272,7 @@ export class MqttRelayTransport {
     this.subscribed = false;
 
     const brokerUrl = this.brokers[this.brokerIndex % this.brokers.length];
-    const clientId = `cp-${this.senderId.toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+    const clientId = `cp-${randomId(8)}`;
 
     let ws: WebSocket;
     try {
@@ -304,6 +308,7 @@ export class MqttRelayTransport {
 
     ws.onmessage = (event: MessageEvent) => {
       if (this.destroyed || this.ws !== ws || !(event.data instanceof ArrayBuffer)) return;
+      if (event.data.byteLength > MAX_MQTT_PAYLOAD_BYTES + 1024) return;
       const packets = parseMqttPackets(new Uint8Array(event.data));
 
       for (const pkt of packets) {

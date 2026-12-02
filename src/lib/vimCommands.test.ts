@@ -25,6 +25,13 @@ describe('vim command helpers', () => {
     });
     expect(rnuToggle.patch?.relativeLineNumbers).toBe(false);
 
+    const nonu = applySetDirective('nonu', {
+      ...DEFAULT_SETTINGS,
+      lineNumbers: true,
+      relativeLineNumbers: true,
+    });
+    expect(nonu.patch).toEqual({ lineNumbers: false, relativeLineNumbers: false });
+
     const wrapOn = applySetDirective('wrap', DEFAULT_SETTINGS);
     expect(wrapOn.patch).toEqual({ lineWrap: true });
 

@@ -4,11 +4,16 @@ const DARTPAD_BASE = 'https://stable.api.dartpad.dev';
 const COMPILE_URL = `${DARTPAD_BASE}/api/v3/compileNewDDC`;
 const LOADER_URL = `${DARTPAD_BASE}/artifacts/ddc_module_loader.js`;
 const SDK_URL = `${DARTPAD_BASE}/artifacts/dart_sdk.js`;
+const DART_EXEC_TIMEOUT_MS = 20_000;
 
 const SANDBOX_SRCDOC = `<!doctype html>
 <html>
 <head>
   <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${DARTPAD_BASE}; connect-src 'none'; img-src 'none'; frame-src 'none'; object-src 'none';"
+  />
   <script>
     (function () {
       var activeRunId = 0;
@@ -74,6 +79,7 @@ const SANDBOX_SRCDOC = `<!doctype html>
       };
 
       window.addEventListener('message', async function (event) {
+        if (event.source !== parent) return;
         var msg = event.data;
         if (!msg || msg.command !== 'execute') return;
         activeRunId = msg.runId;
@@ -144,6 +150,7 @@ export class DartSandbox {
   private readyResolve: (() => void) | null = null;
   private readyReject: ((err: Error) => void) | null = null;
   private abortController: AbortController | null = null;
+  private execTimeout: ReturnType<typeof setTimeout> | null = null;
   private activeRun: { runId: number; start: number; callbacks: DartSandboxCallbacks } | null = null;
   private readonly boundOnMessage: (event: MessageEvent<SandboxMessage>) => void;
 
@@ -157,7 +164,8 @@ export class DartSandbox {
   private handleMessage(event: MessageEvent<SandboxMessage>): void {
     const data = event.data;
     if (!data || data.sender !== 'coding-pages-dart') return;
-    if (this.iframe && event.source !== this.iframe.contentWindow) return;
+    // Security [M-5]: strictly require our live iframe as event.source
+    if (!this.iframe || event.source !== this.iframe.contentWindow) return;
 
     if (data.type === 'ready') {
       this.readyResolve?.();
@@ -182,11 +190,19 @@ export class DartSandbox {
     }
 
     if (data.type === 'done') {
+      this.clearExecTimeout();
       this.activeRun = null;
       active.callbacks.onDone({
         ok: Boolean(data.ok),
         durationMs: Math.round(performance.now() - active.start),
       });
+    }
+  }
+
+  private clearExecTimeout(): void {
+    if (this.execTimeout) {
+      clearTimeout(this.execTimeout);
+      this.execTimeout = null;
     }
   }
 
@@ -206,7 +222,8 @@ export class DartSandbox {
       iframe.setAttribute('sandbox', 'allow-scripts');
       iframe.setAttribute('aria-hidden', 'true');
       iframe.tabIndex = -1;
-      iframe.style.cssText = 'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
+      iframe.style.cssText =
+        'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
       iframe.srcdoc = SANDBOX_SRCDOC;
       document.body.appendChild(iframe);
       this.iframe = iframe;
@@ -220,6 +237,7 @@ export class DartSandbox {
   }
 
   private teardownIframe(): void {
+    this.clearExecTimeout();
     if (this.iframe) {
       this.iframe.remove();
       this.iframe = null;
@@ -231,6 +249,7 @@ export class DartSandbox {
 
   async run(runId: number, code: string, callbacks: DartSandboxCallbacks): Promise<void> {
     this.abortController?.abort();
+    this.clearExecTimeout();
     const controller = new AbortController();
     this.abortController = controller;
 
@@ -252,7 +271,10 @@ export class DartSandbox {
 
       if (!compileRes.ok) {
         const errText = await compileRes.text().catch(() => `HTTP ${compileRes.status}`);
-        callbacks.onLog('error', errText.trim() || `Dart compilation failed (HTTP ${compileRes.status})`);
+        callbacks.onLog(
+          'error',
+          errText.trim() || `Dart compilation failed (HTTP ${compileRes.status})`,
+        );
         this.activeRun = null;
         callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
         return;
@@ -273,6 +295,14 @@ export class DartSandbox {
       if (controller.signal.aborted || this.activeRun?.runId !== runId) return;
 
       callbacks.onStatus('running', 'Running Dart...');
+      this.execTimeout = setTimeout(() => {
+        if (this.activeRun?.runId !== runId) return;
+        this.activeRun = null;
+        this.teardownIframe();
+        callbacks.onLog('error', `Dart execution timed out after ${DART_EXEC_TIMEOUT_MS / 1000}s.`);
+        callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
+      }, DART_EXEC_TIMEOUT_MS);
+
       this.iframe?.contentWindow?.postMessage(
         { command: 'execute', runId, js: compiled.result },
         '*',

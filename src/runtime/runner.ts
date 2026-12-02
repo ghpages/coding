@@ -1,8 +1,8 @@
 import type { ConsoleLevel, Language, RuntimeState } from '@/types';
 import { DartSandbox } from './dartSandbox';
-import type { JsWorkerRequest, WorkerResponse } from './jsWorker';
+import { JsSandbox } from './jsSandbox';
 import { runKotlinCode } from './kotlinRunner';
-import type { PyWorkerRequest } from './pyWorker';
+import { PySandbox } from './pySandbox';
 
 export interface RunCallbacks {
   onLog: (level: ConsoleLevel, text: string) => void;
@@ -14,10 +14,9 @@ export interface RunCallbacks {
 type ActiveKind = 'js' | 'py' | 'dart' | 'kotlin';
 
 export class RuntimeRunner {
-  private jsWorker: Worker | null = null;
-  private pyWorker: Worker | null = null;
+  private jsSandbox: JsSandbox | null = null;
+  private pySandbox: PySandbox | null = null;
   private dartSandbox: DartSandbox | null = null;
-  private pyReady = false;
   private runSeq = 0;
   private activeRun: {
     runId: number;
@@ -26,41 +25,18 @@ export class RuntimeRunner {
     callbacks: RunCallbacks;
   } | null = null;
 
-  private getJsWorker(): Worker {
-    if (!this.jsWorker) {
-      this.jsWorker = new Worker(new URL('./jsWorker.ts', import.meta.url), {
-        type: 'module',
-      });
-      this.jsWorker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-        this.handleWorkerMessage('js', event.data);
-      };
-      this.jsWorker.onerror = (err) => {
-        if (this.activeRun?.kind === 'js') {
-          this.activeRun.callbacks.onLog('error', err.message || 'Worker runtime error');
-          this.finishActiveRun({ ok: false, durationMs: 0 });
-        }
-      };
+  private getJsSandbox(): JsSandbox {
+    if (!this.jsSandbox) {
+      this.jsSandbox = new JsSandbox();
     }
-    return this.jsWorker;
+    return this.jsSandbox;
   }
 
-  private getPyWorker(): Worker {
-    if (!this.pyWorker) {
-      this.pyWorker = new Worker(new URL('./pyWorker.ts', import.meta.url), {
-        type: 'module',
-      });
-      this.pyWorker.onmessage = (event: MessageEvent<WorkerResponse>) => {
-        this.handleWorkerMessage('py', event.data);
-      };
-      this.pyWorker.onerror = (err) => {
-        this.pyReady = false;
-        if (this.activeRun?.kind === 'py') {
-          this.activeRun.callbacks.onLog('error', err.message || 'Pyodide worker error');
-          this.finishActiveRun({ ok: false, durationMs: 0 });
-        }
-      };
+  private getPySandbox(): PySandbox {
+    if (!this.pySandbox) {
+      this.pySandbox = new PySandbox();
     }
-    return this.pyWorker;
+    return this.pySandbox;
   }
 
   private getDartSandbox(): DartSandbox {
@@ -68,42 +44,6 @@ export class RuntimeRunner {
       this.dartSandbox = new DartSandbox();
     }
     return this.dartSandbox;
-  }
-
-  private handleWorkerMessage(kind: 'js' | 'py', msg: WorkerResponse): void {
-    if (msg.type === 'status') {
-      if (kind === 'py') {
-        this.pyReady = msg.status === 'ready';
-      }
-      if (this.activeRun?.kind === kind) {
-        this.activeRun.callbacks.onRuntimeState(
-          msg.status === 'loading' ? 'loading' : 'running',
-          msg.message,
-        );
-        if (msg.status === 'loading') {
-          this.activeRun.callbacks.onLog('system', msg.message);
-        }
-      }
-      return;
-    }
-
-    if (!this.activeRun || this.activeRun.runId !== msg.runId) {
-      return;
-    }
-
-    if (msg.type === 'clear') {
-      this.activeRun.callbacks.onClear();
-      return;
-    }
-
-    if (msg.type === 'log') {
-      this.activeRun.callbacks.onLog(msg.level, msg.text);
-      return;
-    }
-
-    if (msg.type === 'done') {
-      this.finishActiveRun({ ok: msg.ok, durationMs: msg.durationMs });
-    }
   }
 
   private finishActiveRun(result: { ok: boolean; durationMs: number; aborted?: boolean }): void {
@@ -127,26 +67,39 @@ export class RuntimeRunner {
         'running',
         language === 'typescript' ? 'Transpiling & running TS...' : 'Running JS...',
       );
-      const worker = this.getJsWorker();
-      const payload: JsWorkerRequest = {
-        type: 'run',
-        runId,
-        language,
-        code,
-      };
-      worker.postMessage(payload);
+      this.getJsSandbox().run(runId, language, code, {
+        onLog: (level, text) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onLog(level, text);
+        },
+        onClear: () => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onClear();
+        },
+        onDone: ({ ok, durationMs }) => {
+          if (this.activeRun?.runId !== runId) return;
+          this.finishActiveRun({ ok, durationMs });
+        },
+      });
       return;
     }
 
     if (language === 'python') {
       this.activeRun = { runId, kind: 'py', callbacks };
-      callbacks.onRuntimeState(
-        this.pyReady ? 'running' : 'loading',
-        this.pyReady ? 'Running Python...' : 'Loading Python (Pyodide)...',
-      );
-      const worker = this.getPyWorker();
-      const payload: PyWorkerRequest = { type: 'run', runId, code };
-      worker.postMessage(payload);
+      void this.getPySandbox().run(runId, code, {
+        onStatus: (status, message) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onRuntimeState(status, message);
+        },
+        onLog: (level, text) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onLog(level, text);
+        },
+        onDone: ({ ok, durationMs }) => {
+          if (this.activeRun?.runId !== runId) return;
+          this.finishActiveRun({ ok, durationMs });
+        },
+      });
       return;
     }
 
@@ -196,13 +149,10 @@ export class RuntimeRunner {
     const active = this.activeRun;
     if (!active) return;
 
-    if (active.kind === 'js' && this.jsWorker) {
-      this.jsWorker.terminate();
-      this.jsWorker = null;
-    } else if (active.kind === 'py' && this.pyWorker) {
-      this.pyWorker.terminate();
-      this.pyWorker = null;
-      this.pyReady = false;
+    if (active.kind === 'js' && this.jsSandbox) {
+      this.jsSandbox.stop();
+    } else if (active.kind === 'py' && this.pySandbox) {
+      this.pySandbox.stop();
     } else if (active.kind === 'dart' && this.dartSandbox) {
       this.dartSandbox.stop();
     } else if (active.kind === 'kotlin' && active.abortController) {
@@ -218,14 +168,13 @@ export class RuntimeRunner {
   destroy(): void {
     this.activeRun?.abortController?.abort();
     this.activeRun = null;
-    if (this.jsWorker) {
-      this.jsWorker.terminate();
-      this.jsWorker = null;
+    if (this.jsSandbox) {
+      this.jsSandbox.destroy();
+      this.jsSandbox = null;
     }
-    if (this.pyWorker) {
-      this.pyWorker.terminate();
-      this.pyWorker = null;
-      this.pyReady = false;
+    if (this.pySandbox) {
+      this.pySandbox.destroy();
+      this.pySandbox = null;
     }
     if (this.dartSandbox) {
       this.dartSandbox.destroy();

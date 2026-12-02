@@ -5,41 +5,60 @@
 ## System Overview
 
 ```text
-Browser A (Device 1)                         Browser B (Device 2 / Incognito)
+Browser A (Host)                             Browser B (Approved Guest)
 ┌────────────────────────────────────┐      ┌────────────────────────────────────┐
-│ CodeMirror 6 + @replit/codemirror-vim │   │ CodeMirror 6 + @replit/codemirror-vim │
+│ CodeMirror 6 + Y.UndoManager       │      │ CodeMirror 6 + Y.UndoManager       │
 │  └── y-codemirror.next binding     │      │  └── y-codemirror.next binding     │
-│       └── Y.Doc (yText + yMeta)    │◄────►│       └── Y.Doc (yText + yMeta)    │
+│       └── Y.Doc (text/meta/output) │◄────►│       └── Y.Doc (text/meta/output) │
+│            ├── AES-256-GCM + AAD   │      │            ├── AES-256-GCM + AAD   │
 │            ├── MQTT-over-WSS Relay │      │            ├── MQTT-over-WSS Relay │
 │            ├── BroadcastChannel    │      │            ├── BroadcastChannel    │
-│            └── y-indexeddb (local) │      │            └── y-indexeddb (local) │
+│            └── IndexedDB (y + meta)│      │            └── IndexedDB (y + meta)│
 └────────────────────────────────────┘      └────────────────────────────────────┘
 ```
+
+## Module Layout
+
+- **`src/lib/`** — Deep, framework-agnostic domain modules:
+  - `crypto.ts` — Web Crypto primitives: CSPRNG IDs, AES-256-GCM + AAD, ECDH P-256 + HKDF-SHA-256 key wrapping, ECDSA P-256 host signing, SAS codes, and SHA-256 opaque MQTT topic derivation.
+  - `accessControl.ts` — Signed Host Approval state machine (`knock` / `approve` / `deny` / `rekey` / `role-update` / `revoked`) with strict schema validation, replay sequence checks, and pending queue bounds.
+  - `collab.ts` — `CollabSession` wrapping `Y.Doc`, `Y.UndoManager`, `y-indexeddb`, `BroadcastChannel`, opaque-topic `MqttRelayTransport`, awareness CSS sanitizer, IV replay cache, and shared output sync.
+  - `mqttTransport.ts` — Zero-dependency MQTT 3.1.1 over WSS binary client with automatic broker failover and payload size caps.
+  - `sessionStore.ts` — IndexedDB (`coding-pages-meta`) repository for Saved Sessions and per-room Edit Revisions, with full room cleanup (`deleteSessionAndRoomData`, `clearAllLocalData`).
+  - `lineDiff.ts` & `editHistory.ts` — LCS-based unified line diff engine, hunk collapser, deterministic 7-char revision hashes, and 3-second idle-debounced `EditHistoryTracker`.
+  - `snapshot.ts` — Bounded `lz-string` `#s=` snapshot encoding and `#k=` / `#h=` URL builders.
+- **`src/runtime/`** — Isolated execution sandboxes (`jsSandbox.ts`, `pySandbox.ts`, `dartSandbox.ts`, `kotlinRunner.ts`, `runner.ts`).
+- **`src/hooks/`** — Focused React hooks (`useRoomSession.ts`, `useRuntimeExecution.ts`, `useSplitPane.ts`, `useCopyFeedback.ts`).
+- **`src/components/`** — Modular GitHub Primer + shadcn/ui components (`HeaderToolbar`, `CodeEditor`, `ConsolePanel`, `OutputTab`, `HistoryTab`, `RoomAccessTab`, `ApprovalActions`, `WaitingRoom`, `StatusBar`, `ErrorBoundary`).
 
 ## Real-Time Collaboration (`src/lib/collab.ts`, `src/lib/mqttTransport.ts`)
 
 1. **CRDT State (`Y.Doc`)**
-   - `yText` (`doc.getText('codemirror')`): stores the collaborative editor buffer with shared undo/redo via `Y.UndoManager`.
-   - `yMeta` (`doc.getMap('meta')`): synchronizes the active runtime language (`javascript`, `typescript`, `python`, `kotlin`, `dart`) across every participant in the room.
-   - `yOutput` (`doc.getArray('output')`) & `yOutputMeta` (`doc.getMap('outputMeta')`): synchronizes execution console logs, run status, duration, and runner attribution (`name`, `color`) across everyone in the room (encrypted with the same AES-256-GCM room key; View-only guests run locally without overwriting room output).
-   - `Awareness`: broadcasts each peer's display name, Primer avatar color, and live cursor/selection ranges rendered by `y-codemirror.next`.
+   - `yText` (`doc.getText('codemirror')`): collaborative editor buffer with local per-user undo/redo via `Y.UndoManager`.
+   - `yMeta` (`doc.getMap('meta')`): synchronizes the active runtime language (`javascript`, `typescript`, `python`, `kotlin`, `dart`).
+   - `yOutput` (`doc.getArray('output')`) & `yOutputMeta` (`doc.getMap('outputMeta')`): synchronizes execution console logs (capped at 500 entries / 16 KB per entry), run status, duration, and runner attribution (`name`, `color`). View-only guests execute locally without overwriting room output.
+   - `Awareness`: broadcasts sanitized display name, Primer hex color, and live cursor/selection ranges.
 2. **Three-Layer Sync & Persistence**
-   - **Local persistence (`y-indexeddb`)**: persists room content in IndexedDB (`coding-pages:<roomId>`) so page reloads keep your work even offline.
-   - **Same-browser tab sync (`BroadcastChannel`)**: zero-latency synchronization between tabs on the same browser (`coding-pages:room:<roomId>`).
-   - **Cross-device real-time sync (`MqttRelayTransport`)**: zero-dependency MQTT 3.1.1 binary pub/sub over TLS WebSockets (`wss://broker.emqx.io:8084/mqtt` with automatic failover to `wss://test.mosquitto.org:8081/mqtt`) on topic `coding-pages/v1/room/<roomId>`. Works reliably across symmetric NAT, corporate firewalls, VPNs, and mobile networks where STUN-only WebRTC ICE stalls. Each binary frame carries a 4-byte sender `clientID` prefix for instant echo filtering, runs standard `y-protocols/sync` SyncStep1/SyncStep2 convergence, heartbeats awareness every 20s, and prunes stale disconnected peers automatically.
-3. **Seed Safety**
-   - Starter code is inserted only when opening a newly generated room (no `?room=` query parameter) after IndexedDB hydration confirms the document is empty. Joining an existing `?room=<id>` never injects starter templates over peers' content.
+   - **Local persistence (`y-indexeddb` + `coding-pages-meta`)**: stores CRDT room content (`coding-pages:<roomId>`), Saved Sessions list, and Git-like Edit History revisions in IndexedDB.
+   - **Same-browser tab sync (`BroadcastChannel`)**: zero-latency sync between tabs on the same browser.
+   - **Cross-device real-time sync (`MqttRelayTransport`)**: binary MQTT 3.1.1 over TLS WebSockets (`wss://broker.emqx.io:8084/mqtt` + failover `wss://test.mosquitto.org:8081/mqtt`) using opaque hashed topics (`coding-pages/v1/t/<sha256>`) derived from `roomId` + secret. Rotating the room key automatically rotates the MQTT topic as well.
+
+## Undo/Redo & Git-Like Edit History (`src/lib/editHistory.ts`, `src/lib/lineDiff.ts`)
+
+- **Instant Undo / Redo:** `CodeEditor` binds `yUndoManagerKeymap` (`Ctrl/⌘+Z`, `Ctrl/⌘+Shift+Z` / `Ctrl+Y`) and exposes Undo/Redo icon buttons in the 40px Blob Header with live disabled states.
+- **Idle-Debounced Revisions:** Typing edits reset a 3-second idle timer; once typing pauses for 3 seconds (or before a code Run, or when clicking **Checkpoint**), an immutable revision with a 7-char hash and `+N -M` diffstat is saved to IndexedDB.
+- **Compare & Restore:** Any revision can be compared against its parent revision (`Commit diff`) or against the current working buffer (`vs Current`) using GitHub-style unified diffs, and restored in one click (creating a new `Restored from <hash>` record without losing history).
 
 ## Offline Snapshots (`src/lib/snapshot.ts`)
 
-- Clicking **Snapshot** (or running `:share` in Vim) serializes `{ v: 1, lang, code }`, compresses it synchronously with `lz-string` (`compressToEncodedURIComponent`), and writes it to `#s=<payload>`.
-- Opening a `#s=...` link hydrates a fresh local room with that snapshot's language and code and displays a subtle banner allowing the user to switch the URL to a live `?room=` link at any time.
+- Clicking **Snapshot** (or running `:share` in Vim) serializes `{ v: 1, lang, code }`, compresses it synchronously with `lz-string`, and writes it to `#s=<payload>`.
+- Decoding enforces strict length limits (64 KB encoded / 512 KB decompressed / 256 KB code) to guard against decompression bombs.
 
 ## UI & Design System
 
 - Built with **React 19**, **Tailwind CSS v4**, and **shadcn/ui** (Radix UI primitives in `src/components/ui/`).
-- Semantic tokens in `src/index.css` implement **GitHub Primer Dark Default** and **GitHub Primer Light Default**, mirrored in CodeMirror 6's syntax highlighting theme.
+- Semantic tokens in `src/index.css` implement **GitHub Primer Dark Default** and **GitHub Primer Light Default**, mirrored in CodeMirror 6.
 - Three-band `100dvh` Operate layout:
-  1. `48px` Primer inset header (`coding-pages / <room-id>` breadcrumb, peers, language selector, green primary **Run** action, Snapshot, Vim, theme, and Shortcuts toggles).
-  2. Resizable split pane (horizontal on `> 820px`, vertical stack on `≤ 820px`) pairing the `40px` Blob Header + CodeMirror editor with the aligned `40px` Primer UnderlineNav (`Output` | `Shortcuts & Room`).
-  3. `28px` Vim status bar (`NORMAL`/`INSERT`/`VISUAL`, sync status, `NU`/`RNU`, `WRAP`, tab size, cursor `Ln / Col`).
+  1. `48px` Primer inset header (`coding-pages / <room-id>`, peers, language selector, green primary **Run** action, Snapshot, Vim, theme, and Access toggles).
+  2. Resizable split pane (horizontal on `> 820px`, vertical stack on `≤ 820px`) pairing the `40px` Blob Header (filename, line/byte counts, Undo/Redo, Copy) + CodeMirror editor with the aligned `40px` Primer UnderlineNav (`Output` | `History` | `Room & Access`).
+  3. `28px` status bar (`STANDARD` or Vim mode badge, sync status, `NU`/`RNU`, `WRAP`, tab size, cursor `Ln / Col`).

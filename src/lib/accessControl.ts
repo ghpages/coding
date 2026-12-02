@@ -1,21 +1,38 @@
 import {
+  computeKeyFingerprint,
+  computeSasCode,
+  deriveOpaqueTopic,
+  extractPublicP256Jwk,
   generateEcdhKeyPair,
+  generateHostSigningKeyPair,
+  isValidP256Jwk,
+  randomId,
+  randomUint32,
+  signCanonicalString,
   unwrapSecretFromPeer,
+  verifyCanonicalString,
   wrapSecretForPeer,
   type EcdhKeyPair,
+  type HostSigningKeyPair,
   type WrappedSecret,
 } from './crypto';
+import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import { MqttRelayTransport } from './mqttTransport';
 import type { AccessMode, ApprovedMember, GuestRole, JoinRequest } from '@/types';
 
-const CTRL_TOPIC_PREFIX = 'coding-pages/v1/ctrl/';
 const HOST_STORAGE_PREFIX = 'coding-pages:host:';
+const MAX_PENDING_REQUESTS = 25;
+const PENDING_TTL_MS = 5 * 60 * 1000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
 export interface HostRoomRecord {
   roomKeyB64: string;
   accessMode: AccessMode;
+  hostSigningPublicJwk?: JsonWebKey;
+  hostSigningPrivateJwk?: JsonWebKey;
+  hostFingerprint?: string;
+  approvedMembers?: ApprovedMember[];
 }
 
 export function saveHostRoomRecord(roomId: string, record: HostRoomRecord): void {
@@ -24,6 +41,46 @@ export function saveHostRoomRecord(roomId: string, record: HostRoomRecord): void
   } catch {
     // ignore storage errors
   }
+}
+
+export function deleteHostRoomRecord(roomId: string): void {
+  try {
+    localStorage.removeItem(`${HOST_STORAGE_PREFIX}${roomId}`);
+  } catch {
+    // ignore
+  }
+}
+
+export function clearAllHostRoomRecords(): void {
+  try {
+    const keys: string[] = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(HOST_STORAGE_PREFIX)) {
+        keys.push(k);
+      }
+    }
+    for (const k of keys) {
+      localStorage.removeItem(k);
+    }
+  } catch {
+    // ignore
+  }
+}
+
+function isValidApprovedMember(value: unknown): value is ApprovedMember {
+  if (!value || typeof value !== 'object') return false;
+  const m = value as Partial<ApprovedMember>;
+  return (
+    typeof m.guestId === 'string' &&
+    m.guestId.length > 0 &&
+    m.guestId.length <= 64 &&
+    typeof m.name === 'string' &&
+    typeof m.color === 'string' &&
+    (m.role === 'editor' || m.role === 'viewer') &&
+    isValidP256Jwk(m.guestPubJwk) &&
+    typeof m.approvedAt === 'number'
+  );
 }
 
 export function loadHostRoomRecord(roomId: string): HostRoomRecord | null {
@@ -35,12 +92,34 @@ export function loadHostRoomRecord(roomId: string): HostRoomRecord | null {
       typeof parsed.roomKeyB64 === 'string' &&
       (parsed.accessMode === 'e2ee-link' || parsed.accessMode === 'approval')
     ) {
-      return { roomKeyB64: parsed.roomKeyB64, accessMode: parsed.accessMode };
+      return {
+        roomKeyB64: parsed.roomKeyB64,
+        accessMode: parsed.accessMode,
+        hostSigningPublicJwk: isValidP256Jwk(parsed.hostSigningPublicJwk)
+          ? parsed.hostSigningPublicJwk
+          : undefined,
+        hostSigningPrivateJwk:
+          isValidP256Jwk(parsed.hostSigningPrivateJwk) &&
+          typeof parsed.hostSigningPrivateJwk.d === 'string'
+            ? parsed.hostSigningPrivateJwk
+            : undefined,
+        hostFingerprint:
+          typeof parsed.hostFingerprint === 'string' ? parsed.hostFingerprint : undefined,
+        approvedMembers: Array.isArray(parsed.approvedMembers)
+          ? parsed.approvedMembers.filter(isValidApprovedMember)
+          : [],
+      };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+interface HostAuthEnvelope {
+  seq: number;
+  hostPubJwk: JsonWebKey;
+  sig: string;
 }
 
 export type ControlMessage =
@@ -52,29 +131,61 @@ export type ControlMessage =
       color: string;
       guestPubJwk: JsonWebKey;
     }
+  | ({
+      type: 'approve';
+      requestId: string;
+      targetGuestId: string;
+      wrapped: WrappedSecret;
+    } & HostAuthEnvelope)
+  | ({
+      type: 'deny';
+      requestId: string;
+      targetGuestId: string;
+    } & HostAuthEnvelope)
+  | ({
+      type: 'rekey';
+      targetGuestId: string;
+      wrapped: WrappedSecret;
+    } & HostAuthEnvelope)
+  | ({
+      type: 'role-update';
+      targetGuestId: string;
+      role: GuestRole;
+    } & HostAuthEnvelope)
+  | ({
+      type: 'revoked';
+      targetGuestId: string;
+    } & HostAuthEnvelope);
+
+type UnsignedHostMessage =
   | {
       type: 'approve';
+      seq: number;
       requestId: string;
       targetGuestId: string;
       wrapped: WrappedSecret;
     }
   | {
       type: 'deny';
+      seq: number;
       requestId: string;
       targetGuestId: string;
     }
   | {
       type: 'rekey';
+      seq: number;
       targetGuestId: string;
       wrapped: WrappedSecret;
     }
   | {
       type: 'role-update';
+      seq: number;
       targetGuestId: string;
       role: GuestRole;
     }
   | {
       type: 'revoked';
+      seq: number;
       targetGuestId: string;
     };
 
@@ -83,18 +194,228 @@ export interface ApprovedSecretPayload {
   role: GuestRole;
 }
 
+function isNonEmptyId(value: unknown, maxLen = 64): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= maxLen;
+}
+
+function isValidWrappedSecret(value: unknown): value is WrappedSecret {
+  if (!value || typeof value !== 'object') return false;
+  const w = value as Partial<WrappedSecret>;
+  return (
+    isValidP256Jwk(w.senderPubJwk) &&
+    typeof w.ivB64 === 'string' &&
+    w.ivB64.length >= 12 &&
+    w.ivB64.length <= 32 &&
+    typeof w.cipherB64 === 'string' &&
+    w.cipherB64.length >= 16 &&
+    w.cipherB64.length <= 8192
+  );
+}
+
+function hasValidHostEnvelope(raw: Record<string, unknown>): boolean {
+  return (
+    typeof raw.seq === 'number' &&
+    Number.isInteger(raw.seq) &&
+    raw.seq > 0 &&
+    isValidP256Jwk(raw.hostPubJwk) &&
+    typeof raw.sig === 'string' &&
+    raw.sig.length >= 64 &&
+    raw.sig.length <= 128
+  );
+}
+
+export function canonicalHostPayload(roomId: string, msg: UnsignedHostMessage): string {
+  switch (msg.type) {
+    case 'approve':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        requestId: msg.requestId,
+        targetGuestId: msg.targetGuestId,
+        wrapped: {
+          senderPubJwk: extractPublicP256Jwk(msg.wrapped.senderPubJwk),
+          ivB64: msg.wrapped.ivB64,
+          cipherB64: msg.wrapped.cipherB64,
+        },
+      });
+    case 'deny':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        requestId: msg.requestId,
+        targetGuestId: msg.targetGuestId,
+      });
+    case 'rekey':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        targetGuestId: msg.targetGuestId,
+        wrapped: {
+          senderPubJwk: extractPublicP256Jwk(msg.wrapped.senderPubJwk),
+          ivB64: msg.wrapped.ivB64,
+          cipherB64: msg.wrapped.cipherB64,
+        },
+      });
+    case 'role-update':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        targetGuestId: msg.targetGuestId,
+        role: msg.role,
+      });
+    case 'revoked':
+      return JSON.stringify({
+        v: 1,
+        roomId,
+        type: msg.type,
+        seq: msg.seq,
+        targetGuestId: msg.targetGuestId,
+      });
+  }
+}
+
 export function encodeControlMessage(msg: ControlMessage): Uint8Array {
   return textEncoder.encode(JSON.stringify(msg));
 }
 
 export function decodeControlMessage(bytes: Uint8Array): ControlMessage | null {
+  if (bytes.byteLength === 0 || bytes.byteLength > 16_384) return null;
   try {
-    const parsed = JSON.parse(textDecoder.decode(bytes)) as Partial<ControlMessage>;
-    if (!parsed || typeof parsed.type !== 'string') return null;
-    return parsed as ControlMessage;
+    const parsed = JSON.parse(textDecoder.decode(bytes)) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return null;
+
+    switch (parsed.type) {
+      case 'knock': {
+        if (
+          !isNonEmptyId(parsed.requestId) ||
+          !isNonEmptyId(parsed.guestId) ||
+          !isValidP256Jwk(parsed.guestPubJwk)
+        ) {
+          return null;
+        }
+        return {
+          type: 'knock',
+          requestId: parsed.requestId,
+          guestId: parsed.guestId,
+          name: sanitizeDisplayName(parsed.name, 'Guest'),
+          color: sanitizeHexColor(parsed.color),
+          guestPubJwk: extractPublicP256Jwk(parsed.guestPubJwk),
+        };
+      }
+
+      case 'approve': {
+        if (
+          !hasValidHostEnvelope(parsed) ||
+          !isNonEmptyId(parsed.requestId) ||
+          !isNonEmptyId(parsed.targetGuestId) ||
+          !isValidWrappedSecret(parsed.wrapped)
+        ) {
+          return null;
+        }
+        return {
+          type: 'approve',
+          requestId: parsed.requestId,
+          targetGuestId: parsed.targetGuestId,
+          wrapped: {
+            senderPubJwk: extractPublicP256Jwk(parsed.wrapped.senderPubJwk),
+            ivB64: parsed.wrapped.ivB64,
+            cipherB64: parsed.wrapped.cipherB64,
+          },
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
+      case 'deny': {
+        if (
+          !hasValidHostEnvelope(parsed) ||
+          !isNonEmptyId(parsed.requestId) ||
+          !isNonEmptyId(parsed.targetGuestId)
+        ) {
+          return null;
+        }
+        return {
+          type: 'deny',
+          requestId: parsed.requestId,
+          targetGuestId: parsed.targetGuestId,
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
+      case 'rekey': {
+        if (
+          !hasValidHostEnvelope(parsed) ||
+          !isNonEmptyId(parsed.targetGuestId) ||
+          !isValidWrappedSecret(parsed.wrapped)
+        ) {
+          return null;
+        }
+        return {
+          type: 'rekey',
+          targetGuestId: parsed.targetGuestId,
+          wrapped: {
+            senderPubJwk: extractPublicP256Jwk(parsed.wrapped.senderPubJwk),
+            ivB64: parsed.wrapped.ivB64,
+            cipherB64: parsed.wrapped.cipherB64,
+          },
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
+      case 'role-update': {
+        if (
+          !hasValidHostEnvelope(parsed) ||
+          !isNonEmptyId(parsed.targetGuestId) ||
+          (parsed.role !== 'editor' && parsed.role !== 'viewer')
+        ) {
+          return null;
+        }
+        return {
+          type: 'role-update',
+          targetGuestId: parsed.targetGuestId,
+          role: parsed.role,
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
+      case 'revoked': {
+        if (!hasValidHostEnvelope(parsed) || !isNonEmptyId(parsed.targetGuestId)) {
+          return null;
+        }
+        return {
+          type: 'revoked',
+          targetGuestId: parsed.targetGuestId,
+          seq: parsed.seq as number,
+          hostPubJwk: extractPublicP256Jwk(parsed.hostPubJwk as JsonWebKey),
+          sig: parsed.sig as string,
+        };
+      }
+
+      default:
+        return null;
+    }
   } catch {
     return null;
   }
+}
+
+function samePublicKey(a: JsonWebKey, b: JsonWebKey): boolean {
+  return a.kty === b.kty && a.crv === b.crv && a.x === b.x && a.y === b.y;
 }
 
 export interface AccessControllerOptions {
@@ -103,7 +424,12 @@ export interface AccessControllerOptions {
   guestId?: string;
   userName: string;
   userColor: string;
+  hostSigningKeyPair?: HostSigningKeyPair | null;
+  pinnedHostFingerprint?: string | null;
+  initialApprovedMembers?: ApprovedMember[];
   enableNetwork?: boolean;
+  onHostReady?: (keyPair: HostSigningKeyPair) => void;
+  onSasCodeReady?: (sasCode: string) => void;
   onPendingChange?: (requests: JoinRequest[]) => void;
   onApprovedMembersChange?: (members: ApprovedMember[]) => void;
   onGuestGranted?: (payload: ApprovedSecretPayload) => void;
@@ -117,6 +443,7 @@ export class AccessController {
   readonly roomId: string;
   readonly isHost: boolean;
   readonly guestId: string;
+  readonly ready: Promise<void>;
 
   private readonly senderId: number;
   private userName: string;
@@ -126,15 +453,21 @@ export class AccessController {
   private destroyed = false;
 
   // Host state
+  private hostSigningKeyPair: HostSigningKeyPair | null = null;
+  private hostSeq = 0;
   private pendingMap = new Map<string, JoinRequest>();
   private approvedMap = new Map<string, ApprovedMember>();
 
   // Guest state
+  private pinnedHostFingerprint: string | null = null;
+  private lastHostSeq = 0;
   private guestKeyPairPromise: Promise<EcdhKeyPair> | null = null;
   private activeRequestId: string | null = null;
   private knockRetryTimer: ReturnType<typeof setInterval> | null = null;
   private isWaiting = false;
 
+  private readonly onHostReady?: (keyPair: HostSigningKeyPair) => void;
+  private readonly onSasCodeReady?: (sasCode: string) => void;
   private readonly onPendingChange?: (requests: JoinRequest[]) => void;
   private readonly onApprovedMembersChange?: (members: ApprovedMember[]) => void;
   private readonly onGuestGranted?: (payload: ApprovedSecretPayload) => void;
@@ -146,11 +479,21 @@ export class AccessController {
   constructor(options: AccessControllerOptions) {
     this.roomId = options.roomId;
     this.isHost = options.isHost;
-    this.guestId = options.guestId ?? `g-${Math.random().toString(36).slice(2, 10)}`;
-    this.userName = options.userName;
-    this.userColor = options.userColor;
-    this.senderId = Math.floor(Math.random() * 0x7fffffff) + 1;
+    this.guestId = options.guestId ?? `g-${randomId(9)}`;
+    this.userName = sanitizeDisplayName(options.userName);
+    this.userColor = sanitizeHexColor(options.userColor);
+    this.senderId = (randomUint32() % 0x7ffffffe) + 1;
+    this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
+    this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
 
+    if (options.initialApprovedMembers) {
+      for (const m of options.initialApprovedMembers) {
+        this.approvedMap.set(m.guestId, m);
+      }
+    }
+
+    this.onHostReady = options.onHostReady;
+    this.onSasCodeReady = options.onSasCodeReady;
     this.onPendingChange = options.onPendingChange;
     this.onApprovedMembersChange = options.onApprovedMembersChange;
     this.onGuestGranted = options.onGuestGranted;
@@ -160,9 +503,44 @@ export class AccessController {
     this.onGuestRevoked = options.onGuestRevoked;
 
     this.setupBroadcastChannel();
-    if (options.enableNetwork !== false) {
-      this.setupMqttRelay();
+
+    this.ready = this.initAsync(options.enableNetwork !== false);
+  }
+
+  private async initAsync(enableNetwork: boolean): Promise<void> {
+    if (this.isHost) {
+      if (!this.hostSigningKeyPair) {
+        this.hostSigningKeyPair = await generateHostSigningKeyPair();
+      }
+      if (this.destroyed) return;
+      this.onHostReady?.(this.hostSigningKeyPair);
+      if (this.approvedMap.size > 0) {
+        this.emitApproved();
+      }
     }
+
+    if (this.destroyed) return;
+
+    if (enableNetwork) {
+      const secret = this.isHost
+        ? this.hostSigningKeyPair!.fingerprint
+        : this.pinnedHostFingerprint ?? 'unpinned';
+      const opaqueTopic = await deriveOpaqueTopic('ctrl', this.roomId, secret);
+      if (this.destroyed) return;
+      this.setupMqttRelay(opaqueTopic);
+    }
+  }
+
+  getHostFingerprint(): string | null {
+    return this.isHost
+      ? this.hostSigningKeyPair?.fingerprint ?? null
+      : this.pinnedHostFingerprint;
+  }
+
+  async getGuestSasCode(): Promise<string | null> {
+    if (this.isHost || !this.pinnedHostFingerprint) return null;
+    const pair = await this.getGuestKeyPair();
+    return computeSasCode(this.pinnedHostFingerprint, pair.publicJwk, this.roomId);
   }
 
   private setupBroadcastChannel(): void {
@@ -180,9 +558,9 @@ export class AccessController {
     }
   }
 
-  private setupMqttRelay(): void {
+  private setupMqttRelay(topic: string): void {
     this.relay = new MqttRelayTransport({
-      topic: `${CTRL_TOPIC_PREFIX}${this.roomId}`,
+      topic,
       senderId: this.senderId,
       onConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
@@ -210,66 +588,159 @@ export class AccessController {
     this.relay?.publish(encoded);
   }
 
+  private async signAndSendHostMessage(unsigned: UnsignedHostMessage): Promise<void> {
+    await this.ready;
+    if (this.destroyed || !this.hostSigningKeyPair) return;
+    const canonical = canonicalHostPayload(this.roomId, unsigned);
+    const sig = await signCanonicalString(this.hostSigningKeyPair.privateKey, canonical);
+    if (this.destroyed) return;
+    this.send({
+      ...unsigned,
+      hostPubJwk: this.hostSigningKeyPair.publicJwk,
+      sig,
+    } as ControlMessage);
+  }
+
+  private async verifyHostMessage(
+    msg: Extract<ControlMessage, { hostPubJwk: JsonWebKey }>,
+  ): Promise<boolean> {
+    const incomingFp = await computeKeyFingerprint(msg.hostPubJwk);
+
+    // Pinning check: if invite link carried #h=<hostFingerprint>, reject any other host key
+    if (this.pinnedHostFingerprint && incomingFp !== this.pinnedHostFingerprint) {
+      return false;
+    }
+
+    const unsigned = { ...msg } as Record<string, unknown>;
+    delete unsigned.hostPubJwk;
+    delete unsigned.sig;
+
+    const canonical = canonicalHostPayload(this.roomId, unsigned as UnsignedHostMessage);
+    const validSig = await verifyCanonicalString(msg.hostPubJwk, canonical, msg.sig);
+    if (!validSig) return false;
+
+    // Monotonic sequence check blocks replayed host control messages
+    if (msg.seq <= this.lastHostSeq) return false;
+    this.lastHostSeq = msg.seq;
+
+    if (!this.pinnedHostFingerprint) {
+      this.pinnedHostFingerprint = incomingFp;
+    }
+    return true;
+  }
+
+  private pruneExpiredPending(): void {
+    const cutoff = Date.now() - PENDING_TTL_MS;
+    let changed = false;
+    for (const [id, req] of this.pendingMap) {
+      if (req.requestedAt < cutoff) {
+        this.pendingMap.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.emitPending();
+    }
+  }
+
   private async handleControlMessage(msg: ControlMessage): Promise<void> {
     if (this.destroyed) return;
 
     if (this.isHost) {
-      if (msg.type === 'knock') {
-        // Re-knock from an already-approved member refreshes their latest key
-        const existing = this.approvedMap.get(msg.guestId);
-        if (existing) {
-          this.approvedMap.set(msg.guestId, {
-            ...existing,
-            name: msg.name,
-            guestPubJwk: msg.guestPubJwk,
-          });
-          this.emitApproved();
-        }
-        // De-duplicate pending knock per guestId
-        this.pendingMap.set(msg.guestId, {
-          requestId: msg.requestId,
-          guestId: msg.guestId,
-          name: msg.name,
-          color: msg.color,
-          guestPubJwk: msg.guestPubJwk,
-          requestedAt: Date.now(),
-        });
-        this.emitPending();
+      if (msg.type !== 'knock') return;
+      await this.ready;
+      if (this.destroyed || !this.hostSigningKeyPair) return;
+
+      this.pruneExpiredPending();
+
+      // Security [C-2] & Spec bug #3: NEVER mutate approvedMap on an unauthenticated knock.
+      // Ignore duplicate retries from an already-approved guest and reject key-substitution spoofing.
+      const existingApproved = this.approvedMap.get(msg.guestId);
+      if (existingApproved) {
+        return;
       }
+
+      // Security [C-1]: Never allow an attacker to overwrite a pending guest's public key
+      const existingPending = this.pendingMap.get(msg.guestId);
+      if (existingPending && !samePublicKey(existingPending.guestPubJwk, msg.guestPubJwk)) {
+        return;
+      }
+
+      // Security [H-2]: Enforce max pending queue capacity
+      if (!existingPending && this.pendingMap.size >= MAX_PENDING_REQUESTS) {
+        return;
+      }
+
+      const sasCode = await computeSasCode(
+        this.hostSigningKeyPair.fingerprint,
+        msg.guestPubJwk,
+        this.roomId,
+      );
+      if (this.destroyed) return;
+
+      this.pendingMap.set(msg.guestId, {
+        requestId: msg.requestId,
+        guestId: msg.guestId,
+        name: msg.name,
+        color: msg.color,
+        guestPubJwk: msg.guestPubJwk,
+        sasCode,
+        requestedAt: Date.now(),
+      });
+      this.emitPending();
       return;
     }
 
-    // Guest handlers
-    if (msg.type === 'approve' && msg.targetGuestId === this.guestId) {
+    // Guest handlers — all host messages MUST pass ECDSA signature + fingerprint + seq verification
+    if (msg.type === 'knock') return;
+    if (msg.targetGuestId !== this.guestId) return;
+
+    const authentic = await this.verifyHostMessage(msg);
+    if (!authentic || this.destroyed) return;
+
+    if (msg.type === 'approve') {
+      if (!this.isWaiting || msg.requestId !== this.activeRequestId) return;
       const pair = await this.getGuestKeyPair();
-      const secret = await unwrapSecretFromPeer<ApprovedSecretPayload>(pair.privateKey, msg.wrapped);
-      if (!secret) return;
+      const aad = `approve|${this.roomId}|${this.guestId}|${msg.requestId}`;
+      const secret = await unwrapSecretFromPeer<ApprovedSecretPayload>(
+        pair.privateKey,
+        msg.wrapped,
+        aad,
+      );
+      if (!secret || typeof secret.roomKeyB64 !== 'string') return;
+      if (secret.role !== 'editor' && secret.role !== 'viewer') return;
       this.stopKnocking();
       this.onGuestGranted?.(secret);
       return;
     }
 
-    if (msg.type === 'deny' && msg.targetGuestId === this.guestId) {
+    if (msg.type === 'deny') {
+      if (!this.isWaiting || msg.requestId !== this.activeRequestId) return;
       this.stopKnocking();
       this.onGuestDenied?.();
       return;
     }
 
-    if (msg.type === 'rekey' && msg.targetGuestId === this.guestId) {
+    if (msg.type === 'rekey') {
       const pair = await this.getGuestKeyPair();
-      const secret = await unwrapSecretFromPeer<ApprovedSecretPayload>(pair.privateKey, msg.wrapped);
+      const aad = `rekey|${this.roomId}|${this.guestId}|${msg.seq}`;
+      const secret = await unwrapSecretFromPeer<ApprovedSecretPayload>(
+        pair.privateKey,
+        msg.wrapped,
+        aad,
+      );
       if (secret?.roomKeyB64) {
         this.onGuestRekeyed?.(secret.roomKeyB64);
       }
       return;
     }
 
-    if (msg.type === 'role-update' && msg.targetGuestId === this.guestId) {
+    if (msg.type === 'role-update') {
       this.onGuestRoleChanged?.(msg.role);
       return;
     }
 
-    if (msg.type === 'revoked' && msg.targetGuestId === this.guestId) {
+    if (msg.type === 'revoked') {
       this.stopKnocking();
       this.onGuestRevoked?.();
     }
@@ -286,9 +757,16 @@ export class AccessController {
 
   async startKnocking(displayName?: string): Promise<void> {
     if (this.isHost || this.destroyed) return;
-    if (displayName) this.userName = displayName;
+    await this.ready;
+    if (this.destroyed) return;
+    if (displayName) this.userName = sanitizeDisplayName(displayName);
     this.isWaiting = true;
-    this.activeRequestId = `req-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    this.activeRequestId = `req-${randomId(9)}`;
+
+    const sas = await this.getGuestSasCode();
+    if (sas && !this.destroyed) {
+      this.onSasCodeReady?.(sas);
+    }
 
     await this.publishKnock();
 
@@ -332,10 +810,12 @@ export class AccessController {
     const req = this.pendingMap.get(guestId);
     if (!req) return false;
 
-    const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(req.guestPubJwk, {
-      roomKeyB64,
-      role,
-    });
+    const aad = `approve|${this.roomId}|${req.guestId}|${req.requestId}`;
+    const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(
+      req.guestPubJwk,
+      { roomKeyB64, role },
+      aad,
+    );
 
     this.pendingMap.delete(guestId);
     this.approvedMap.set(guestId, {
@@ -347,8 +827,10 @@ export class AccessController {
       approvedAt: Date.now(),
     });
 
-    this.send({
+    const seq = ++this.hostSeq;
+    await this.signAndSendHostMessage({
       type: 'approve',
+      seq,
       requestId: req.requestId,
       targetGuestId: req.guestId,
       wrapped,
@@ -365,8 +847,10 @@ export class AccessController {
     if (!req) return false;
 
     this.pendingMap.delete(guestId);
-    this.send({
+    const seq = ++this.hostSeq;
+    void this.signAndSendHostMessage({
       type: 'deny',
+      seq,
       requestId: req.requestId,
       targetGuestId: req.guestId,
     });
@@ -379,7 +863,13 @@ export class AccessController {
     const member = this.approvedMap.get(guestId);
     if (!member) return false;
     this.approvedMap.set(guestId, { ...member, role });
-    this.send({ type: 'role-update', targetGuestId: guestId, role });
+    const seq = ++this.hostSeq;
+    void this.signAndSendHostMessage({
+      type: 'role-update',
+      seq,
+      targetGuestId: guestId,
+      role,
+    });
     this.emitApproved();
     return true;
   }
@@ -389,7 +879,12 @@ export class AccessController {
     if (!this.approvedMap.has(guestId)) return false;
 
     this.approvedMap.delete(guestId);
-    this.send({ type: 'revoked', targetGuestId: guestId });
+    const seq = ++this.hostSeq;
+    await this.signAndSendHostMessage({
+      type: 'revoked',
+      seq,
+      targetGuestId: guestId,
+    });
 
     // Re-wrap the rotated room key for every remaining approved member
     await this.distributeNewKeyToApproved(newRoomKeyB64);
@@ -400,16 +895,24 @@ export class AccessController {
   async distributeNewKeyToApproved(newRoomKeyB64: string): Promise<void> {
     if (!this.isHost) return;
     for (const member of this.approvedMap.values()) {
-      const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(member.guestPubJwk, {
-        roomKeyB64: newRoomKeyB64,
-        role: member.role,
-      });
-      this.send({
+      const seq = ++this.hostSeq;
+      const aad = `rekey|${this.roomId}|${member.guestId}|${seq}`;
+      const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(
+        member.guestPubJwk,
+        { roomKeyB64: newRoomKeyB64, role: member.role },
+        aad,
+      );
+      await this.signAndSendHostMessage({
         type: 'rekey',
+        seq,
         targetGuestId: member.guestId,
         wrapped,
       });
     }
+  }
+
+  getApprovedMembers(): ApprovedMember[] {
+    return Array.from(this.approvedMap.values());
   }
 
   private emitPending(): void {

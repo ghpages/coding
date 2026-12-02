@@ -22,8 +22,18 @@
 
   --accent-fg: #0969da;
   --accent-emphasis: #0969da;
+  --accent-emphasis-hover: #0550ae;
   --accent-subtle: #ddf4ff;
   --accent-muted: rgba(84, 174, 255, 0.4);
+
+  --editor-selection: rgba(9, 105, 218, 0.16);
+  --editor-active-line: rgba(208, 215, 222, 0.24);
+  --editor-active-line-gutter: rgba(208, 215, 222, 0.35);
+  --editor-bracket-bg: rgba(9, 105, 218, 0.14);
+  --editor-bracket-outline: rgba(9, 105, 218, 0.45);
+  --editor-match-bg: rgba(255, 248, 197, 0.9);
+  --editor-fat-cursor: rgba(9, 105, 218, 0.76);
+  --editor-fat-cursor-outline: rgba(9, 105, 218, 0.7);
 
   --success-fg: #1a7f37;
   --success-emphasis: #1f883d;
@@ -103,8 +113,18 @@
 
   --accent-fg: #4493f8;
   --accent-emphasis: #1f6feb;
+  --accent-emphasis-hover: #388bfd;
   --accent-subtle: rgba(56, 139, 253, 0.14);
   --accent-muted: rgba(56, 139, 253, 0.4);
+
+  --editor-selection: rgba(56, 139, 253, 0.28);
+  --editor-active-line: rgba(110, 118, 129, 0.08);
+  --editor-active-line-gutter: rgba(110, 118, 129, 0.12);
+  --editor-bracket-bg: rgba(56, 139, 253, 0.24);
+  --editor-bracket-outline: rgba(68, 147, 248, 0.55);
+  --editor-match-bg: rgba(210, 153, 34, 0.22);
+  --editor-fat-cursor: rgba(68, 147, 248, 0.78);
+  --editor-fat-cursor-outline: rgba(68, 147, 248, 0.7);
 
   --success-fg: #3fb950;
   --success-emphasis: #238636;

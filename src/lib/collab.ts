@@ -4,10 +4,18 @@ import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
-import { decryptBytes, encryptBytes } from './crypto';
+import {
+  decryptBytes,
+  deriveOpaqueTopic,
+  encryptBytes,
+  extractPacketIvKey,
+  randomId,
+} from './crypto';
+import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import { MqttRelayTransport } from './mqttTransport';
 import type {
   ConsoleEntry,
+  ConsoleLevel,
   Language,
   PeerUser,
   SharedOutputMeta,
@@ -19,11 +27,22 @@ export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_QUERY_AWARENESS = 2;
 
-const TOPIC_PREFIX = 'coding-pages/v1/room/';
 const REMOTE_ORIGIN = 'collab-remote';
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
 const MAX_SHARED_OUTPUT_ENTRIES = 500;
+const MAX_ENTRY_TEXT_CHARS = 16_384;
+const MAX_SEEN_IVS = 2_048;
+const QUERY_AWARENESS_COOLDOWN_MS = 1_000;
+
+const VALID_CONSOLE_LEVELS: ReadonlySet<string> = new Set([
+  'log',
+  'info',
+  'warn',
+  'error',
+  'result',
+  'system',
+]);
 
 export const EMPTY_OUTPUT_META: SharedOutputMeta = {
   runToken: null,
@@ -34,14 +53,83 @@ export const EMPTY_OUTPUT_META: SharedOutputMeta = {
   durationMs: null,
 };
 
-function isSupportedLanguage(value: string | undefined): value is Language {
-  return (
-    value === 'javascript' ||
-    value === 'typescript' ||
-    value === 'python' ||
-    value === 'kotlin' ||
-    value === 'dart'
-  );
+export function truncateEntryText(text: string): string {
+  if (text.length <= MAX_ENTRY_TEXT_CHARS) return text;
+  return `${text.slice(0, MAX_ENTRY_TEXT_CHARS)}\n… [truncated ${text.length - MAX_ENTRY_TEXT_CHARS} chars]`;
+}
+
+function sanitizeConsoleEntry(raw: unknown, idx: number): ConsoleEntry | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const e = raw as Partial<ConsoleEntry>;
+  if (typeof e.text !== 'string') return null;
+  const level: ConsoleLevel =
+    typeof e.level === 'string' && VALID_CONSOLE_LEVELS.has(e.level)
+      ? (e.level as ConsoleLevel)
+      : 'log';
+  return {
+    id: typeof e.id === 'string' && e.id.length > 0 ? e.id.slice(0, 64) : `entry-${idx}`,
+    level,
+    text: truncateEntryText(e.text),
+    timestamp: typeof e.timestamp === 'number' ? e.timestamp : 0,
+  };
+}
+
+/**
+ * Sanitizes incoming awareness update payloads so untrusted remote peers cannot
+ * inject arbitrary CSS/HTML via `user.color` or `user.colorLight` inside
+ * `y-codemirror.next` cursor widgets.
+ */
+export function sanitizeAwarenessUpdate(update: Uint8Array): {
+  sanitized: Uint8Array;
+  clientIds: number[];
+} | null {
+  try {
+    const dec = decoding.createDecoder(update);
+    const enc = encoding.createEncoder();
+    const len = decoding.readVarUint(dec);
+    if (len > 256) return null;
+    encoding.writeVarUint(enc, len);
+    const clientIds: number[] = [];
+
+    for (let i = 0; i < len; i++) {
+      const clientId = decoding.readVarUint(dec);
+      const clock = decoding.readVarUint(dec);
+      const rawJson = decoding.readVarString(dec);
+      clientIds.push(clientId);
+
+      let sanitizedJson = 'null';
+      if (rawJson !== 'null') {
+        const parsed = JSON.parse(rawJson) as Record<string, unknown> | null;
+        if (parsed && typeof parsed === 'object') {
+          const cleanState: Record<string, unknown> = {};
+          if (parsed.user && typeof parsed.user === 'object') {
+            const u = parsed.user as Record<string, unknown>;
+            const color = sanitizeHexColor(u.color);
+            cleanState.user = {
+              name: sanitizeDisplayName(u.name),
+              color,
+              colorLight: `${color}33`,
+            };
+          }
+          if (parsed.cursor && typeof parsed.cursor === 'object') {
+            cleanState.cursor = parsed.cursor;
+          }
+          sanitizedJson = JSON.stringify(cleanState);
+        }
+      }
+
+      encoding.writeVarUint(enc, clientId);
+      encoding.writeVarUint(enc, clock);
+      encoding.writeVarString(enc, sanitizedJson);
+    }
+
+    return {
+      sanitized: encoding.toUint8Array(enc),
+      clientIds,
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function encodeSyncStep1Message(doc: Y.Doc): Uint8Array {
@@ -81,6 +169,7 @@ export interface IncomingMessageResult {
   reply?: Uint8Array;
   replies?: Uint8Array[];
   awarenessClientIds?: number[];
+  wasQueryAwareness?: boolean;
 }
 
 export function processCollabMessage(
@@ -90,51 +179,45 @@ export function processCollabMessage(
   origin: unknown = REMOTE_ORIGIN,
 ): IncomingMessageResult {
   if (data.byteLength === 0) return {};
-  const decoder = decoding.createDecoder(data);
-  const messageType = decoding.readVarUint(decoder);
+  try {
+    const decoder = decoding.createDecoder(data);
+    const messageType = decoding.readVarUint(decoder);
 
-  switch (messageType) {
-    case MSG_SYNC: {
-      const encoder = encoding.createEncoder();
-      encoding.writeVarUint(encoder, MSG_SYNC);
-      syncProtocol.readSyncMessage(decoder, encoder, doc, origin);
-      if (encoding.length(encoder) > 1) {
-        const reply = encoding.toUint8Array(encoder);
-        return { reply, replies: [reply] };
-      }
-      return {};
-    }
-
-    case MSG_AWARENESS: {
-      const update = decoding.readVarUint8Array(decoder);
-      const clientIds: number[] = [];
-      try {
-        const inner = decoding.createDecoder(update);
-        const len = decoding.readVarUint(inner);
-        for (let i = 0; i < len; i++) {
-          const clientId = decoding.readVarUint(inner);
-          decoding.readVarUint(inner); // clock
-          decoding.readVarString(inner); // state json
-          clientIds.push(clientId);
+    switch (messageType) {
+      case MSG_SYNC: {
+        const encoder = encoding.createEncoder();
+        encoding.writeVarUint(encoder, MSG_SYNC);
+        syncProtocol.readSyncMessage(decoder, encoder, doc, origin);
+        if (encoding.length(encoder) > 1) {
+          const reply = encoding.toUint8Array(encoder);
+          return { reply, replies: [reply] };
         }
-      } catch {
-        // Ignore parse issues; applyAwarenessUpdate validates
+        return {};
       }
-      awarenessProtocol.applyAwarenessUpdate(awareness, update, origin);
-      return { awarenessClientIds: clientIds };
-    }
 
-    case MSG_QUERY_AWARENESS: {
-      const awarenessReply = encodeAwarenessMessage(awareness, [doc.clientID]);
-      const syncReply = encodeSyncStep1Message(doc);
-      return {
-        reply: awarenessReply,
-        replies: [awarenessReply, syncReply],
-      };
-    }
+      case MSG_AWARENESS: {
+        const update = decoding.readVarUint8Array(decoder);
+        const clean = sanitizeAwarenessUpdate(update);
+        if (!clean) return {};
+        awarenessProtocol.applyAwarenessUpdate(awareness, clean.sanitized, origin);
+        return { awarenessClientIds: clean.clientIds };
+      }
 
-    default:
-      return {};
+      case MSG_QUERY_AWARENESS: {
+        const awarenessReply = encodeAwarenessMessage(awareness, [doc.clientID]);
+        const syncReply = encodeSyncStep1Message(doc);
+        return {
+          reply: awarenessReply,
+          replies: [awarenessReply, syncReply],
+          wasQueryAwareness: true,
+        };
+      }
+
+      default:
+        return {};
+    }
+  } catch {
+    return {};
   }
 }
 
@@ -143,11 +226,12 @@ export interface CollabSessionOptions {
   userName: string;
   userColor: string;
   roomKey?: CryptoKey | null;
+  roomKeyB64?: string | null;
   requireEncryption?: boolean;
   enableNetwork?: boolean;
   onSyncStateChange?: (state: SyncState) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
-  onLanguageChange?: (lang: Language) => void;
+  onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
 }
 
@@ -163,12 +247,17 @@ export class CollabSession {
   readonly indexeddbReady: Promise<void>;
 
   private roomKey: CryptoKey | null;
+  private roomKeyB64: string | null;
   private readonly requireEncryption: boolean;
+  private readonly networkEnabled: boolean;
   private indexeddb: IndexeddbPersistence | null = null;
   private channel: BroadcastChannel | null = null;
   private relay: MqttRelayTransport | null = null;
+  private relayTopic: string | null = null;
   private relayConnected = false;
   private peerLastSeen = new Map<number, number>();
+  private seenIvs = new Set<string>();
+  private lastQueryReplyAt = 0;
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
   private unsubscribers: Array<() => void> = [];
@@ -176,13 +265,15 @@ export class CollabSession {
 
   private readonly onSyncStateChange?: (state: SyncState) => void;
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
-  private readonly onLanguageChange?: (lang: Language) => void;
+  private readonly onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
     this.roomKey = options.roomKey ?? null;
+    this.roomKeyB64 = options.roomKeyB64 ?? null;
     this.requireEncryption = options.requireEncryption ?? true;
+    this.networkEnabled = options.enableNetwork !== false;
     this.onSyncStateChange = options.onSyncStateChange;
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
@@ -196,10 +287,12 @@ export class CollabSession {
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.undoManager = new Y.UndoManager(this.yText);
 
+    const cleanName = sanitizeDisplayName(options.userName);
+    const cleanColor = sanitizeHexColor(options.userColor);
     this.awareness.setLocalStateField('user', {
-      name: options.userName,
-      color: options.userColor,
-      colorLight: `${options.userColor}33`,
+      name: cleanName,
+      color: cleanColor,
+      colorLight: `${cleanColor}33`,
     });
 
     // 1. Local IndexedDB persistence
@@ -211,10 +304,11 @@ export class CollabSession {
     }
 
     // Observe language metadata synced across peers
-    const handleMetaChange = () => {
+    const handleMetaChange = (event: Y.YMapEvent<string>) => {
       const lang = this.yMeta.get('language');
       if (isSupportedLanguage(lang)) {
-        this.onLanguageChange?.(lang);
+        const isRemote = event.transaction.origin === REMOTE_ORIGIN;
+        this.onLanguageChange?.(lang, isRemote);
       }
     };
     this.yMeta.observe(handleMetaChange);
@@ -267,14 +361,18 @@ export class CollabSession {
     this.setupBroadcastChannel();
 
     // 3. Cross-device / cross-network real-time sync via MQTT over WSS (AES-256-GCM E2EE)
-    if (options.enableNetwork !== false) {
-      this.setupMqttRelay();
+    if (this.networkEnabled) {
+      if (this.canTransmit()) {
+        void this.ensureMqttRelay();
+      } else {
+        this.onSyncStateChange?.('local');
+      }
     } else {
       this.onSyncStateChange?.('local');
     }
 
     // Periodic awareness heartbeat + stale-peer cleanup
-    if (options.enableNetwork !== false && typeof setInterval !== 'undefined') {
+    if (this.networkEnabled && typeof setInterval !== 'undefined') {
       this.heartbeatTimer = setInterval(() => {
         if (this.destroyed || !this.canTransmit()) return;
         this.pruneStalePeers();
@@ -311,15 +409,18 @@ export class CollabSession {
     return !this.requireEncryption || this.roomKey !== null;
   }
 
-  setRoomKey(key: CryptoKey | null): void {
+  setRoomKey(key: CryptoKey | null, keyB64?: string | null): void {
     if (this.destroyed) return;
-    const hadKey = this.roomKey !== null;
     this.roomKey = key;
+    this.roomKeyB64 = key ? (keyB64 ?? this.roomKeyB64) : null;
+    this.seenIvs.clear();
 
     if (key) {
-      // Immediately initiate encrypted sync handshake once unlocked or rotated
+      if (this.networkEnabled) {
+        void this.ensureMqttRelay();
+      }
       this.initiateHandshake();
-      if (!hadKey && this.retrySyncTimer) {
+      if (this.retrySyncTimer) {
         clearTimeout(this.retrySyncTimer);
       }
       this.retrySyncTimer = setTimeout(() => {
@@ -328,28 +429,52 @@ export class CollabSession {
         }
       }, 1200);
     } else {
-      // Revoked: clear remote peers immediately
+      // Revoked: tear down room relay & clear remote peers immediately
+      if (this.relay) {
+        this.relay.destroy();
+        this.relay = null;
+        this.relayTopic = null;
+        this.relayConnected = false;
+      }
       const remoteIds = Array.from(this.peerLastSeen.keys());
       if (remoteIds.length > 0) {
         awarenessProtocol.removeAwarenessStates(this.awareness, remoteIds, REMOTE_ORIGIN);
       }
+      this.updateSyncState();
     }
   }
 
   private async encodeWire(plaintext: Uint8Array): Promise<Uint8Array | null> {
     if (this.requireEncryption) {
       if (!this.roomKey) return null;
-      return encryptBytes(this.roomKey, plaintext);
+      return encryptBytes(this.roomKey, plaintext, this.roomId);
     }
-    return this.roomKey ? encryptBytes(this.roomKey, plaintext) : plaintext;
+    return this.roomKey ? encryptBytes(this.roomKey, plaintext, this.roomId) : plaintext;
   }
 
   private async decodeWire(wire: Uint8Array): Promise<Uint8Array | null> {
-    if (this.requireEncryption) {
-      if (!this.roomKey) return null;
-      return decryptBytes(this.roomKey, wire);
+    if (this.roomKey) {
+      const ivKey = extractPacketIvKey(wire);
+      if (!ivKey) return null;
+      if (this.seenIvs.has(ivKey)) {
+        return null; // Drop replayed packet
+      }
+      const plain = await decryptBytes(this.roomKey, wire, this.roomId);
+      if (!plain) return null;
+      this.recordSeenIv(ivKey);
+      return plain;
     }
-    return this.roomKey ? decryptBytes(this.roomKey, wire) : wire;
+    return this.requireEncryption ? null : wire;
+  }
+
+  private recordSeenIv(ivKey: string): void {
+    this.seenIvs.add(ivKey);
+    if (this.seenIvs.size > MAX_SEEN_IVS) {
+      const oldest = this.seenIvs.values().next().value;
+      if (oldest !== undefined) {
+        this.seenIvs.delete(oldest);
+      }
+    }
   }
 
   private setupBroadcastChannel(): void {
@@ -371,7 +496,25 @@ export class CollabSession {
     }
   }
 
-  private setupMqttRelay(): void {
+  private async ensureMqttRelay(): Promise<void> {
+    if (this.destroyed || !this.networkEnabled || !this.canTransmit()) return;
+
+    const secret = this.roomKeyB64 ?? 'unencrypted';
+    const nextTopic = await deriveOpaqueTopic('room', this.roomId, secret);
+    if (this.destroyed) return;
+
+    if (this.relay && this.relayTopic === nextTopic) {
+      return;
+    }
+
+    if (this.relay) {
+      this.relay.destroy();
+      this.relay = null;
+      this.relayConnected = false;
+    }
+
+    this.relayTopic = nextTopic;
+
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
       this.onSyncStateChange?.('offline');
     } else {
@@ -379,7 +522,7 @@ export class CollabSession {
     }
 
     this.relay = new MqttRelayTransport({
-      topic: `${TOPIC_PREFIX}${this.roomId}`,
+      topic: nextTopic,
       senderId: this.doc.clientID,
       onConnected: () => {
         if (this.destroyed) return;
@@ -389,7 +532,12 @@ export class CollabSession {
           this.initiateHandshake();
           if (this.retrySyncTimer) clearTimeout(this.retrySyncTimer);
           this.retrySyncTimer = setTimeout(() => {
-            if (!this.destroyed && this.relayConnected && this.canTransmit() && this.peerLastSeen.size === 0) {
+            if (
+              !this.destroyed &&
+              this.relayConnected &&
+              this.canTransmit() &&
+              this.peerLastSeen.size === 0
+            ) {
               this.initiateHandshake();
             }
           }, 1200);
@@ -417,6 +565,15 @@ export class CollabSession {
 
     const result = processCollabMessage(plain, this.doc, this.awareness, REMOTE_ORIGIN);
     if (!result.replies) return;
+
+    // Rate-limit replies to MSG_QUERY_AWARENESS to avoid amplification floods
+    if (result.wasQueryAwareness) {
+      const now = Date.now();
+      if (now - this.lastQueryReplyAt < QUERY_AWARENESS_COOLDOWN_MS) {
+        return;
+      }
+      this.lastQueryReplyAt = now;
+    }
 
     for (const reply of result.replies) {
       const encoded = await this.encodeWire(reply);
@@ -491,8 +648,8 @@ export class CollabSession {
       if (user?.name && user?.color) {
         peers.push({
           clientId,
-          name: user.name,
-          color: user.color,
+          name: sanitizeDisplayName(user.name),
+          color: sanitizeHexColor(user.color),
           isSelf: clientId === this.doc.clientID,
         });
       }
@@ -502,10 +659,12 @@ export class CollabSession {
   }
 
   updateLocalUser(name: string, color: string): void {
+    const cleanName = sanitizeDisplayName(name);
+    const cleanColor = sanitizeHexColor(color);
     this.awareness.setLocalStateField('user', {
-      name,
-      color,
-      colorLight: `${color}33`,
+      name: cleanName,
+      color: cleanColor,
+      colorLight: `${cleanColor}33`,
     });
   }
 
@@ -552,17 +711,17 @@ export class CollabSession {
     const rawLang = this.yOutputMeta.get('language');
     const rawStatus = this.yOutputMeta.get('status');
     const rawDuration = this.yOutputMeta.get('durationMs');
+    const rawRunnerName = this.yOutputMeta.get('runnerName');
+    const rawRunnerColor = this.yOutputMeta.get('runnerColor');
+
     const meta: SharedOutputMeta = {
-      runToken: typeof this.yOutputMeta.get('runToken') === 'string'
-        ? (this.yOutputMeta.get('runToken') as string)
-        : null,
-      runnerName: typeof this.yOutputMeta.get('runnerName') === 'string'
-        ? (this.yOutputMeta.get('runnerName') as string)
-        : null,
-      runnerColor: typeof this.yOutputMeta.get('runnerColor') === 'string'
-        ? (this.yOutputMeta.get('runnerColor') as string)
-        : null,
-      language: typeof rawLang === 'string' && isSupportedLanguage(rawLang) ? rawLang : null,
+      runToken:
+        typeof this.yOutputMeta.get('runToken') === 'string'
+          ? (this.yOutputMeta.get('runToken') as string)
+          : null,
+      runnerName: typeof rawRunnerName === 'string' ? sanitizeDisplayName(rawRunnerName) : null,
+      runnerColor: typeof rawRunnerColor === 'string' ? sanitizeHexColor(rawRunnerColor) : null,
+      language: isSupportedLanguage(rawLang) ? rawLang : null,
       status:
         rawStatus === 'running' ||
         rawStatus === 'ok' ||
@@ -572,10 +731,15 @@ export class CollabSession {
           : 'idle',
       durationMs: typeof rawDuration === 'number' ? rawDuration : null,
     };
-    return {
-      entries: this.yOutput.toArray(),
-      meta,
-    };
+
+    const rawEntries = this.yOutput.toArray().slice(-MAX_SHARED_OUTPUT_ENTRIES);
+    const entries: ConsoleEntry[] = [];
+    for (let i = 0; i < rawEntries.length; i++) {
+      const sanitized = sanitizeConsoleEntry(rawEntries[i], i);
+      if (sanitized) entries.push(sanitized);
+    }
+
+    return { entries, meta };
   }
 
   private emitOutput(): void {
@@ -583,14 +747,14 @@ export class CollabSession {
   }
 
   startSharedRun(params: { runnerName: string; runnerColor: string; language: Language }): string {
-    const runToken = `${this.doc.clientID}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+    const runToken = `${this.doc.clientID}-${randomId(6)}`;
     this.doc.transact(() => {
       if (this.yOutput.length > 0) {
         this.yOutput.delete(0, this.yOutput.length);
       }
       this.yOutputMeta.set('runToken', runToken);
-      this.yOutputMeta.set('runnerName', params.runnerName);
-      this.yOutputMeta.set('runnerColor', params.runnerColor);
+      this.yOutputMeta.set('runnerName', sanitizeDisplayName(params.runnerName));
+      this.yOutputMeta.set('runnerColor', sanitizeHexColor(params.runnerColor));
       this.yOutputMeta.set('language', params.language);
       this.yOutputMeta.set('status', 'running');
       this.yOutputMeta.set('durationMs', null);
@@ -602,11 +766,31 @@ export class CollabSession {
     if (expectedRunToken && this.yOutputMeta.get('runToken') !== expectedRunToken) {
       return;
     }
+    const safeEntry: ConsoleEntry = {
+      ...entry,
+      text: truncateEntryText(entry.text),
+    };
     this.doc.transact(() => {
       if (this.yOutput.length >= MAX_SHARED_OUTPUT_ENTRIES) {
         this.yOutput.delete(0, this.yOutput.length - MAX_SHARED_OUTPUT_ENTRIES + 1);
       }
-      this.yOutput.push([entry]);
+      this.yOutput.push([safeEntry]);
+    });
+  }
+
+  /**
+   * Clears only log entries during an active run (e.g. `console.clear()`),
+   * preserving `runToken` and `status: 'running'` so subsequent logs & completion
+   * from the same run are not dropped.
+   */
+  clearSharedOutputEntries(expectedRunToken?: string): void {
+    if (expectedRunToken && this.yOutputMeta.get('runToken') !== expectedRunToken) {
+      return;
+    }
+    this.doc.transact(() => {
+      if (this.yOutput.length > 0) {
+        this.yOutput.delete(0, this.yOutput.length);
+      }
     });
   }
 
@@ -637,6 +821,36 @@ export class CollabSession {
       this.yOutputMeta.set('status', 'idle');
       this.yOutputMeta.set('durationMs', null);
     });
+  }
+
+  /**
+   * Purges all cached plaintext Yjs state from local IndexedDB and clears the
+   * in-memory document. Used when access is revoked or a user deletes a room.
+   */
+  async purgeLocalData(): Promise<void> {
+    this.setRoomKey(null);
+    this.doc.transact(() => {
+      if (this.yText.length > 0) {
+        this.yText.delete(0, this.yText.length);
+      }
+      if (this.yOutput.length > 0) {
+        this.yOutput.delete(0, this.yOutput.length);
+      }
+    }, REMOTE_ORIGIN);
+    if (this.indexeddb) {
+      try {
+        await this.indexeddb.clearData();
+      } catch {
+        // ignore
+      }
+    }
+    if (typeof indexedDB !== 'undefined') {
+      try {
+        indexedDB.deleteDatabase(`coding-pages:${this.roomId}`);
+      } catch {
+        // ignore
+      }
+    }
   }
 
   destroy(): void {

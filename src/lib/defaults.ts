@@ -1,4 +1,19 @@
+import { randomUint32 } from './crypto';
 import type { EditorSettings, Language, ThemeMode } from '../types';
+
+export const SUPPORTED_LANGUAGES: readonly Language[] = [
+  'javascript',
+  'typescript',
+  'python',
+  'kotlin',
+  'dart',
+] as const;
+
+const SUPPORTED_LANGUAGE_SET: ReadonlySet<string> = new Set(SUPPORTED_LANGUAGES);
+
+export function isSupportedLanguage(value: unknown): value is Language {
+  return typeof value === 'string' && SUPPORTED_LANGUAGE_SET.has(value);
+}
 
 function detectPreferredTheme(): ThemeMode {
   if (typeof window !== 'undefined' && window.matchMedia) {
@@ -34,10 +49,11 @@ export const LANGUAGE_META: Record<
     label: 'JavaScript',
     short: 'JS',
     filename: 'main.js',
-    runtimeLabel: 'Local · JS Worker',
+    runtimeLabel: 'Local · JS Sandbox',
     locality: 'local',
     localityLabel: 'Local',
-    privacySummary: 'Runs 100% locally in your browser Web Worker. Source code never leaves your device.',
+    privacySummary:
+      'Runs 100% locally in an isolated opaque-origin browser sandbox with network disabled. Source code never leaves your device.',
   },
   typescript: {
     label: 'TypeScript',
@@ -46,7 +62,8 @@ export const LANGUAGE_META: Record<
     runtimeLabel: 'Local · TS (Sucrase)',
     locality: 'local',
     localityLabel: 'Local',
-    privacySummary: 'Transpiled and executed 100% locally in your browser Web Worker. Source code never leaves your device.',
+    privacySummary:
+      'Transpiled locally with Sucrase and executed in an isolated opaque-origin browser sandbox. Source code never leaves your device.',
   },
   python: {
     label: 'Python',
@@ -55,7 +72,8 @@ export const LANGUAGE_META: Record<
     runtimeLabel: 'Local · Pyodide Wasm',
     locality: 'local',
     localityLabel: 'Local Wasm',
-    privacySummary: 'Runs locally in WebAssembly (Pyodide downloaded once from CDN). Source code never leaves your device.',
+    privacySummary:
+      'Runs locally in WebAssembly inside an isolated opaque-origin sandbox (Pyodide downloaded once from CDN). Source code never leaves your device.',
   },
   kotlin: {
     label: 'Kotlin',
@@ -64,7 +82,8 @@ export const LANGUAGE_META: Record<
     runtimeLabel: 'External · Kotlin API',
     locality: 'external',
     localityLabel: 'External API',
-    privacySummary: 'Clicking Run sends your Kotlin code over HTTPS to JetBrains public compiler server (api.kotlinlang.org).',
+    privacySummary:
+      'Clicking Run sends your Kotlin code over HTTPS to JetBrains public compiler server (api.kotlinlang.org).',
   },
   dart: {
     label: 'Dart',
@@ -73,13 +92,14 @@ export const LANGUAGE_META: Record<
     runtimeLabel: 'External · DartPad DDC',
     locality: 'external',
     localityLabel: 'External API',
-    privacySummary: 'Clicking Run sends your Dart code over HTTPS to Google DartPad DDC (stable.api.dartpad.dev) to compile, then executes locally in a sandboxed iframe.',
+    privacySummary:
+      'Clicking Run sends your Dart code over HTTPS to Google DartPad DDC (stable.api.dartpad.dev) to compile, then executes locally in a sandboxed iframe.',
   },
 };
 
 export const STARTER_CODE: Record<Language, string> = {
-  javascript: `// coding-pages — Real-time Vim Pad + In-Browser Runtime
-// Press Ctrl+Enter (or type :w in Vim) to run.
+  javascript: `// coding-pages — Real-time Collaborative Pad + In-Browser Sandbox
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to run.
 
 const greet = (name) => \`Hello, \${name}! Welcome to coding-pages.\`;
 
@@ -89,12 +109,12 @@ const nums = [1, 2, 3, 4, 5];
 const squares = nums.map((n) => n * n);
 console.log('Squares:', squares);
 
-// Top-level await is supported inside the isolated worker:
+// Top-level await is supported inside the isolated sandbox:
 await new Promise((r) => setTimeout(r, 80));
 console.info('Async execution complete.');
 `,
   typescript: `// coding-pages — TypeScript transpiled locally with Sucrase
-// Press Ctrl+Enter (or type :w in Vim) to run.
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to run.
 
 interface Task {
   id: number;
@@ -103,9 +123,9 @@ interface Task {
 }
 
 const tasks: Task[] = [
-  { id: 1, title: 'Enable Vim mode', done: true },
-  { id: 2, title: 'Sync P2P with Yjs + WebRTC', done: true },
-  { id: 3, title: 'Run TypeScript in Web Worker', done: true },
+  { id: 1, title: 'Sync live with Yjs + AES-256-GCM', done: true },
+  { id: 2, title: 'Verify guests via Host Approval', done: true },
+  { id: 3, title: 'Run TypeScript in isolated browser sandbox', done: true },
 ];
 
 function summarize(items: Task[]): string {
@@ -117,7 +137,7 @@ console.log(summarize(tasks));
 console.table(tasks);
 `,
   python: `# coding-pages — Python powered by Pyodide (WebAssembly)
-# Press Ctrl+Enter (or type :w in Vim) to run.
+# Press Ctrl/Cmd+Enter (or type :w in Vim) to run.
 # First run downloads Pyodide (~10MB) and caches it in your browser.
 
 import sys
@@ -134,16 +154,16 @@ def fibonacci(n: int) -> list[int]:
 print("Fibonacci(10):", fibonacci(10))
 print("pi =", round(math.pi, 6))
 `,
-  kotlin: `// coding-pages — Kotlin via JetBrains Compiler Server API
-// Press Ctrl+Enter (or type :w in Vim) to compile & run.
+  kotlin: `// coding-pages — Kotlin via JetBrains Compiler Server API (External API)
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
 
 data class Task(val id: Int, val title: String, val done: Boolean)
 
 fun main() {
     val tasks = listOf(
-        Task(1, "Edit collaboratively in Vim mode", true),
+        Task(1, "Edit collaboratively in real time", true),
         Task(2, "Compile Kotlin via public API", true),
-        Task(3, "Inspect output in console", true),
+        Task(3, "Share console output with peers", true),
     )
 
     val completed = tasks.count { it.done }
@@ -154,7 +174,7 @@ fun main() {
 }
 `,
   dart: `// coding-pages — Dart compiled via DartPad DDC & run in sandboxed iframe
-// Press Ctrl+Enter (or type :w in Vim) to compile & run.
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
 
 class Task {
   const Task(this.id, this.title, {this.done = false});
@@ -165,7 +185,7 @@ class Task {
 
 void main() {
   const tasks = [
-    Task(1, 'Edit collaboratively in Vim mode', done: true),
+    Task(1, 'Edit collaboratively in real time', done: true),
     Task(2, 'Compile Dart 3 via DartPad DDC', done: true),
     Task(3, 'Execute in isolated browser sandbox', done: true),
   ];
@@ -221,22 +241,36 @@ export const PEER_COLORS = [
   '#f0883e', // Primer orange
 ];
 
+const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+
+export function sanitizeHexColor(value: unknown, fallback = '#2f81f7'): string {
+  return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback;
+}
+
+export function sanitizeDisplayName(value: unknown, fallback = 'Peer'): string {
+  if (typeof value !== 'string') return fallback;
+  // Strip control characters and clamp length
+  const cleaned = value.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 24);
+  return cleaned || fallback;
+}
+
 export function generateRoomId(): string {
-  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
-  const suffix = Math.random().toString(36).slice(2, 6);
+  const adj = ADJECTIVES[randomUint32() % ADJECTIVES.length];
+  const noun = NOUNS[randomUint32() % NOUNS.length];
+  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${adj}-${noun}-${suffix}`;
 }
 
 export function generateUserName(): string {
-  const adj = ADJECTIVES[Math.floor(Math.random() * ADJECTIVES.length)];
-  const noun = NOUNS[Math.floor(Math.random() * NOUNS.length)];
+  const adj = ADJECTIVES[randomUint32() % ADJECTIVES.length];
+  const noun = NOUNS[randomUint32() % NOUNS.length];
   return `${adj[0].toUpperCase()}${adj.slice(1)}${noun[0].toUpperCase()}${noun.slice(1)}`;
 }
 
 export function pickPeerColor(seed?: string): string {
   if (!seed) {
-    return PEER_COLORS[Math.floor(Math.random() * PEER_COLORS.length)];
+    return PEER_COLORS[randomUint32() % PEER_COLORS.length];
   }
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
@@ -251,7 +285,10 @@ export function loadOrCreateLocalUser(): { name: string; color: string } {
     if (raw) {
       const parsed = JSON.parse(raw) as { name?: string; color?: string };
       if (parsed.name && parsed.color) {
-        return { name: parsed.name, color: parsed.color };
+        return {
+          name: sanitizeDisplayName(parsed.name),
+          color: sanitizeHexColor(parsed.color),
+        };
       }
     }
   } catch {
@@ -269,7 +306,10 @@ export function loadOrCreateLocalUser(): { name: string; color: string } {
 
 export function saveLocalUserName(name: string, color: string): void {
   try {
-    localStorage.setItem('coding-pages:user', JSON.stringify({ name, color }));
+    localStorage.setItem(
+      'coding-pages:user',
+      JSON.stringify({ name: sanitizeDisplayName(name), color: sanitizeHexColor(color) }),
+    );
   } catch {
     // ignore
   }

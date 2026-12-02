@@ -10,6 +10,8 @@ const buttonVariants = cva(
       variant: {
         primary:
           'bg-[var(--success-emphasis)] text-[var(--fg-on-emphasis)] border border-black/15 dark:border-white/10 shadow-[var(--shadow-control)] hover:bg-[var(--success-emphasis-hover)] active:brightness-95 font-semibold',
+        accent:
+          'bg-[var(--accent-emphasis)] text-[var(--fg-on-emphasis)] border border-black/15 dark:border-white/10 shadow-[var(--shadow-control)] hover:bg-[var(--accent-emphasis-hover)] active:brightness-95 font-semibold',
         default:
           'bg-[var(--control-bg)] text-[var(--fg-default)] border border-[var(--control-border)] shadow-[var(--shadow-control)] hover:bg-[var(--control-bg-hover)] hover:border-[var(--border-default)] active:bg-[var(--control-bg-active)]',
         destructive:

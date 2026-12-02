@@ -47,6 +47,8 @@ export type SyncState = 'connecting' | 'local' | 'connected' | 'offline';
 
 export type RuntimeState = 'idle' | 'loading' | 'ready' | 'running' | 'error';
 
+export type RightPanelTab = 'output' | 'history' | 'info';
+
 export interface CursorPosition {
   line: number;
   col: number;
@@ -72,6 +74,7 @@ export interface JoinRequest {
   name: string;
   color: string;
   guestPubJwk: JsonWebKey;
+  sasCode: string;
   requestedAt: number;
 }
 
@@ -82,4 +85,34 @@ export interface ApprovedMember {
   role: GuestRole;
   guestPubJwk: JsonWebKey;
   approvedAt: number;
+}
+
+export interface SessionRecord {
+  roomId: string;
+  title: string;
+  language: Language;
+  preview: string;
+  accessMode: AccessMode;
+  role: ParticipantRole;
+  roomKeyB64: string | null;
+  hostFingerprint: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type EditRevisionTrigger = 'initial' | 'idle' | 'run' | 'checkpoint' | 'restore';
+
+export interface EditRevision {
+  id: string;
+  roomId: string;
+  shortHash: string;
+  timestamp: number;
+  authorName: string;
+  authorColor: string;
+  language: Language;
+  code: string;
+  trigger: EditRevisionTrigger;
+  summary: string;
+  additions: number;
+  deletions: number;
 }

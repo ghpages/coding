@@ -1,27 +1,50 @@
 import { describe, expect, it } from 'vitest';
 import {
   AccessController,
+  canonicalHostPayload,
   decodeControlMessage,
   encodeControlMessage,
   type ControlMessage,
 } from './accessControl';
-import { generateRoomKeyBase64Url } from './crypto';
+import {
+  generateEcdhKeyPair,
+  generateHostSigningKeyPair,
+  generateRoomKeyBase64Url,
+  signCanonicalString,
+} from './crypto';
 import type { ApprovedMember, JoinRequest } from '@/types';
 
-describe('AccessController protocol & Host Approval flow', () => {
-  it('encodes and decodes control messages cleanly', () => {
-    const msg: ControlMessage = {
-      type: 'role-update',
+describe('AccessController protocol, ECDSA signing & security defenses', () => {
+  it('validates control message schema strictly and rejects malformed or unsigned payloads', async () => {
+    const hostPair = await generateHostSigningKeyPair();
+    const unsigned = {
+      type: 'role-update' as const,
+      seq: 1,
       targetGuestId: 'g-123',
-      role: 'viewer',
+      role: 'viewer' as const,
     };
+    const sig = await signCanonicalString(
+      hostPair.privateKey,
+      canonicalHostPayload('room-1', unsigned),
+    );
+    const msg: ControlMessage = {
+      ...unsigned,
+      hostPubJwk: hostPair.publicJwk,
+      sig,
+    };
+
     const encoded = encodeControlMessage(msg);
     expect(decodeControlMessage(encoded)).toEqual(msg);
+
+    // Unsigned role-update must be rejected by schema validation
+    const forgedUnsigned = new TextEncoder().encode(
+      JSON.stringify({ type: 'role-update', targetGuestId: 'g-123', role: 'viewer' }),
+    );
+    expect(decodeControlMessage(forgedUnsigned)).toBeNull();
     expect(decodeControlMessage(new Uint8Array([0xff, 0xfe]))).toBeNull();
   });
 
-  it('completes end-to-end ECDH knock -> host approve (viewer) -> role update -> revoke & rekey over BroadcastChannel', async () => {
-    // Node 22 supports BroadcastChannel natively!
+  it('completes signed ECDH knock -> SAS match -> host approve -> role update -> revoke & rekey', async () => {
     const roomId = `ctrl-test-${Date.now()}`;
     const initialKey = generateRoomKeyBase64Url();
     const rotatedKey = generateRoomKeyBase64Url();
@@ -31,6 +54,7 @@ describe('AccessController protocol & Host Approval flow', () => {
     let guestGranted: { roomKeyB64: string; role: string } | null = null;
     let guestRole: string | null = null;
     let guestRevoked = false;
+    let guestSas: string | null = null;
 
     const host = new AccessController({
       roomId,
@@ -45,6 +69,7 @@ describe('AccessController protocol & Host Approval flow', () => {
         hostApproved = list;
       },
     });
+    await host.ready;
 
     const guest = new AccessController({
       roomId,
@@ -52,7 +77,11 @@ describe('AccessController protocol & Host Approval flow', () => {
       guestId: 'guest-bob',
       userName: 'GuestBob',
       userColor: '#3fb950',
+      pinnedHostFingerprint: host.getHostFingerprint(),
       enableNetwork: false,
+      onSasCodeReady: (sas) => {
+        guestSas = sas;
+      },
       onGuestGranted: (payload) => {
         guestGranted = payload;
         guestRole = payload.role;
@@ -65,15 +94,17 @@ describe('AccessController protocol & Host Approval flow', () => {
       },
     });
 
-    // 1. Guest knocks
+    // 1. Guest knocks & SAS codes match on both sides
     await guest.startKnocking('GuestBob');
     await new Promise((r) => setTimeout(r, 80));
 
     expect(hostPending).toHaveLength(1);
     expect(hostPending[0].guestId).toBe('guest-bob');
     expect(hostPending[0].name).toBe('GuestBob');
+    expect(guestSas).not.toBeNull();
+    expect(hostPending[0].sasCode).toBe(guestSas);
 
-    // 2. Host approves Guest as viewer (ECDH-wrapped roomKey)
+    // 2. Host approves Guest as viewer (ECDH+HKDF wrapped roomKey, ECDSA signed)
     const ok = await host.approveRequest('guest-bob', 'viewer', initialKey);
     expect(ok).toBe(true);
     await new Promise((r) => setTimeout(r, 80));
@@ -82,12 +113,31 @@ describe('AccessController protocol & Host Approval flow', () => {
     expect(hostApproved).toHaveLength(1);
     expect(guestGranted).toEqual({ roomKeyB64: initialKey, role: 'viewer' });
 
-    // 3. Host promotes Guest to editor
+    // 3. Duplicate knock or attacker knock for already-approved guestId MUST NOT overwrite approvedMap [C-2]
+    const attackerPair = await generateEcdhKeyPair();
+    const bc = new BroadcastChannel(`coding-pages:ctrl:${roomId}`);
+    bc.postMessage(
+      encodeControlMessage({
+        type: 'knock',
+        requestId: 'req-spoof',
+        guestId: 'guest-bob',
+        name: 'EvilSpoof',
+        color: '#ff0000',
+        guestPubJwk: attackerPair.publicJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 60));
+    expect(hostPending).toHaveLength(0);
+    expect(hostApproved[0].name).toBe('GuestBob');
+    expect(hostApproved[0].guestPubJwk.x).not.toBe(attackerPair.publicJwk.x);
+    bc.close();
+
+    // 4. Host promotes Guest to editor
     host.updateMemberRole('guest-bob', 'editor');
     await new Promise((r) => setTimeout(r, 50));
     expect(guestRole).toBe('editor');
 
-    // 4. Host revokes Guest & rotates key
+    // 5. Host revokes Guest & rotates key
     await host.revokeMemberAndRekey('guest-bob', rotatedKey);
     await new Promise((r) => setTimeout(r, 50));
     expect(hostApproved).toHaveLength(0);
@@ -97,7 +147,59 @@ describe('AccessController protocol & Host Approval flow', () => {
     host.destroy();
   });
 
-  it('delivers denial cleanly to guest when host clicks Deny', async () => {
+  it('rejects forged control messages signed by a rogue host key [C-1]', async () => {
+    const roomId = `ctrl-forged-${Date.now()}`;
+    const realHost = await generateHostSigningKeyPair();
+    const rogueHost = await generateHostSigningKeyPair();
+
+    let revoked = false;
+    let roleChanged = false;
+
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-victim',
+      userName: 'Victim',
+      userColor: '#2f81f7',
+      pinnedHostFingerprint: realHost.fingerprint,
+      enableNetwork: false,
+      onGuestRevoked: () => {
+        revoked = true;
+      },
+      onGuestRoleChanged: () => {
+        roleChanged = true;
+      },
+    });
+    await guest.ready;
+
+    // Rogue host tries to send a signed revoke & role-update
+    const bc = new BroadcastChannel(`coding-pages:ctrl:${roomId}`);
+    const forgedRevoke = {
+      type: 'revoked' as const,
+      seq: 1,
+      targetGuestId: 'guest-victim',
+    };
+    const sig = await signCanonicalString(
+      rogueHost.privateKey,
+      canonicalHostPayload(roomId, forgedRevoke),
+    );
+    bc.postMessage(
+      encodeControlMessage({
+        ...forgedRevoke,
+        hostPubJwk: rogueHost.publicJwk,
+        sig,
+      }),
+    );
+
+    await new Promise((r) => setTimeout(r, 80));
+    expect(revoked).toBe(false);
+    expect(roleChanged).toBe(false);
+
+    bc.close();
+    guest.destroy();
+  });
+
+  it('delivers signed denial cleanly to guest when host clicks Deny', async () => {
     const roomId = `ctrl-deny-${Date.now()}`;
     let denied = false;
     let pendingCount = 0;
@@ -112,6 +214,7 @@ describe('AccessController protocol & Host Approval flow', () => {
         pendingCount = list.length;
       },
     });
+    await host.ready;
 
     const guest = new AccessController({
       roomId,
@@ -119,6 +222,7 @@ describe('AccessController protocol & Host Approval flow', () => {
       guestId: 'guest-eve',
       userName: 'GuestEve',
       userColor: '#f85149',
+      pinnedHostFingerprint: host.getHostFingerprint(),
       enableNetwork: false,
       onGuestDenied: () => {
         denied = true;

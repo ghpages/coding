@@ -96,11 +96,19 @@ export function applySetDirective(
     case 'nu':
     case 'number': {
       const next = toggle ? !current.lineNumbers : true;
-      return { ok: true, patch: { lineNumbers: next }, message: next ? 'set number' : 'set nonumber' };
+      return {
+        ok: true,
+        patch: next ? { lineNumbers: true } : { lineNumbers: false, relativeLineNumbers: false },
+        message: next ? 'set number' : 'set nonumber',
+      };
     }
     case 'nonu':
     case 'nonumber':
-      return { ok: true, patch: { lineNumbers: false }, message: 'set nonumber' };
+      return {
+        ok: true,
+        patch: { lineNumbers: false, relativeLineNumbers: false },
+        message: 'set nonumber',
+      };
 
     case 'rnu':
     case 'relativenumber': {
