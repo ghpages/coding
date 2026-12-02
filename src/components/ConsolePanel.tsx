@@ -117,101 +117,49 @@ export function ConsolePanel({
         onValueChange={(v) => onTabChange(v as RightPanelTab)}
         className="flex flex-1 min-h-0 flex-col"
       >
-        {/* 40px Primer UnderlineNav bar */}
-        <div className="flex h-[40px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-2.5">
-          <TabsList aria-label="Side panel views">
-            <TabsTrigger value="output">
-              <Terminal className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>Output</span>
-              {entries.length > 0 && (
-                <Badge variant="counter" className="tabular-nums">
-                  {entries.length}
-                </Badge>
-              )}
-            </TabsTrigger>
-
-            <TabsTrigger value="history">
-              <History className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>History</span>
-              {revisions.length > 0 && (
-                <Badge variant="counter" className="tabular-nums">
-                  {revisions.length}
-                </Badge>
-              )}
-            </TabsTrigger>
-
-            <TabsTrigger value="info">
-              {accessMode === 'approval' ? (
-                <Lock className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <ShieldCheck className="h-3.5 w-3.5" strokeWidth={1.75} aria-hidden="true" />
-              )}
-              <span className="hidden lg:inline">Room &amp; Access</span>
-              <span className="lg:hidden">Access</span>
-              {pendingRequests.length > 0 && (
-                <Badge variant="attention" className="tabular-nums">
-                  {pendingRequests.length}
-                </Badge>
-              )}
-            </TabsTrigger>
-          </TabsList>
-
-          {activeTab === 'output' && (
-            <div className="flex items-center gap-1.5 shrink-0">
-              {outputMeta.runnerName && outputMeta.status !== 'idle' && (
-                <Badge variant="default" className="hidden lg:inline-flex gap-1.5 max-w-[130px]">
-                  <span
-                    className="h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: outputMeta.runnerColor ?? 'var(--accent-fg)' }}
-                    aria-hidden="true"
-                  />
-                  <span className="truncate">{outputMeta.runnerName}</span>
-                </Badge>
-              )}
-
-              {(runtimeState === 'running' ||
-                runtimeState === 'loading' ||
-                outputMeta.status === 'running') && (
-                <Badge variant="accent" className="font-mono tabular-nums">
-                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
-                  <span>
-                    {runtimeState === 'running' || runtimeState === 'loading'
-                      ? runtimeDetail || 'Running'
-                      : `${outputMeta.runnerName ?? 'Peer'} running`}
-                  </span>
-                </Badge>
-              )}
-
-              {runtimeState !== 'running' &&
-                runtimeState !== 'loading' &&
-                outputMeta.status !== 'running' &&
-                lastDurationMs !== null && (
-                  <Badge
-                    variant={lastRunOk ? 'success' : 'danger'}
-                    className="font-mono tabular-nums"
-                  >
-                    {lastRunOk ? 'OK' : 'ERR'} · {lastDurationMs}ms
+        {/* 40px Primer UnderlineNav bar (desktop & tablet; mobile uses the top Code/Output/History/Access switcher) */}
+        <div className="hidden sm:flex h-[40px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-2.5 overflow-hidden">
+          <div className="min-w-0 flex-1 overflow-x-auto no-scrollbar">
+            <TabsList aria-label="Side panel views">
+              <TabsTrigger value="output">
+                <Terminal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>Output</span>
+                {entries.length > 0 && (
+                  <Badge variant="counter" className="tabular-nums">
+                    {entries.length}
                   </Badge>
                 )}
+              </TabsTrigger>
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Badge
-                    variant={
-                      LANGUAGE_META[language].locality === 'external' ? 'attention' : 'default'
-                    }
-                    className="hidden sm:inline-flex font-mono cursor-default"
-                  >
-                    {LANGUAGE_META[language].localityLabel}
+              <TabsTrigger value="history">
+                <History className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>History</span>
+                {revisions.length > 0 && (
+                  <Badge variant="counter" className="tabular-nums">
+                    {revisions.length}
                   </Badge>
-                </TooltipTrigger>
-                <TooltipContent className="max-w-[280px] leading-snug">
-                  <strong className="font-semibold">{LANGUAGE_META[language].runtimeLabel}</strong>
-                  {' — '}
-                  {LANGUAGE_META[language].privacySummary}
-                </TooltipContent>
-              </Tooltip>
+                )}
+              </TabsTrigger>
 
+              <TabsTrigger value="info">
+                {accessMode === 'approval' ? (
+                  <Lock className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                <span className="hidden @[440px]:inline">Room &amp; Access</span>
+                <span className="@[440px]:hidden">Access</span>
+                {pendingRequests.length > 0 && (
+                  <Badge variant="attention" className="tabular-nums">
+                    {pendingRequests.length}
+                  </Badge>
+                )}
+              </TabsTrigger>
+            </TabsList>
+          </div>
+
+          {activeTab === 'output' && (
+            <div className="flex items-center gap-1 shrink-0">
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
@@ -252,6 +200,90 @@ export function ConsolePanel({
         </div>
 
         <TabsContent value="output" className="flex flex-col min-h-0">
+          {/* Wrap-safe Output telemetry & locality bar (never overflows narrow panes or mobile) */}
+          <div className="flex flex-wrap shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-default)] px-3 py-1.5">
+            <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge
+                    variant={
+                      LANGUAGE_META[language].locality === 'external' ? 'attention' : 'default'
+                    }
+                    className="font-mono cursor-default"
+                  >
+                    {LANGUAGE_META[language].localityLabel}
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-[280px] leading-snug">
+                  <strong className="font-semibold">{LANGUAGE_META[language].runtimeLabel}</strong>
+                  {' — '}
+                  {LANGUAGE_META[language].privacySummary}
+                </TooltipContent>
+              </Tooltip>
+
+              {outputMeta.runnerName && outputMeta.status !== 'idle' && (
+                <Badge variant="default" className="inline-flex gap-1.5 max-w-[140px]">
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: outputMeta.runnerColor ?? 'var(--accent-fg)' }}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">{outputMeta.runnerName}</span>
+                </Badge>
+              )}
+
+              {(runtimeState === 'running' ||
+                runtimeState === 'loading' ||
+                outputMeta.status === 'running') && (
+                <Badge variant="accent" className="font-mono tabular-nums">
+                  <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                  <span>
+                    {runtimeState === 'running' || runtimeState === 'loading'
+                      ? runtimeDetail || 'Running'
+                      : `${outputMeta.runnerName ?? 'Peer'} running`}
+                  </span>
+                </Badge>
+              )}
+
+              {runtimeState !== 'running' &&
+                runtimeState !== 'loading' &&
+                outputMeta.status !== 'running' &&
+                lastDurationMs !== null && (
+                  <Badge
+                    variant={lastRunOk ? 'success' : 'danger'}
+                    className="font-mono tabular-nums"
+                  >
+                    {lastRunOk ? 'OK' : 'ERR'} · {lastDurationMs}ms
+                  </Badge>
+                )}
+            </div>
+
+            {/* Mobile-only Output actions (desktop shows these in the 40px header) */}
+            <div className="flex sm:hidden items-center gap-1 shrink-0">
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={() => void handleCopy()}
+                aria-label="Copy console output"
+                aria-disabled={entries.length === 0 ? 'true' : undefined}
+              >
+                {copied ? (
+                  <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )}
+              </Button>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onClear}
+                aria-label="Clear console output"
+              >
+                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </div>
+          </div>
+
           <OutputTab entries={entries} language={language} />
         </TabsContent>
 

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle } from 'lucide-react';
+import {
+  AlertTriangle,
+  Code2,
+  History,
+  Lock,
+  ShieldCheck,
+  Terminal,
+} from 'lucide-react';
 import { ApprovalActions } from '@/components/ApprovalActions';
 import { CodeEditor } from '@/components/CodeEditor';
 import { ConsolePanel } from '@/components/ConsolePanel';
@@ -30,6 +37,7 @@ export function App() {
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, col: 1 });
   const [statusMessage, setStatusMessage] = useState('');
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('output');
+  const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
 
   const statusTimerRef = useRef<number | null>(null);
   const showStatus = useCallback((msg: string) => {
@@ -75,6 +83,26 @@ export function App() {
     showStatus,
   });
 
+  const handleRun = useCallback(() => {
+    runtime.handleRun();
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      setMobilePane('side');
+    }
+  }, [runtime]);
+
+  const handleToggleInfoTab = useCallback(() => {
+    if (typeof window !== 'undefined' && window.innerWidth < 640) {
+      if (mobilePane === 'side' && activeRightTab === 'info') {
+        setMobilePane('code');
+      } else {
+        setActiveRightTab('info');
+        setMobilePane('side');
+      }
+      return;
+    }
+    setActiveRightTab((prev) => (prev === 'info' ? 'output' : 'info'));
+  }, [activeRightTab, mobilePane]);
+
   const handleChangeLanguage = useCallback(
     (nextLang: Parameters<typeof room.handleChangeLanguage>[0]) => {
       room.handleChangeLanguage(nextLang);
@@ -86,21 +114,26 @@ export function App() {
 
   useEffect(() => {
     return registerVimCommands({
-      onRun: runtime.handleRun,
+      onRun: handleRun,
       onClear: runtime.handleClear,
       onChangeLanguage: handleChangeLanguage,
       onShareSnapshot: () => {
         void room.handleCopySnapshotLink();
       },
-      onOpenHelp: () => setActiveRightTab('info'),
+      onOpenHelp: () => {
+        setActiveRightTab('info');
+        if (typeof window !== 'undefined' && window.innerWidth < 640) {
+          setMobilePane('side');
+        }
+      },
       onUpdateSettings: setSettings,
       onStatusMessage: showStatus,
     });
   }, [
     handleChangeLanguage,
+    handleRun,
     room.handleCopySnapshotLink,
     runtime.handleClear,
-    runtime.handleRun,
     showStatus,
   ]);
 
@@ -126,7 +159,7 @@ export function App() {
           isLockedOut={isLockedOut}
           activeRightTab={activeRightTab}
           onChangeLanguage={handleChangeLanguage}
-          onRun={runtime.handleRun}
+          onRun={handleRun}
           onStop={runtime.handleStop}
           onCopyRoomLink={room.handleCopyRoomLink}
           onCopySnapshotLink={room.handleCopySnapshotLink}
@@ -141,9 +174,7 @@ export function App() {
               theme: prev.theme === 'dark' ? 'light' : 'dark',
             }))
           }
-          onToggleInfoTab={() =>
-            setActiveRightTab((prev) => (prev === 'info' ? 'output' : 'info'))
-          }
+          onToggleInfoTab={handleToggleInfoTab}
         />
 
         {/* Host inline approval banner when a guest knocks */}
@@ -240,29 +271,107 @@ export function App() {
             onCreateNewRoom={room.handleNewRoom}
           />
         ) : (
-          <main
-            className="workspace-split"
-            ref={workspaceRef}
-            style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
-          >
-            <section className="workspace-editor-pane" aria-label="Code editor pane">
-              {room.session && (
-                <CodeEditor
-                  session={room.session}
-                  language={room.language}
-                  settings={settings}
-                  drawings={room.drawings}
-                  userName={localUser.name}
-                  userColor={localUser.color}
-                  readOnly={room.role === 'viewer'}
-                  onRun={runtime.handleRun}
-                  onClear={runtime.handleClear}
-                  onCopyCode={room.handleCopyCode}
-                  onVimModeChange={setVimMode}
-                  onCursorChange={setCursor}
-                />
-              )}
-            </section>
+          <>
+            {/* Mobile-only unified Primer UnderlineNav switcher (gives 100% height to active pane on phones) */}
+            <nav
+              aria-label="Mobile workspace view"
+              className="flex sm:hidden h-[40px] shrink-0 items-center border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-1.5 overflow-x-auto no-scrollbar"
+            >
+              {(
+                [
+                  {
+                    id: 'code' as const,
+                    label: 'Code',
+                    icon: Code2,
+                    count: room.drawings.length,
+                    attention: false,
+                  },
+                  {
+                    id: 'output' as const,
+                    label: 'Output',
+                    icon: Terminal,
+                    count: room.entries.length,
+                    attention: false,
+                  },
+                  {
+                    id: 'history' as const,
+                    label: 'History',
+                    icon: History,
+                    count: room.revisions.length,
+                    attention: false,
+                  },
+                  {
+                    id: 'info' as const,
+                    label: 'Access',
+                    icon: room.accessMode === 'approval' ? Lock : ShieldCheck,
+                    count: room.pendingRequests.length,
+                    attention: room.pendingRequests.length > 0,
+                  },
+                ]
+              ).map((tab) => {
+                const Icon = tab.icon;
+                const isActive =
+                  tab.id === 'code'
+                    ? mobilePane === 'code'
+                    : mobilePane === 'side' && activeRightTab === tab.id;
+                return (
+                  <button
+                    key={tab.id}
+                    type="button"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => {
+                      if (tab.id === 'code') {
+                        setMobilePane('code');
+                      } else {
+                        setActiveRightTab(tab.id);
+                        setMobilePane('side');
+                      }
+                    }}
+                    className={`relative flex-1 inline-flex h-[40px] items-center justify-center gap-1.5 px-2 text-[12.5px] whitespace-nowrap cursor-pointer select-none transition-colors ${
+                      isActive
+                        ? 'font-semibold text-[var(--fg-default)] after:absolute after:inset-x-2 after:bottom-0 after:h-[2px] after:rounded-full after:bg-[var(--underline-active)]'
+                        : 'font-medium text-[var(--fg-muted)]'
+                    }`}
+                  >
+                    <Icon className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                    <span>{tab.label}</span>
+                    {tab.count > 0 && (
+                      <Badge
+                        variant={tab.attention ? 'attention' : 'counter'}
+                        className="tabular-nums"
+                      >
+                        {tab.count}
+                      </Badge>
+                    )}
+                  </button>
+                );
+              })}
+            </nav>
+
+            <main
+              className="workspace-split"
+              data-mobile-pane={mobilePane}
+              ref={workspaceRef}
+              style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
+            >
+              <section className="workspace-editor-pane" aria-label="Code editor pane">
+                {room.session && (
+                  <CodeEditor
+                    session={room.session}
+                    language={room.language}
+                    settings={settings}
+                    drawings={room.drawings}
+                    userName={localUser.name}
+                    userColor={localUser.color}
+                    readOnly={room.role === 'viewer'}
+                    onRun={handleRun}
+                    onClear={runtime.handleClear}
+                    onCopyCode={room.handleCopyCode}
+                    onVimModeChange={setVimMode}
+                    onCursorChange={setCursor}
+                  />
+                )}
+              </section>
 
             <div
               className="workspace-divider"
@@ -315,6 +424,7 @@ export function App() {
               onRestoreRevision={room.handleRestoreRevision}
             />
           </main>
+          </>
         )}
 
         <StatusBar

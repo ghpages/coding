@@ -612,16 +612,16 @@ export function CodeEditor({
           <span className="font-mono font-semibold text-[var(--fg-default)] truncate">
             {LANGUAGE_META[language].filename}
           </span>
-          <span className="text-[var(--fg-subtle)]" aria-hidden="true">
+          <span className="hidden @[360px]:inline text-[var(--fg-subtle)]" aria-hidden="true">
             ·
           </span>
-          <span className="text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
+          <span className="hidden @[360px]:inline text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
             {lineCount} {lineCount === 1 ? 'line' : 'lines'}
           </span>
-          <span className="hidden sm:inline text-[var(--fg-subtle)]" aria-hidden="true">
+          <span className="hidden @[460px]:inline text-[var(--fg-subtle)]" aria-hidden="true">
             ·
           </span>
-          <span className="hidden sm:inline text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
+          <span className="hidden @[460px]:inline text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
             {formattedSize}
           </span>
           {readOnly && (

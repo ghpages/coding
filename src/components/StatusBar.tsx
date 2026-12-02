@@ -65,10 +65,10 @@ export function StatusBar({
             : 'Local only';
 
   return (
-    <footer className="flex h-[28px] shrink-0 items-center justify-between gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-3 font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums">
-      <div className="flex items-center gap-2.5 min-w-0">
+    <footer className="flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-2.5 sm:pr-3 pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden">
+      <div className="flex items-center gap-2 min-w-0">
         <span
-          className={`vim-badge inline-flex h-[28px] min-w-[78px] items-center justify-center px-2.5 text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
+          className={`vim-badge inline-flex h-[28px] min-w-[66px] sm:min-w-[78px] shrink-0 items-center justify-center px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
         >
           {vimMode === 'OFF' ? 'STANDARD' : vimMode}
         </span>

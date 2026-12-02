@@ -115,26 +115,26 @@ export function HeaderToolbar({
           : 'bg-[var(--accent-fg)]';
 
   return (
-    <header className="flex flex-wrap sm:flex-nowrap sm:h-[48px] shrink-0 items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-3 py-2 sm:py-0">
+    <header className="flex flex-wrap md:flex-nowrap md:h-[48px] shrink-0 items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-2.5 sm:px-3 py-1.5 md:py-0">
       {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room-id) + peers */}
-      <div className="flex items-center gap-2 min-w-0 shrink-0">
-        <div className="flex items-center gap-1.5 text-[13.5px]">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial overflow-hidden">
+        <div className="flex items-center gap-1.5 text-[13.5px] shrink-0">
           <span
             className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] text-[var(--fg-default)]"
             aria-hidden="true"
           >
             <Code2 className="h-3.5 w-3.5" strokeWidth={2} />
           </span>
-          <span className="font-semibold tracking-[-0.015em] text-[var(--fg-default)]">
+          <span className="hidden xs:inline sm:inline font-semibold tracking-[-0.015em] text-[var(--fg-default)]">
             coding-pages
           </span>
-          <span className="text-[var(--fg-subtle)] font-normal select-none" aria-hidden="true">
+          <span className="hidden xs:inline sm:inline text-[var(--fg-subtle)] font-normal select-none" aria-hidden="true">
             /
           </span>
         </div>
 
         <div
-          className="inline-flex items-center gap-1"
+          className="inline-flex items-center gap-1 min-w-0"
           role="group"
           aria-label="Collaboration room"
         >
@@ -145,17 +145,17 @@ export function HeaderToolbar({
                 size="sm"
                 onClick={() => void handleCopyRoom()}
                 aria-label={`Copy room link for ${roomId}`}
-                className="font-mono text-[12px] gap-1.5 px-2"
+                className="font-mono text-[12px] gap-1.5 px-2 min-w-0"
               >
                 <span
                   className={`h-[7px] w-[7px] rounded-full shrink-0 ${syncDotClass}`}
                   aria-hidden="true"
                 />
-                <span className="max-w-[116px] sm:max-w-[148px] truncate">{roomId}</span>
+                <span className="max-w-[128px] sm:max-w-[148px] truncate">{roomId}</span>
                 {roomCopied ? (
-                  <Check className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
+                  <Check className="h-3 w-3 shrink-0 text-[var(--success-fg)]" aria-hidden="true" />
                 ) : (
-                  <Copy className="h-3 w-3 text-[var(--fg-muted)]" aria-hidden="true" />
+                  <Copy className="h-3 w-3 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
                 )}
               </Button>
             </TooltipTrigger>
@@ -181,13 +181,24 @@ export function HeaderToolbar({
           </Tooltip>
         </div>
 
-        {/* Peer presence pills */}
+        {/* Compact peer count pill on mobile/tablet (< xl) when collaborators are present */}
+        {!isLockedOut && peers.length > 1 && (
+          <Badge
+            variant="default"
+            className="xl:hidden shrink-0 gap-1 font-mono text-[11px] tabular-nums"
+          >
+            <span className="h-1.5 w-1.5 rounded-full bg-[var(--success-fg)]" aria-hidden="true" />
+            <span>{peers.length}</span>
+          </Badge>
+        )}
+
+        {/* Peer presence pills on wide desktop */}
         {!isLockedOut && (
           <div
-            className="hidden md:flex items-center gap-1.5 pl-1"
+            className="hidden xl:flex items-center gap-1.5 pl-1 min-w-0 overflow-hidden"
             aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
           >
-            {peers.slice(0, 4).map((peer) =>
+            {peers.slice(0, 3).map((peer) =>
               peer.isSelf && editingName ? (
                 <Input
                   key={peer.clientId}
@@ -218,7 +229,7 @@ export function HeaderToolbar({
                   }}
                   title={peer.isSelf ? `${peer.name} (you — click to rename)` : peer.name}
                   aria-label={peer.isSelf ? `Rename yourself (${peer.name})` : peer.name}
-                  className={`inline-flex h-[24px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
+                  className={`inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
                     peer.isSelf
                       ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'
                       : 'cursor-default'
@@ -229,13 +240,13 @@ export function HeaderToolbar({
                     style={{ backgroundColor: peer.color }}
                     aria-hidden="true"
                   />
-                  <span className="max-w-[92px] truncate">{peer.name}</span>
+                  <span className="max-w-[84px] truncate">{peer.name}</span>
                 </button>
               ),
             )}
-            {peers.length > 4 && (
-              <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums">
-                +{peers.length - 4}
+            {peers.length > 3 && (
+              <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums shrink-0">
+                +{peers.length - 3}
               </span>
             )}
           </div>
@@ -244,12 +255,12 @@ export function HeaderToolbar({
 
       {/* Right: Runtime select, Run, Snapshot, Vim, Theme, Room & Access */}
       <div
-        className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 shrink-0"
+        className="flex w-full md:w-auto items-center justify-between md:justify-end gap-1 sm:gap-1.5 shrink-0"
         role="toolbar"
         aria-label="Editor and runtime controls"
       >
         {!isLockedOut && (
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1 sm:gap-1.5">
             <Select
               value={language}
               onValueChange={(value) => onChangeLanguage(value as Language)}
@@ -257,9 +268,9 @@ export function HeaderToolbar({
             >
               <SelectTrigger
                 aria-label="Select programming language"
-                className="w-[114px] sm:w-[122px] text-[12.5px]"
+                className="w-[108px] sm:w-[116px] text-[12.5px] whitespace-nowrap"
               >
-                <SelectValue />
+                <SelectValue>{LANGUAGE_META[language].label}</SelectValue>
               </SelectTrigger>
               <SelectContent align="end" className="min-w-[216px]">
                 {(Object.keys(LANGUAGE_META) as Language[]).map((key) => {
@@ -303,17 +314,19 @@ export function HeaderToolbar({
           </div>
         )}
 
-        {!isLockedOut && <Separator orientation="vertical" className="hidden sm:block mx-1" />}
+        {!isLockedOut && <Separator orientation="vertical" className="hidden md:block mx-0.5" />}
 
-        <div className="flex items-center gap-1.5" role="group" aria-label="Workspace actions">
+        <div className="flex items-center gap-1 sm:gap-1.5" role="group" aria-label="Workspace actions">
           {!isLockedOut && (
             <>
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="default"
+                    size="sm"
                     onClick={() => void handleCopySnapshot()}
                     aria-label="Copy offline snapshot link"
+                    className="px-2"
                   >
                     {snapCopied ? (
                       <Check
@@ -323,7 +336,7 @@ export function HeaderToolbar({
                     ) : (
                       <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
                     )}
-                    <span className="hidden sm:inline">
+                    <span className="hidden lg:inline">
                       {snapCopied ? 'Copied' : 'Snapshot'}
                     </span>
                   </Button>
@@ -335,10 +348,12 @@ export function HeaderToolbar({
                 <TooltipTrigger asChild>
                   <Button
                     variant="toggle"
+                    size="sm"
                     aria-pressed={settings.vimEnabled}
                     onClick={onToggleVim}
+                    className="px-2"
                   >
-                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <Terminal className="hidden sm:inline h-3.5 w-3.5" aria-hidden="true" />
                     <span>Vim</span>
                   </Button>
                 </TooltipTrigger>
@@ -387,6 +402,7 @@ export function HeaderToolbar({
               <TooltipTrigger asChild>
                 <Button
                   variant="toggle"
+                  size="sm"
                   aria-pressed={activeRightTab === 'info'}
                   onClick={onToggleInfoTab}
                   aria-label="Privacy, room access, and sessions"
