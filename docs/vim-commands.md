@@ -1,0 +1,38 @@
+# Vim Commands & Shortcuts
+
+`coding-pages` ships with `@replit/codemirror-vim` enabled by default so you can navigate, edit, run, configure, and share without leaving the keyboard.
+
+## Global Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl + Enter` / `⌘ + Enter` | Run current buffer (works in Normal, Insert, and Visual modes) |
+| `Ctrl + K` / `⌘ + K` | Clear console output |
+
+## Custom Ex Commands
+
+Press `:` in Vim `NORMAL` mode to open the command bar at the bottom of the editor.
+
+| Command | Alias | Action |
+| --- | --- | --- |
+| `:write` | `:w` | Run current buffer |
+| `:run` | `:run` | Run current buffer |
+| `:clear` | `:cl` | Clear console output |
+| `:lang <name>` | `:lang` | Switch runtime language (`js`, `ts`, `py`, `kt`, `dart`); synced across room peers |
+| `:share` | `:share` | Copy compressed offline snapshot URL (`#s=...`) to clipboard |
+| `:help` | `:h` | Open the inline **Shortcuts & Room** tab |
+
+## Supported `:set` Options
+
+You can pass one or more options to `:set` (or `:se`), including `!` to toggle boolean options:
+
+| Option | Effect |
+| --- | --- |
+| `:set nu` / `:set nonu` / `:set nu!` | Show, hide, or toggle line numbers |
+| `:set rnu` / `:set nornu` / `:set rnu!` | Enable, disable, or toggle relative line numbers |
+| `:set wrap` / `:set nowrap` / `:set wrap!` | Enable, disable, or toggle soft line wrapping |
+| `:set ts=4` (or `tabstop`, `sw`, `shiftwidth`) | Set indentation width (`1`–`8` spaces) |
+| `:set vim` / `:set novim` / `:set vim!` | Enable, disable, or toggle Vim keybindings |
+| `:set bg=dark` / `:set bg=light` (or `theme=`) | Switch between GitHub Primer Dark and Primer Light |
+| `:set ft=kt` (or `lang=`, `filetype=`) | Switch runtime language (`js`, `ts`, `py`, `kt`, `dart`) |
+| `:set` (no arguments) | Show current editor option values in the status bar |

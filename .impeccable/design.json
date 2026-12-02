@@ -1,0 +1,795 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-02T07:09:30Z",
+  "title": "Design System: coding-pages",
+  "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Primer Execution Green",
+        "canonical": "#238636",
+        "tonalRamp": [
+          "oklch(22% 0.06 148)",
+          "oklch(32% 0.09 148)",
+          "oklch(44% 0.13 148)",
+          "oklch(54% 0.14 148)",
+          "oklch(64% 0.13 148)",
+          "oklch(75% 0.10 148)",
+          "oklch(86% 0.06 148)",
+          "oklch(95% 0.03 148)"
+        ]
+      },
+      "primary-hover": {
+        "role": "primary",
+        "displayName": "Primer Execution Green Hover",
+        "canonical": "#2ea043",
+        "tonalRamp": [
+          "oklch(22% 0.07 148)",
+          "oklch(34% 0.11 148)",
+          "oklch(48% 0.14 148)",
+          "oklch(60% 0.15 148)",
+          "oklch(70% 0.14 148)",
+          "oklch(80% 0.10 148)",
+          "oklch(89% 0.06 148)",
+          "oklch(96% 0.03 148)"
+        ]
+      },
+      "success-fg": {
+        "role": "primary",
+        "displayName": "Success Foreground",
+        "canonical": "#3fb950",
+        "tonalRamp": [
+          "oklch(24% 0.07 146)",
+          "oklch(36% 0.11 146)",
+          "oklch(50% 0.15 146)",
+          "oklch(62% 0.16 146)",
+          "oklch(70% 0.16 146)",
+          "oklch(80% 0.11 146)",
+          "oklch(89% 0.06 146)",
+          "oklch(96% 0.03 146)"
+        ]
+      },
+      "success-subtle": {
+        "role": "primary",
+        "displayName": "Success Subtle Wash",
+        "canonical": "rgba(46, 160, 67, 0.15)",
+        "tonalRamp": [
+          "oklch(20% 0.04 148)",
+          "oklch(30% 0.05 148)",
+          "oklch(42% 0.06 148)",
+          "oklch(54% 0.06 148)",
+          "oklch(66% 0.05 148)",
+          "oklch(78% 0.04 148)",
+          "oklch(88% 0.03 148)",
+          "oklch(96% 0.02 148)"
+        ]
+      },
+      "accent-fg": {
+        "role": "secondary",
+        "displayName": "Primer Focus Blue Foreground",
+        "canonical": "#4493f8",
+        "tonalRamp": [
+          "oklch(22% 0.08 255)",
+          "oklch(34% 0.13 255)",
+          "oklch(46% 0.17 255)",
+          "oklch(58% 0.18 255)",
+          "oklch(66% 0.17 255)",
+          "oklch(76% 0.12 255)",
+          "oklch(86% 0.07 255)",
+          "oklch(95% 0.03 255)"
+        ]
+      },
+      "accent-emphasis": {
+        "role": "secondary",
+        "displayName": "Primer Accent Blue Emphasis",
+        "canonical": "#1f6feb",
+        "tonalRamp": [
+          "oklch(22% 0.09 258)",
+          "oklch(34% 0.15 258)",
+          "oklch(46% 0.19 258)",
+          "oklch(56% 0.20 258)",
+          "oklch(66% 0.16 258)",
+          "oklch(76% 0.11 258)",
+          "oklch(87% 0.06 258)",
+          "oklch(95% 0.03 258)"
+        ]
+      },
+      "accent-subtle": {
+        "role": "secondary",
+        "displayName": "Accent Subtle Wash",
+        "canonical": "rgba(56, 139, 253, 0.14)",
+        "tonalRamp": [
+          "oklch(20% 0.04 256)",
+          "oklch(30% 0.05 256)",
+          "oklch(42% 0.06 256)",
+          "oklch(54% 0.06 256)",
+          "oklch(66% 0.05 256)",
+          "oklch(78% 0.04 256)",
+          "oklch(88% 0.03 256)",
+          "oklch(96% 0.02 256)"
+        ]
+      },
+      "underline-active": {
+        "role": "tertiary",
+        "displayName": "Primer Coral Underline",
+        "canonical": "#f78166",
+        "tonalRamp": [
+          "oklch(24% 0.08 32)",
+          "oklch(36% 0.12 32)",
+          "oklch(48% 0.16 32)",
+          "oklch(60% 0.17 32)",
+          "oklch(71% 0.16 32)",
+          "oklch(80% 0.11 32)",
+          "oklch(89% 0.06 32)",
+          "oklch(96% 0.03 32)"
+        ]
+      },
+      "attention-fg": {
+        "role": "tertiary",
+        "displayName": "Attention Amber",
+        "canonical": "#d29922",
+        "tonalRamp": [
+          "oklch(24% 0.06 82)",
+          "oklch(36% 0.09 82)",
+          "oklch(48% 0.12 82)",
+          "oklch(60% 0.13 82)",
+          "oklch(72% 0.14 82)",
+          "oklch(82% 0.11 82)",
+          "oklch(90% 0.07 82)",
+          "oklch(97% 0.03 82)"
+        ]
+      },
+      "attention-subtle": {
+        "role": "tertiary",
+        "displayName": "Attention Subtle Wash",
+        "canonical": "rgba(187, 128, 9, 0.15)",
+        "tonalRamp": [
+          "oklch(20% 0.03 82)",
+          "oklch(32% 0.04 82)",
+          "oklch(44% 0.05 82)",
+          "oklch(56% 0.05 82)",
+          "oklch(68% 0.05 82)",
+          "oklch(80% 0.04 82)",
+          "oklch(90% 0.03 82)",
+          "oklch(97% 0.02 82)"
+        ]
+      },
+      "danger-emphasis": {
+        "role": "tertiary",
+        "displayName": "Danger Crimson Emphasis",
+        "canonical": "#da3633",
+        "tonalRamp": [
+          "oklch(22% 0.08 25)",
+          "oklch(34% 0.14 25)",
+          "oklch(46% 0.18 25)",
+          "oklch(57% 0.20 25)",
+          "oklch(67% 0.17 25)",
+          "oklch(77% 0.12 25)",
+          "oklch(87% 0.06 25)",
+          "oklch(96% 0.03 25)"
+        ]
+      },
+      "danger-hover": {
+        "role": "tertiary",
+        "displayName": "Danger Crimson Hover",
+        "canonical": "#b62324",
+        "tonalRamp": [
+          "oklch(20% 0.08 24)",
+          "oklch(31% 0.14 24)",
+          "oklch(43% 0.18 24)",
+          "oklch(52% 0.19 24)",
+          "oklch(63% 0.16 24)",
+          "oklch(74% 0.11 24)",
+          "oklch(86% 0.06 24)",
+          "oklch(95% 0.03 24)"
+        ]
+      },
+      "danger-fg": {
+        "role": "tertiary",
+        "displayName": "Danger Foreground",
+        "canonical": "#f85149",
+        "tonalRamp": [
+          "oklch(24% 0.08 26)",
+          "oklch(36% 0.14 26)",
+          "oklch(48% 0.18 26)",
+          "oklch(60% 0.20 26)",
+          "oklch(66% 0.21 26)",
+          "oklch(77% 0.14 26)",
+          "oklch(88% 0.07 26)",
+          "oklch(96% 0.03 26)"
+        ]
+      },
+      "danger-subtle": {
+        "role": "tertiary",
+        "displayName": "Danger Subtle Wash",
+        "canonical": "rgba(248, 81, 73, 0.15)",
+        "tonalRamp": [
+          "oklch(20% 0.04 26)",
+          "oklch(30% 0.05 26)",
+          "oklch(42% 0.06 26)",
+          "oklch(54% 0.06 26)",
+          "oklch(66% 0.05 26)",
+          "oklch(78% 0.04 26)",
+          "oklch(89% 0.03 26)",
+          "oklch(96% 0.02 26)"
+        ]
+      },
+      "done-emphasis": {
+        "role": "tertiary",
+        "displayName": "Done Purple Emphasis",
+        "canonical": "#8957e5",
+        "tonalRamp": [
+          "oklch(22% 0.09 294)",
+          "oklch(34% 0.14 294)",
+          "oklch(46% 0.18 294)",
+          "oklch(56% 0.19 294)",
+          "oklch(66% 0.16 294)",
+          "oklch(76% 0.12 294)",
+          "oklch(87% 0.06 294)",
+          "oklch(96% 0.03 294)"
+        ]
+      },
+      "done-fg": {
+        "role": "tertiary",
+        "displayName": "Done Purple Foreground",
+        "canonical": "#a371f7",
+        "tonalRamp": [
+          "oklch(24% 0.09 296)",
+          "oklch(36% 0.14 296)",
+          "oklch(48% 0.18 296)",
+          "oklch(59% 0.19 296)",
+          "oklch(67% 0.18 296)",
+          "oklch(78% 0.13 296)",
+          "oklch(88% 0.07 296)",
+          "oklch(96% 0.03 296)"
+        ]
+      },
+      "canvas-inset": {
+        "role": "neutral",
+        "displayName": "Inset Header Canvas (Dark)",
+        "canonical": "#010409",
+        "tonalRamp": [
+          "oklch(10% 0.012 255)",
+          "oklch(18% 0.015 255)",
+          "oklch(26% 0.016 255)",
+          "oklch(38% 0.015 255)",
+          "oklch(52% 0.014 255)",
+          "oklch(68% 0.012 255)",
+          "oklch(84% 0.008 255)",
+          "oklch(95% 0.005 255)"
+        ]
+      },
+      "canvas-default": {
+        "role": "neutral",
+        "displayName": "Default Editor Canvas (Dark)",
+        "canonical": "#0d1117",
+        "tonalRamp": [
+          "oklch(14% 0.015 255)",
+          "oklch(20% 0.016 255)",
+          "oklch(28% 0.017 255)",
+          "oklch(40% 0.016 255)",
+          "oklch(54% 0.014 255)",
+          "oklch(70% 0.012 255)",
+          "oklch(85% 0.008 255)",
+          "oklch(96% 0.004 255)"
+        ]
+      },
+      "canvas-subtle": {
+        "role": "neutral",
+        "displayName": "Subtle Chrome Surface (Dark)",
+        "canonical": "#161b22",
+        "tonalRamp": [
+          "oklch(16% 0.015 254)",
+          "oklch(22% 0.016 254)",
+          "oklch(30% 0.016 254)",
+          "oklch(42% 0.015 254)",
+          "oklch(56% 0.013 254)",
+          "oklch(71% 0.011 254)",
+          "oklch(86% 0.008 254)",
+          "oklch(96% 0.004 254)"
+        ]
+      },
+      "control-bg": {
+        "role": "neutral",
+        "displayName": "Control Surface (Dark)",
+        "canonical": "#21262d",
+        "tonalRamp": [
+          "oklch(18% 0.014 254)",
+          "oklch(26% 0.015 254)",
+          "oklch(34% 0.015 254)",
+          "oklch(46% 0.014 254)",
+          "oklch(58% 0.013 254)",
+          "oklch(72% 0.010 254)",
+          "oklch(86% 0.007 254)",
+          "oklch(96% 0.004 254)"
+        ]
+      },
+      "control-bg-active": {
+        "role": "neutral",
+        "displayName": "Control Active Surface (Dark)",
+        "canonical": "#282e33",
+        "tonalRamp": [
+          "oklch(20% 0.012 248)",
+          "oklch(29% 0.013 248)",
+          "oklch(38% 0.013 248)",
+          "oklch(49% 0.012 248)",
+          "oklch(61% 0.011 248)",
+          "oklch(74% 0.009 248)",
+          "oklch(87% 0.006 248)",
+          "oklch(96% 0.003 248)"
+        ]
+      },
+      "border-default": {
+        "role": "neutral",
+        "displayName": "Hairline Border & Control Hover (Dark)",
+        "canonical": "#30363d",
+        "tonalRamp": [
+          "oklch(21% 0.013 252)",
+          "oklch(32% 0.014 252)",
+          "oklch(42% 0.014 252)",
+          "oklch(52% 0.013 252)",
+          "oklch(64% 0.011 252)",
+          "oklch(76% 0.009 252)",
+          "oklch(88% 0.006 252)",
+          "oklch(96% 0.003 252)"
+        ]
+      },
+      "fg-subtle": {
+        "role": "neutral",
+        "displayName": "Subtle Ink (Dark)",
+        "canonical": "#7d8590",
+        "tonalRamp": [
+          "oklch(22% 0.014 254)",
+          "oklch(34% 0.016 254)",
+          "oklch(46% 0.017 254)",
+          "oklch(61% 0.018 254)",
+          "oklch(72% 0.015 254)",
+          "oklch(82% 0.011 254)",
+          "oklch(90% 0.007 254)",
+          "oklch(96% 0.004 254)"
+        ]
+      },
+      "fg-muted": {
+        "role": "neutral",
+        "displayName": "Muted Ink (Dark)",
+        "canonical": "#8d96a0",
+        "tonalRamp": [
+          "oklch(22% 0.013 252)",
+          "oklch(35% 0.015 252)",
+          "oklch(48% 0.016 252)",
+          "oklch(67% 0.016 252)",
+          "oklch(76% 0.013 252)",
+          "oklch(85% 0.010 252)",
+          "oklch(92% 0.006 252)",
+          "oklch(97% 0.003 252)"
+        ]
+      },
+      "fg-default": {
+        "role": "neutral",
+        "displayName": "Primary Ink (Dark)",
+        "canonical": "#e6edf3",
+        "tonalRamp": [
+          "oklch(20% 0.010 245)",
+          "oklch(32% 0.011 245)",
+          "oklch(46% 0.012 245)",
+          "oklch(60% 0.012 245)",
+          "oklch(74% 0.011 245)",
+          "oklch(86% 0.010 245)",
+          "oklch(94% 0.009 245)",
+          "oklch(98% 0.004 245)"
+        ]
+      },
+      "fg-on-emphasis": {
+        "role": "neutral",
+        "displayName": "Ink On Emphasis",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(18% 0 0)",
+          "oklch(32% 0 0)",
+          "oklch(46% 0 0)",
+          "oklch(60% 0 0)",
+          "oklch(74% 0 0)",
+          "oklch(86% 0 0)",
+          "oklch(94% 0 0)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "primary-light": {
+        "role": "primary",
+        "displayName": "Primer Execution Green (Light)",
+        "canonical": "#1f883d",
+        "tonalRamp": [
+          "oklch(22% 0.06 147)",
+          "oklch(34% 0.10 147)",
+          "oklch(46% 0.14 147)",
+          "oklch(55% 0.15 147)",
+          "oklch(66% 0.13 147)",
+          "oklch(77% 0.09 147)",
+          "oklch(88% 0.05 147)",
+          "oklch(96% 0.02 147)"
+        ]
+      },
+      "accent-light": {
+        "role": "secondary",
+        "displayName": "Primer Focus Blue (Light)",
+        "canonical": "#0969da",
+        "tonalRamp": [
+          "oklch(22% 0.09 257)",
+          "oklch(34% 0.14 257)",
+          "oklch(46% 0.18 257)",
+          "oklch(54% 0.19 257)",
+          "oklch(66% 0.15 257)",
+          "oklch(78% 0.10 257)",
+          "oklch(89% 0.05 257)",
+          "oklch(96% 0.02 257)"
+        ]
+      },
+      "underline-active-light": {
+        "role": "tertiary",
+        "displayName": "Primer Coral Underline (Light)",
+        "canonical": "#fd8c73",
+        "tonalRamp": [
+          "oklch(24% 0.08 32)",
+          "oklch(36% 0.12 32)",
+          "oklch(50% 0.16 32)",
+          "oklch(62% 0.17 32)",
+          "oklch(74% 0.16 32)",
+          "oklch(83% 0.11 32)",
+          "oklch(91% 0.06 32)",
+          "oklch(97% 0.03 32)"
+        ]
+      },
+      "danger-light": {
+        "role": "tertiary",
+        "displayName": "Danger Crimson (Light)",
+        "canonical": "#cf222e",
+        "tonalRamp": [
+          "oklch(22% 0.08 23)",
+          "oklch(34% 0.14 23)",
+          "oklch(46% 0.19 23)",
+          "oklch(54% 0.20 23)",
+          "oklch(65% 0.16 23)",
+          "oklch(76% 0.11 23)",
+          "oklch(88% 0.06 23)",
+          "oklch(96% 0.03 23)"
+        ]
+      },
+      "done-light": {
+        "role": "tertiary",
+        "displayName": "Done Purple (Light)",
+        "canonical": "#8250df",
+        "tonalRamp": [
+          "oklch(22% 0.09 294)",
+          "oklch(34% 0.15 294)",
+          "oklch(46% 0.19 294)",
+          "oklch(54% 0.20 294)",
+          "oklch(65% 0.16 294)",
+          "oklch(76% 0.11 294)",
+          "oklch(88% 0.06 294)",
+          "oklch(96% 0.03 294)"
+        ]
+      },
+      "canvas-default-light": {
+        "role": "neutral",
+        "displayName": "Default Canvas (Light)",
+        "canonical": "#ffffff",
+        "tonalRamp": [
+          "oklch(20% 0.004 250)",
+          "oklch(34% 0.004 250)",
+          "oklch(48% 0.004 250)",
+          "oklch(62% 0.004 250)",
+          "oklch(76% 0.004 250)",
+          "oklch(88% 0.004 250)",
+          "oklch(95% 0.003 250)",
+          "oklch(100% 0 0)"
+        ]
+      },
+      "canvas-subtle-light": {
+        "role": "neutral",
+        "displayName": "Subtle Chrome Surface (Light)",
+        "canonical": "#f6f8fa",
+        "tonalRamp": [
+          "oklch(20% 0.008 245)",
+          "oklch(34% 0.008 245)",
+          "oklch(48% 0.008 245)",
+          "oklch(62% 0.008 245)",
+          "oklch(76% 0.007 245)",
+          "oklch(88% 0.006 245)",
+          "oklch(95% 0.005 245)",
+          "oklch(98% 0.004 245)"
+        ]
+      },
+      "canvas-inset-light": {
+        "role": "neutral",
+        "displayName": "Inset Header Canvas (Light)",
+        "canonical": "#eff2f5",
+        "tonalRamp": [
+          "oklch(20% 0.009 245)",
+          "oklch(34% 0.009 245)",
+          "oklch(48% 0.009 245)",
+          "oklch(62% 0.009 245)",
+          "oklch(76% 0.008 245)",
+          "oklch(88% 0.007 245)",
+          "oklch(94% 0.006 245)",
+          "oklch(98% 0.004 245)"
+        ]
+      },
+      "border-default-light": {
+        "role": "neutral",
+        "displayName": "Hairline Border (Light)",
+        "canonical": "#d0d7de",
+        "tonalRamp": [
+          "oklch(22% 0.012 246)",
+          "oklch(36% 0.012 246)",
+          "oklch(50% 0.012 246)",
+          "oklch(64% 0.012 246)",
+          "oklch(76% 0.012 246)",
+          "oklch(87% 0.012 246)",
+          "oklch(93% 0.008 246)",
+          "oklch(97% 0.004 246)"
+        ]
+      },
+      "fg-default-light": {
+        "role": "neutral",
+        "displayName": "Primary Ink (Light)",
+        "canonical": "#1f2328",
+        "tonalRamp": [
+          "oklch(18% 0.012 252)",
+          "oklch(25% 0.013 252)",
+          "oklch(38% 0.013 252)",
+          "oklch(52% 0.012 252)",
+          "oklch(66% 0.010 252)",
+          "oklch(79% 0.008 252)",
+          "oklch(90% 0.005 252)",
+          "oklch(97% 0.003 252)"
+        ]
+      },
+      "fg-muted-light": {
+        "role": "neutral",
+        "displayName": "Muted Ink (Light)",
+        "canonical": "#59636e",
+        "tonalRamp": [
+          "oklch(20% 0.015 250)",
+          "oklch(34% 0.017 250)",
+          "oklch(49% 0.018 250)",
+          "oklch(62% 0.016 250)",
+          "oklch(74% 0.013 250)",
+          "oklch(84% 0.009 250)",
+          "oklch(92% 0.006 250)",
+          "oklch(97% 0.003 250)"
+        ]
+      }
+    },
+    "typographyMeta": {
+      "title": {
+        "displayName": "Title",
+        "purpose": "Top-bar repository breadcrumb wordmark (coding-pages) and empty-state lead headline."
+      },
+      "section-heading": {
+        "displayName": "Section Heading",
+        "purpose": "Primer Box card headers (Room & Sharing, Vim Ex Commands, Global Shortcuts) and Blob Header filename."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "UnderlineNav tab labels, inline reference descriptions, and snapshot banner copy."
+      },
+      "label": {
+        "displayName": "Control Label",
+        "purpose": "Toolbar buttons, Select trigger and dropdown items, and text inputs."
+      },
+      "code": {
+        "displayName": "Code Buffer",
+        "purpose": "CodeMirror 6 source editor buffer in JetBrains Mono with 1.65 line-height."
+      },
+      "console": {
+        "displayName": "Console Stream",
+        "purpose": "Preformatted worker output rows inside the Output log pane."
+      },
+      "telemetry": {
+        "displayName": "Telemetry & Badges",
+        "purpose": "StatusBar coordinates, Vim mode indicator pill, duration badges, counter pills, and .primer-kbd keycaps with tabular-nums."
+      }
+    },
+    "shadows": [
+      {
+        "name": "control-dark",
+        "value": "0 1px 0 rgba(1, 4, 9, 0.35)",
+        "purpose": "1px bottom tactile bevel on Primer Dark filled buttons and SelectTrigger."
+      },
+      {
+        "name": "control-light",
+        "value": "0 1px 0 rgba(31, 35, 40, 0.04)",
+        "purpose": "1px bottom tactile bevel on Primer Light filled buttons and SelectTrigger."
+      },
+      {
+        "name": "overlay-dark",
+        "value": "0 8px 24px rgba(1, 4, 9, 0.65), 0 1px 3px rgba(1, 4, 9, 0.45)",
+        "purpose": "Floating elevation for portaled SelectContent, TooltipContent, and CodeMirror tooltips in Primer Dark."
+      },
+      {
+        "name": "overlay-light",
+        "value": "0 8px 24px rgba(31, 35, 40, 0.12), 0 1px 3px rgba(31, 35, 40, 0.08)",
+        "purpose": "Floating elevation for portaled SelectContent, TooltipContent, and CodeMirror tooltips in Primer Light."
+      },
+      {
+        "name": "kbd-bevel",
+        "value": "inset 0 -1px 0 var(--border-default)",
+        "purpose": "Inset keycap bottom edge on .primer-kbd shortcut indicators."
+      }
+    ],
+    "motion": [
+      {
+        "name": "transition-control",
+        "value": "color 150ms ease, background-color 150ms ease, border-color 150ms ease",
+        "purpose": "Standard 150ms color transition on buttons, select triggers, inputs, and UnderlineNav tabs."
+      },
+      {
+        "name": "transition-divider",
+        "value": "width 150ms ease, height 150ms ease, background-color 150ms ease",
+        "purpose": "Smooth 1px-to-2px accent highlight on the split-pane resize divider hairline."
+      },
+      {
+        "name": "spinner-runtime",
+        "value": "spin 1s linear infinite",
+        "purpose": "Active execution indicator on Loader2 icon while a worker is loading or running."
+      },
+      {
+        "name": "reduced-motion",
+        "value": "0.01ms !important",
+        "purpose": "Clamps all animations and transitions under @media (prefers-reduced-motion: reduce)."
+      }
+    ],
+    "breakpoints": [
+      {
+        "name": "sm",
+        "value": "640px"
+      },
+      {
+        "name": "md",
+        "value": "768px"
+      },
+      {
+        "name": "split-stack",
+        "value": "820px"
+      },
+      {
+        "name": "xl",
+        "value": "1280px"
+      }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Run Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Singular Primer Execution Green primary action for running code in the browser worker.",
+      "html": "<button type=\"button\" class=\"ds-btn-primary\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><polygon points=\"6 3 20 12 6 21 6 3\"/></svg><span>Run</span></button>",
+      "css": ".ds-btn-primary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; background-color: var(--success-emphasis, #238636); color: var(--fg-on-emphasis, #ffffff); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: var(--shadow-control, 0 1px 0 rgba(1, 4, 9, 0.35)); transition: background-color 150ms ease, filter 150ms ease; } .ds-btn-primary:hover { background-color: var(--success-emphasis-hover, #2ea043); } .ds-btn-primary:active { filter: brightness(0.95); } .ds-btn-primary:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; }"
+    },
+    {
+      "name": "Default Control Button",
+      "kind": "button",
+      "refersTo": "button-default",
+      "description": "Neutral Primer secondary button for Snapshot sharing, room link copy, and Box form actions.",
+      "html": "<button type=\"button\" class=\"ds-btn-default\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M9 17H7A5 5 0 0 1 7 7h2\"/><path d=\"M15 7h2a5 5 0 1 1 0 10h-2\"/><line x1=\"8\" x2=\"16\" y1=\"12\" y2=\"12\"/></svg><span>Snapshot</span></button>",
+      "css": ".ds-btn-default { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; background-color: var(--control-bg, #21262d); color: var(--fg-default, #e6edf3); border: 1px solid var(--control-border, rgba(240, 246, 252, 0.12)); box-shadow: var(--shadow-control, 0 1px 0 rgba(1, 4, 9, 0.35)); transition: background-color 150ms ease, border-color 150ms ease; } .ds-btn-default svg { color: var(--fg-muted, #8d96a0); } .ds-btn-default:hover { background-color: var(--control-bg-hover, #30363d); border-color: var(--border-default, #30363d); } .ds-btn-default:active { background-color: var(--control-bg-active, #282e33); } .ds-btn-default:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; }"
+    },
+    {
+      "name": "Destructive Stop Button",
+      "kind": "button",
+      "refersTo": "button-destructive",
+      "description": "Replaces Run while worker execution is active to terminate infinite loops safely.",
+      "html": "<button type=\"button\" class=\"ds-btn-destructive\"><svg width=\"12\" height=\"12\" viewBox=\"0 0 24 24\" fill=\"currentColor\" aria-hidden=\"true\"><rect width=\"18\" height=\"18\" x=\"3\" y=\"3\" rx=\"2\"/></svg><span>Stop</span></button>",
+      "css": ".ds-btn-destructive { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer; background-color: var(--danger-emphasis, #da3633); color: var(--fg-on-emphasis, #ffffff); border: 1px solid rgba(255, 255, 255, 0.1); box-shadow: var(--shadow-control, 0 1px 0 rgba(1, 4, 9, 0.35)); transition: background-color 150ms ease; } .ds-btn-destructive:hover { background-color: var(--danger-emphasis-hover, #b62324); } .ds-btn-destructive:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; }"
+    },
+    {
+      "name": "Toggle Button (Pressed / Resting)",
+      "kind": "button",
+      "refersTo": "button-toggle",
+      "description": "Stateful toolbar toggle for Vim keybindings and the Shortcuts & Room drawer tab.",
+      "html": "<div class=\"ds-toggle-row\"><button type=\"button\" class=\"ds-btn-toggle\" aria-pressed=\"true\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"4 17 10 11 4 5\"/><line x1=\"12\" x2=\"20\" y1=\"19\" y2=\"19\"/></svg><span>Vim</span></button><button type=\"button\" class=\"ds-btn-toggle\" aria-pressed=\"false\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"4 17 10 11 4 5\"/><line x1=\"12\" x2=\"20\" y1=\"19\" y2=\"19\"/></svg><span>Vim Off</span></button></div>",
+      "css": ".ds-toggle-row { display: inline-flex; gap: 8px; } .ds-btn-toggle { display: inline-flex; align-items: center; justify-content: center; gap: 6px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer; background-color: var(--control-bg, #21262d); color: var(--fg-muted, #8d96a0); border: 1px solid var(--control-border, rgba(240, 246, 252, 0.12)); transition: color 150ms ease, background-color 150ms ease, border-color 150ms ease; } .ds-btn-toggle:hover { background-color: var(--control-bg-hover, #30363d); color: var(--fg-default, #e6edf3); } .ds-btn-toggle[aria-pressed=\"true\"] { background-color: var(--accent-subtle, rgba(56, 139, 253, 0.14)); color: var(--accent-fg, #4493f8); border-color: var(--accent-muted, rgba(56, 139, 253, 0.4)); font-weight: 600; } .ds-btn-toggle:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; }"
+    },
+    {
+      "name": "Primer UnderlineNav Tabs",
+      "kind": "nav",
+      "refersTo": "tab-trigger",
+      "description": "40px subtle-surface tab bar with inset hover pills, CounterLabel badge, and 2px coral active underline.",
+      "html": "<div class=\"ds-tabs-bar\" role=\"tablist\"><button type=\"button\" role=\"tab\" aria-selected=\"true\" class=\"ds-tab ds-tab-active\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><polyline points=\"4 17 10 11 4 5\"/><line x1=\"12\" x2=\"20\" y1=\"19\" y2=\"19\"/></svg><span>Output</span><span class=\"ds-tab-counter\">3</span></button><button type=\"button\" role=\"tab\" aria-selected=\"false\" class=\"ds-tab\"><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z\"/><path d=\"M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z\"/></svg><span>Shortcuts &amp; Room</span></button></div>",
+      "css": ".ds-tabs-bar { display: flex; align-items: center; gap: 4px; height: 40px; padding: 0 10px; background-color: var(--bg-canvas-subtle, #161b22); border-bottom: 1px solid var(--border-default, #30363d); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); } .ds-tab { position: relative; display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 10px; background: transparent; border: 0; font-size: 13px; font-weight: 500; color: var(--fg-muted, #8d96a0); cursor: pointer; transition: color 150ms ease; } .ds-tab::before { content: \"\"; position: absolute; inset: 6px 2px; border-radius: 6px; background: transparent; transition: background-color 150ms ease; } .ds-tab:hover { color: var(--fg-default, #e6edf3); } .ds-tab:hover::before { background: var(--border-subtle, rgba(240, 246, 252, 0.1)); } .ds-tab > * { position: relative; } .ds-tab-active { font-weight: 600; color: var(--fg-default, #e6edf3); } .ds-tab-active::after { content: \"\"; position: absolute; left: 6px; right: 6px; bottom: 0; height: 2px; border-radius: 9999px; background-color: var(--underline-active, #f78166); } .ds-tab:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: -2px; } .ds-tab-counter { display: inline-flex; align-items: center; justify-content: center; min-width: 20px; padding: 2px 6px; border-radius: 9999px; background-color: var(--border-subtle, rgba(240, 246, 252, 0.1)); color: var(--fg-default, #e6edf3); font-size: 11px; font-weight: 600; line-height: 16px; font-variant-numeric: tabular-nums; }"
+    },
+    {
+      "name": "Runtime Select Trigger",
+      "kind": "input",
+      "refersTo": "select-trigger",
+      "description": "Compact 28px Primer dropdown trigger for switching between JavaScript, TypeScript, and Python runtimes.",
+      "html": "<button type=\"button\" class=\"ds-select-trigger\" aria-haspopup=\"listbox\"><span>TypeScript</span><svg width=\"14\" height=\"14\" viewBox=\"0 0 24 24\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" stroke-linejoin=\"round\" aria-hidden=\"true\"><path d=\"m6 9 6 6 6-6\"/></svg></button>",
+      "css": ".ds-select-trigger { display: inline-flex; align-items: center; justify-content: space-between; gap: 8px; width: 122px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; font-weight: 500; cursor: pointer; background-color: var(--control-bg, #21262d); color: var(--fg-default, #e6edf3); border: 1px solid var(--control-border, rgba(240, 246, 252, 0.12)); box-shadow: var(--shadow-control, 0 1px 0 rgba(1, 4, 9, 0.35)); transition: background-color 150ms ease, border-color 150ms ease; } .ds-select-trigger svg { color: var(--fg-muted, #8d96a0); } .ds-select-trigger:hover { background-color: var(--control-bg-hover, #30363d); border-color: var(--border-default, #30363d); } .ds-select-trigger:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; }"
+    },
+    {
+      "name": "Text Input",
+      "kind": "input",
+      "refersTo": "input-default",
+      "description": "28px canvas-default input with inset 2px focus ring for editing peer display names.",
+      "html": "<input type=\"text\" class=\"ds-input\" value=\"SwiftFalcon\" aria-label=\"Display name\" />",
+      "css": ".ds-input { display: flex; width: 180px; height: 28px; padding: 0 10px; border-radius: 6px; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 12.5px; background-color: var(--bg-canvas-default, #0d1117); color: var(--fg-default, #e6edf3); border: 1px solid var(--border-default, #30363d); caret-color: var(--accent-fg, #4493f8); transition: border-color 150ms ease; } .ds-input::placeholder { color: var(--fg-subtle, #7d8590); } .ds-input:focus-visible { border-color: var(--ring, #4493f8); outline: 2px solid var(--ring, #4493f8); outline-offset: -1px; }"
+    },
+    {
+      "name": "Primer Box Card",
+      "kind": "card",
+      "refersTo": "box-container",
+      "description": "Flat 6px hairline-bordered container with subtle header strip and default-canvas body used in Shortcuts & Room.",
+      "html": "<div class=\"ds-box\"><div class=\"ds-box-header\"><h2 class=\"ds-box-title\">Room &amp; Sharing</h2><span class=\"ds-box-badge\">2 peers</span></div><div class=\"ds-box-body\">Live rooms sync peer-to-peer with Yjs CRDT over WebRTC and persist locally in IndexedDB.</div></div>",
+      "css": ".ds-box { max-width: 380px; border-radius: 6px; border: 1px solid var(--border-default, #30363d); overflow: hidden; font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); } .ds-box-header { display: flex; align-items: center; justify-content: space-between; padding: 8px 12px; background-color: var(--bg-canvas-subtle, #161b22); border-bottom: 1px solid var(--border-default, #30363d); } .ds-box-title { margin: 0; font-size: 12.5px; font-weight: 600; color: var(--fg-default, #e6edf3); } .ds-box-badge { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px; border: 1px solid var(--border-default, #30363d); background-color: var(--bg-canvas-subtle, #161b22); color: var(--fg-muted, #8d96a0); font-family: var(--font-mono, \"JetBrains Mono\", ui-monospace, monospace); font-size: 11px; line-height: 16px; font-variant-numeric: tabular-nums; } .ds-box-body { padding: 12px; background-color: var(--bg-canvas-default, #0d1117); color: var(--fg-muted, #8d96a0); font-size: 12px; line-height: 1.6; }"
+    },
+    {
+      "name": "Status Badges & Peer Chip",
+      "kind": "chip",
+      "refersTo": "badge-success",
+      "description": "Full-pill semantic execution badges and 24px collaborator presence chip with 8px peer swatch dot.",
+      "html": "<div class=\"ds-chip-row\"><span class=\"ds-badge-success\">OK · 14ms</span><span class=\"ds-badge-danger\">ERR · 4ms</span><button type=\"button\" class=\"ds-peer-chip\"><span class=\"ds-peer-dot\"></span><span>SwiftFalcon</span></button></div>",
+      "css": ".ds-chip-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; } .ds-badge-success, .ds-badge-danger { display: inline-flex; align-items: center; padding: 2px 8px; border-radius: 9999px; font-family: var(--font-mono, \"JetBrains Mono\", ui-monospace, monospace); font-size: 11px; font-weight: 500; line-height: 16px; font-variant-numeric: tabular-nums; } .ds-badge-success { background-color: var(--success-subtle, rgba(46, 160, 67, 0.15)); color: var(--success-fg, #3fb950); border: 1px solid var(--success-muted, rgba(46, 160, 67, 0.4)); } .ds-badge-danger { background-color: var(--danger-subtle, rgba(248, 81, 73, 0.15)); color: var(--danger-fg, #f85149); border: 1px solid var(--danger-muted, rgba(248, 81, 73, 0.4)); } .ds-peer-chip { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 8px; border-radius: 9999px; border: 1px solid var(--border-default, #30363d); background-color: var(--bg-canvas-default, #0d1117); color: var(--fg-default, #e6edf3); font-family: var(--font-sans, -apple-system, BlinkMacSystemFont, \"Segoe UI\", \"Noto Sans\", sans-serif); font-size: 11.5px; font-weight: 500; cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; } .ds-peer-chip:hover { background-color: var(--control-bg-hover, #30363d); border-color: var(--fg-subtle, #7d8590); } .ds-peer-chip:focus-visible { outline: 2px solid var(--ring, #4493f8); outline-offset: 1px; } .ds-peer-dot { width: 8px; height: 8px; border-radius: 9999px; background-color: #2f81f7; }"
+    },
+    {
+      "name": "Vim Mode Status Pill & Kbd Cap",
+      "kind": "custom",
+      "refersTo": "vim-mode-normal",
+      "description": "Flush 28px Vim modal status indicators paired with the inset-beveled .primer-kbd shortcut cap.",
+      "html": "<div class=\"ds-signature-row\"><span class=\"ds-vim-pill ds-vim-normal\">NORMAL</span><span class=\"ds-vim-pill ds-vim-insert\">INSERT</span><span class=\"ds-vim-pill ds-vim-visual\">VISUAL</span><kbd class=\"ds-kbd\">:w</kbd><kbd class=\"ds-kbd\">Ctrl</kbd></div>",
+      "css": ".ds-signature-row { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; } .ds-vim-pill { display: inline-flex; align-items: center; justify-content: center; height: 28px; min-width: 78px; padding: 0 10px; font-family: var(--font-mono, \"JetBrains Mono\", ui-monospace, monospace); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; color: var(--fg-on-emphasis, #ffffff); } .ds-vim-normal { background-color: var(--accent-emphasis, #1f6feb); } .ds-vim-insert { background-color: var(--success-emphasis, #238636); } .ds-vim-visual { background-color: var(--done-emphasis, #8957e5); } .ds-kbd { display: inline-flex; align-items: center; justify-content: center; min-height: 20px; padding: 0 5px; font-family: var(--font-mono, \"JetBrains Mono\", ui-monospace, monospace); font-size: 11px; line-height: 18px; color: var(--fg-default, #e6edf3); background-color: var(--bg-canvas-subtle, #161b22); border: 1px solid var(--border-default, #30363d); border-radius: 5px; box-shadow: inset 0 -1px 0 var(--border-default, #30363d); }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Primer Engineering Bench",
+    "overview": "coding-pages is an Operate-mode collaborative Vim workbench modeled directly on GitHub Primer's restrained engineering grammar. Every pixel of chrome exists to keep code, Vim modal state, and execution output immediately scannable—using GitHub's familiar inset repository bar, aligned blob header and UnderlineNav tabs, hairline structural borders, and single green primary Run button instead of decorative playground styling.\n\nThe visual system supports full dual polarity across Primer Dark Default (shipped HTML default) and Primer Light Default (also auto-selected when a first-time visitor prefers light color scheme). Density stays compact and consistent—48px header, 40px pane sub-headers, 28px controls and bottom status line—so two developers sharing a laptop viewport still have generous vertical space for source code and console logs.\n\nVisual decoration is deliberately absent: there are no glassmorphism blurs, ambient accent glows, gradient hero banners, or emoji-as-icons. Semantic emphasis is reserved for real state—execution readiness, Vim modes, P2P sync connectivity, and log severity.",
+    "keyCharacteristics": [
+      "Hairline-bordered Primer surface hierarchy (canvas-inset -> canvas-subtle -> canvas-default) across both Primer Dark and Primer Light themes.",
+      "Crisp system UI sans chrome paired with JetBrains Mono (tabular-nums) for source code, line gutters, console output, and status telemetry.",
+      "Singular Primer green primary execution button (Run) and coral-underlined UnderlineNav tabs (Output, Shortcuts & Room) aligned horizontally with the editor's 40px Blob Header.",
+      "High-legibility Vim modal status bar (NORMAL, INSERT, VISUAL, REPLACE, STANDARD) anchored flush to the bottom-left edge of the 28px footer.",
+      "Compact, keyboard-first shadcn/ui + Radix primitives styled exclusively through semantic Primer CSS custom properties."
+    ],
+    "rules": [
+      {
+        "name": "The One Green Action Rule",
+        "body": "Primer Execution Green (--success-emphasis) appears on at most one toolbar button (Run) and the Vim INSERT status pill. Never tint secondary sharing or utility buttons green.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Color Discipline Rule",
+        "body": "Every non-neutral color must communicate live state (execution, Vim mode, sync status, console severity, or active tab). Purely decorative color fills are prohibited; peer presence chips use the 8-color Primer data-viz swatch set (PEER_COLORS) exclusively inside 8px circular indicators and Yjs remote cursor flags.",
+        "section": "colors"
+      },
+      {
+        "name": "The Tabular Numerals Rule",
+        "body": "All live-updating counters, line numbers, byte sizes, execution durations (12ms), and cursor coordinates (Ln 1, Col 1) must set font-variant-numeric: tabular-nums so columns never jitter during typing or execution.",
+        "section": "typography"
+      },
+      {
+        "name": "The Sans Chrome / Mono Data Rule",
+        "body": "Interactive labels, prose, and section headings stay in --font-sans; source code, room slugs, filenames, Vim Ex commands, console output, and status telemetry stay in --font-mono.",
+        "section": "typography"
+      },
+      {
+        "name": "The Flat-Workspace Rule",
+        "body": "Persistent workspace panes, headers, Box cards, and console rows never carry outer drop shadows. Outer shadows are reserved strictly for portaled floating overlays (--shadow-overlay) and the 1px button lip (--shadow-control).",
+        "section": "elevation"
+      }
+    ],
+    "dos": [
+      "Do bind all component colors, borders, and shadows to Primer semantic CSS custom properties (--bg-canvas-*, --fg-*, --border-*, --control-*, --accent-*, --success-*, --danger-*) so both Primer Dark and Primer Light themes stay synchronized.",
+      "Do align paired split-pane sub-headers to 40px (h-[40px]) on --bg-canvas-subtle with a shared bottom hairline border.",
+      "Do keep standard toolbar controls (Button, SelectTrigger, Input) at 28px height with 6px border radius and visible 2px --ring focus outlines.",
+      "Do apply tabular-nums (font-variant-numeric: tabular-nums) to every live counter, line number, duration badge, byte size, and cursor coordinate.",
+      "Do pair icons with accessible aria-label or visible text, mark decorative icons aria-hidden=\"true\", and respect prefers-reduced-motion: reduce."
+    ],
+    "donts": [
+      "Don't add decorative backdrop blurs, neon glow shadows, gradient fills, or outer drop shadows to persistent panes or Primer Box containers.",
+      "Don't use Primer Execution Green (--success-emphasis) on more than one primary action per toolbar or for non-execution utility buttons.",
+      "Don't use emoji or raw Unicode glyphs as UI icons; use Lucide SVG icons sized consistently (12px–16px, stroke width 1.75–2).",
+      "Don't introduce heavy centered modals for reference or room utilities when the inline Primer UnderlineNav tab (Shortcuts & Room) can host them without covering the code buffer.",
+      "Don't hardcode dark-only or light-only hex values inside new UI components; add or reuse paired theme tokens in src/index.css."
+    ]
+  }
+}

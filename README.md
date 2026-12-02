@@ -1,1 +1,55 @@
 # coding-pages
+
+Serverless real-time collaborative coding pad built for **GitHub Pages** with **GitHub Primer + shadcn/ui**, featuring native **Vim keybindings**, **P2P CRDT sync (Yjs + WebRTC)**, **offline URL snapshots**, and **JavaScript / TypeScript / Python (Pyodide Wasm) / Kotlin / Dart** execution.
+
+## Features
+
+- **CodeMirror 6 + Vim Mode (`@replit/codemirror-vim`)**
+  - Vim mode enabled by default with live statusline (`NORMAL`, `INSERT`, `VISUAL`, `V-LINE`, `V-BLOCK`, `REPLACE`)
+  - Custom Ex commands:
+    - `:w` / `:run` — run current buffer
+    - `:clear` — clear console output
+    - `:lang js|ts|py|kt|dart` — switch runtime language (synced across peers)
+    - `:set nu|nonu|rnu|nornu|wrap|nowrap|ts=N|vim|novim|bg=dark|light`
+    - `:share` — copy compressed offline snapshot URL
+    - `:help` — open the inline Shortcuts & Room tab
+  - Global shortcuts: `Ctrl/⌘ + Enter` to run, `Ctrl/⌘ + K` to clear output
+- **Zero-Backend Real-Time Collaboration**
+  - **Yjs CRDT** synced over **WebRTC P2P** via `trystero` (decentralized Nostr relays) + `BroadcastChannel` (instant same-browser multi-tab sync) + **IndexedDB** local persistence (`y-indexeddb`)
+  - Live remote cursors & participant badges via `y-codemirror.next`
+  - Share `?room=<room-id>` for live collaboration, or click **Snapshot** (`#s=...`) for a self-contained compressed URL that works offline
+- **Multi-Language Runtime**
+  - **JavaScript** — isolated Web Worker with `console.*`, `console.table`, top-level `await`, and cancellable **Stop** button
+  - **TypeScript** — instantaneous local transpilation with `sucrase` inside the Web Worker
+  - **Python** — lazy-loaded **Pyodide (WebAssembly)** in a dedicated Web Worker with streaming `stdout`/`stderr` and automatic `loadPackagesFromImports`
+  - **Kotlin** — compiled and executed via JetBrains' official public Kotlin Compiler Server API (`api.kotlinlang.org`) with structured compiler diagnostics & stack traces
+  - **Dart** — compiled via Google's official DartPad DDC service (`stable.api.dartpad.dev`) and executed locally inside an isolated sandboxed iframe with `hotRestart()` reuse
+
+## Development
+
+```bash
+npm install
+npm run dev
+```
+
+### Verification & Build
+
+```bash
+npm run typecheck
+npm test
+npm run build
+```
+
+## Documentation
+
+Full guides live in [`docs/`](docs/README.md):
+
+- [Architecture](docs/architecture.md) — Yjs CRDT + WebRTC P2P sync, IndexedDB persistence, `#s=` snapshots, and Primer + shadcn/ui system
+- [Language Runtimes](docs/runtimes.md) — JavaScript, TypeScript, Python (Pyodide Wasm), Kotlin, and Dart execution details
+- [Vim Commands & Shortcuts](docs/vim-commands.md) — `:w`, `:run`, `:clear`, `:lang`, `:set`, `:share`, `:help`, and global bindings
+- [Deployment & Development](docs/deployment.md) — Local dev, Vitest test suite, and GitHub Pages CI/CD
+
+## GitHub Pages Deployment
+
+A GitHub Actions workflow is included at [`.github/workflows/deploy.yml`](.github/workflows/deploy.yml).
+In your GitHub repository settings (**Settings → Pages → Build and deployment → Source**), select **GitHub Actions**. Every push to `main` will typecheck, test, build, and publish `dist/` automatically.

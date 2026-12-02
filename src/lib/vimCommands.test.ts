@@ -1,0 +1,51 @@
+import { describe, expect, it } from 'vitest';
+import { DEFAULT_SETTINGS } from './defaults';
+import { applySetDirective, parseLanguageAlias } from './vimCommands';
+
+describe('vim command helpers', () => {
+  it('parses language aliases', () => {
+    expect(parseLanguageAlias('js')).toBe('javascript');
+    expect(parseLanguageAlias('TypeScript')).toBe('typescript');
+    expect(parseLanguageAlias('py')).toBe('python');
+    expect(parseLanguageAlias('python3')).toBe('python');
+    expect(parseLanguageAlias('kt')).toBe('kotlin');
+    expect(parseLanguageAlias('Kotlin')).toBe('kotlin');
+    expect(parseLanguageAlias('dart')).toBe('dart');
+    expect(parseLanguageAlias('java')).toBeNull();
+  });
+
+  it('handles boolean :set toggles and negations', () => {
+    const rnuOn = applySetDirective('rnu', DEFAULT_SETTINGS);
+    expect(rnuOn.ok).toBe(true);
+    expect(rnuOn.patch).toEqual({ relativeLineNumbers: true, lineNumbers: true });
+
+    const rnuToggle = applySetDirective('rnu!', {
+      ...DEFAULT_SETTINGS,
+      relativeLineNumbers: true,
+    });
+    expect(rnuToggle.patch?.relativeLineNumbers).toBe(false);
+
+    const wrapOn = applySetDirective('wrap', DEFAULT_SETTINGS);
+    expect(wrapOn.patch).toEqual({ lineWrap: true });
+
+    const noVim = applySetDirective('novim', DEFAULT_SETTINGS);
+    expect(noVim.patch).toEqual({ vimEnabled: false });
+  });
+
+  it('handles value options like tabstop, filetype, and background', () => {
+    const ts = applySetDirective('ts=4', DEFAULT_SETTINGS);
+    expect(ts.ok).toBe(true);
+    expect(ts.patch).toEqual({ tabSize: 4 });
+
+    const badTs = applySetDirective('ts=99', DEFAULT_SETTINGS);
+    expect(badTs.ok).toBe(false);
+
+    const ft = applySetDirective('ft=py', DEFAULT_SETTINGS);
+    expect(ft.ok).toBe(true);
+    expect(ft.language).toBe('python');
+
+    const bg = applySetDirective('bg=light', DEFAULT_SETTINGS);
+    expect(bg.ok).toBe(true);
+    expect(bg.patch).toEqual({ theme: 'light' });
+  });
+});

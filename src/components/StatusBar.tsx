@@ -1,0 +1,126 @@
+import { Radio, Wifi, WifiOff } from 'lucide-react';
+import { LANGUAGE_META } from '@/lib/defaults';
+import type {
+  CursorPosition,
+  EditorSettings,
+  Language,
+  RuntimeState,
+  SyncState,
+  VimMode,
+} from '@/types';
+
+interface StatusBarProps {
+  vimMode: VimMode;
+  syncState: SyncState;
+  peerCount: number;
+  language: Language;
+  runtimeState: RuntimeState;
+  cursor: CursorPosition;
+  settings: EditorSettings;
+  statusMessage: string;
+  onToggleRelativeNumbers: () => void;
+  onToggleWrap: () => void;
+}
+
+function getVimBadgeClasses(vimMode: VimMode): string {
+  switch (vimMode) {
+    case 'NORMAL':
+      return 'bg-[var(--accent-emphasis)] text-[var(--fg-on-emphasis)]';
+    case 'INSERT':
+      return 'bg-[var(--success-emphasis)] text-[var(--fg-on-emphasis)]';
+    case 'VISUAL':
+    case 'V-LINE':
+    case 'V-BLOCK':
+      return 'bg-[var(--done-emphasis)] text-[var(--fg-on-emphasis)]';
+    case 'REPLACE':
+      return 'bg-[var(--danger-emphasis)] text-[var(--fg-on-emphasis)]';
+    case 'OFF':
+      return 'bg-[var(--control-bg)] text-[var(--fg-muted)] border-r border-[var(--border-default)]';
+  }
+}
+
+export function StatusBar({
+  vimMode,
+  syncState,
+  peerCount,
+  language,
+  runtimeState,
+  cursor,
+  settings,
+  statusMessage,
+  onToggleRelativeNumbers,
+  onToggleWrap,
+}: StatusBarProps) {
+  const syncLabel =
+    syncState === 'connected'
+      ? `P2P · ${peerCount} online`
+      : syncState === 'connecting'
+        ? 'P2P · connecting'
+        : syncState === 'offline'
+          ? 'Offline · local'
+          : peerCount > 1
+            ? `Tabs · ${peerCount} synced`
+            : 'Room · local + P2P ready';
+
+  return (
+    <footer className="flex h-[28px] shrink-0 items-center justify-between gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-3 font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <span
+          className={`vim-badge inline-flex h-[28px] min-w-[78px] items-center justify-center px-2.5 text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
+        >
+          {vimMode === 'OFF' ? 'STANDARD' : vimMode}
+        </span>
+
+        <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap">
+          {syncState === 'offline' ? (
+            <WifiOff className="h-3 w-3 text-[var(--fg-subtle)]" aria-hidden="true" />
+          ) : syncState === 'connected' ? (
+            <Wifi className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
+          ) : (
+            <Radio className="h-3 w-3 text-[var(--accent-fg)]" aria-hidden="true" />
+          )}
+          <span>{syncLabel}</span>
+        </span>
+
+        {statusMessage && (
+          <span
+            role="status"
+            aria-live="polite"
+            className="truncate text-[var(--accent-fg)] font-sans text-[12px]"
+          >
+            {statusMessage}
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        <button
+          type="button"
+          onClick={onToggleRelativeNumbers}
+          title="Toggle relative line numbers (:set rnu!)"
+          className="hidden sm:inline-block rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        >
+          {settings.relativeLineNumbers ? 'RNU' : settings.lineNumbers ? 'NU' : 'NONU'}
+        </button>
+
+        <button
+          type="button"
+          onClick={onToggleWrap}
+          title="Toggle line wrapping (:set wrap!)"
+          className="rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        >
+          {settings.lineWrap ? 'WRAP' : 'NOWRAP'}
+        </button>
+
+        <span className="hidden sm:inline px-1 whitespace-nowrap">TS:{settings.tabSize}</span>
+        <span className="px-1 whitespace-nowrap">
+          {LANGUAGE_META[language].short}
+          {language === 'python' && runtimeState === 'ready' ? ' (Wasm)' : ''}
+        </span>
+        <span className="pl-1 font-medium text-[var(--fg-default)] whitespace-nowrap">
+          Ln {cursor.line}, Col {cursor.col}
+        </span>
+      </div>
+    </footer>
+  );
+}

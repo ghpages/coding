@@ -1,0 +1,552 @@
+import { useEffect, useRef, useState } from 'react';
+import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
+import {
+  EditorView,
+  crosshairCursor,
+  drawSelection,
+  dropCursor,
+  highlightActiveLine,
+  highlightActiveLineGutter,
+  highlightSpecialChars,
+  keymap,
+  lineNumbers,
+  rectangularSelection,
+} from '@codemirror/view';
+import { defaultKeymap, indentWithTab } from '@codemirror/commands';
+import {
+  HighlightStyle,
+  StreamLanguage,
+  bracketMatching,
+  foldGutter,
+  foldKeymap,
+  indentOnInput,
+  indentUnit,
+  syntaxHighlighting,
+} from '@codemirror/language';
+import {
+  autocompletion,
+  closeBrackets,
+  closeBracketsKeymap,
+  completionKeymap,
+} from '@codemirror/autocomplete';
+import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
+import { javascript } from '@codemirror/lang-javascript';
+import { python } from '@codemirror/lang-python';
+import { dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
+import { tags as t } from '@lezer/highlight';
+import { getCM, vim } from '@replit/codemirror-vim';
+import { yCollab } from 'y-codemirror.next';
+import { Check, Copy, FileCode2 } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { LANGUAGE_META } from '@/lib/defaults';
+import type { CollabSession } from '@/lib/collab';
+import type { CursorPosition, EditorSettings, Language, ThemeMode, VimMode } from '@/types';
+
+interface CodeEditorProps {
+  session: CollabSession;
+  language: Language;
+  settings: EditorSettings;
+  onRun: () => void;
+  onClear: () => void;
+  onCopyCode: () => Promise<boolean>;
+  onVimModeChange: (mode: VimMode) => void;
+  onCursorChange: (pos: CursorPosition) => void;
+}
+
+/**
+ * GitHub Primer Dark Default & Primer Light Default CodeMirror 6 theme.
+ */
+function createPrimerEditorTheme(mode: ThemeMode): Extension {
+  const isDark = mode === 'dark';
+
+  const editorTheme = EditorView.theme(
+    {
+      '&': {
+        height: '100%',
+        backgroundColor: 'var(--bg-canvas-default)',
+        color: 'var(--fg-default)',
+        fontFamily: 'var(--font-mono)',
+        fontSize: '13.5px',
+        lineHeight: '1.65',
+      },
+      '.cm-scroller': {
+        fontFamily: 'var(--font-mono)',
+        overflow: 'auto',
+      },
+      '.cm-content': {
+        caretColor: 'var(--accent-fg)',
+        padding: '12px 0 64px',
+      },
+      '.cm-cursor, .cm-dropCursor': {
+        borderLeftColor: 'var(--accent-fg)',
+        borderLeftWidth: '2px',
+      },
+      '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, .cm-content ::selection': {
+        backgroundColor: isDark ? 'rgba(56, 139, 253, 0.28)' : 'rgba(9, 105, 218, 0.16)',
+      },
+      '.cm-activeLine': {
+        backgroundColor: isDark ? 'rgba(110, 118, 129, 0.08)' : 'rgba(208, 215, 222, 0.24)',
+      },
+      '.cm-activeLineGutter': {
+        backgroundColor: isDark ? 'rgba(110, 118, 129, 0.12)' : 'rgba(208, 215, 222, 0.35)',
+        color: 'var(--fg-default)',
+        fontWeight: '600',
+      },
+      '.cm-gutters': {
+        backgroundColor: 'var(--bg-canvas-default)',
+        color: 'var(--fg-subtle)',
+        borderRight: '1px solid var(--border-muted)',
+        userSelect: 'none',
+        fontVariantNumeric: 'tabular-nums',
+      },
+      '.cm-lineNumbers .cm-gutterElement': {
+        padding: '0 12px 0 16px',
+        minWidth: '46px',
+        fontSize: '12px',
+      },
+      '.cm-foldGutter .cm-gutterElement': {
+        padding: '0 4px',
+      },
+      '.cm-matchingBracket, .cm-nonmatchingBracket': {
+        backgroundColor: isDark ? 'rgba(56, 139, 253, 0.24)' : 'rgba(9, 105, 218, 0.14)',
+        outline: `1px solid ${isDark ? 'rgba(68, 147, 248, 0.55)' : 'rgba(9, 105, 218, 0.45)'}`,
+        borderRadius: '2px',
+      },
+      '.cm-selectionMatch': {
+        backgroundColor: isDark ? 'rgba(210, 153, 34, 0.22)' : 'rgba(255, 248, 197, 0.9)',
+      },
+      '.cm-panels': {
+        backgroundColor: 'var(--bg-canvas-subtle)',
+        color: 'var(--fg-default)',
+        borderTop: '1px solid var(--border-default)',
+      },
+      '.cm-vim-panel': {
+        padding: '6px 12px',
+        fontFamily: 'var(--font-mono)',
+        fontSize: '12.5px',
+        backgroundColor: 'var(--bg-canvas-subtle)',
+        color: 'var(--fg-default)',
+      },
+      '.cm-vim-panel input': {
+        color: 'var(--fg-default)',
+        backgroundColor: 'transparent',
+        outline: 'none',
+        fontFamily: 'var(--font-mono)',
+        fontSize: '12.5px',
+      },
+      '.cm-fat-cursor': {
+        backgroundColor: isDark ? 'rgba(68, 147, 248, 0.78) !important' : 'rgba(9, 105, 218, 0.76) !important',
+        color: '#ffffff !important',
+      },
+      '&:not(.cm-focused) .cm-fat-cursor': {
+        backgroundColor: 'transparent !important',
+        outline: `1px solid ${isDark ? 'rgba(68, 147, 248, 0.7)' : 'rgba(9, 105, 218, 0.7)'} !important`,
+      },
+      '.cm-ySelectionInfo': {
+        fontFamily: 'var(--font-sans)',
+        fontSize: '11px',
+        fontWeight: '600',
+        padding: '1px 6px',
+        borderRadius: '4px 4px 4px 0',
+        opacity: '0.96',
+        whiteSpace: 'nowrap',
+      },
+      '.cm-tooltip': {
+        backgroundColor: 'var(--bg-overlay)',
+        border: '1px solid var(--border-default)',
+        borderRadius: '6px',
+        boxShadow: 'var(--shadow-overlay)',
+      },
+      '.cm-tooltip-autocomplete > ul > li[aria-selected]': {
+        backgroundColor: 'var(--accent-subtle)',
+        color: 'var(--fg-default)',
+      },
+    },
+    { dark: isDark },
+  );
+
+  // Authentic GitHub Dark Default & GitHub Light Default syntax tokens
+  const highlightStyle = HighlightStyle.define(
+    isDark
+      ? [
+          { tag: [t.keyword, t.operatorKeyword, t.modifier], color: '#ff7b72' },
+          { tag: [t.name, t.deleted, t.character, t.macroName], color: '#e6edf3' },
+          { tag: [t.propertyName], color: '#79c0ff' },
+          { tag: [t.function(t.variableName), t.labelName], color: '#d2a8ff' },
+          { tag: [t.color, t.constant(t.name), t.standard(t.name), t.number, t.bool], color: '#79c0ff' },
+          { tag: [t.definition(t.name), t.separator], color: '#e6edf3' },
+          { tag: [t.typeName, t.className, t.changed, t.annotation, t.self, t.namespace], color: '#ffa657' },
+          { tag: [t.operator, t.url, t.escape, t.regexp, t.link, t.special(t.string)], color: '#79c0ff' },
+          { tag: [t.meta, t.comment], color: '#8b949e', fontStyle: 'italic' },
+          { tag: t.strong, fontWeight: 'bold' },
+          { tag: t.emphasis, fontStyle: 'italic' },
+          { tag: [t.atom, t.special(t.variableName)], color: '#79c0ff' },
+          { tag: [t.processingInstruction, t.string, t.inserted], color: '#a5d6ff' },
+          { tag: t.invalid, color: '#ffa198' },
+        ]
+      : [
+          { tag: [t.keyword, t.operatorKeyword, t.modifier], color: '#cf222e' },
+          { tag: [t.name, t.deleted, t.character, t.macroName], color: '#1f2328' },
+          { tag: [t.propertyName], color: '#0550ae' },
+          { tag: [t.function(t.variableName), t.labelName], color: '#8250df' },
+          { tag: [t.color, t.constant(t.name), t.standard(t.name), t.number, t.bool], color: '#0550ae' },
+          { tag: [t.definition(t.name), t.separator], color: '#1f2328' },
+          { tag: [t.typeName, t.className, t.changed, t.annotation, t.self, t.namespace], color: '#953800' },
+          { tag: [t.operator, t.url, t.escape, t.regexp, t.link, t.special(t.string)], color: '#0550ae' },
+          { tag: [t.meta, t.comment], color: '#6e7781', fontStyle: 'italic' },
+          { tag: t.strong, fontWeight: 'bold' },
+          { tag: t.emphasis, fontStyle: 'italic' },
+          { tag: [t.atom, t.special(t.variableName)], color: '#0550ae' },
+          { tag: [t.processingInstruction, t.string, t.inserted], color: '#0a3069' },
+          { tag: t.invalid, color: '#82071e' },
+        ],
+  );
+
+  return [editorTheme, syntaxHighlighting(highlightStyle)];
+}
+
+function getLanguageExtension(lang: Language): Extension {
+  switch (lang) {
+    case 'javascript':
+      return javascript({ jsx: true });
+    case 'typescript':
+      return javascript({ typescript: true, jsx: true });
+    case 'python':
+      return python();
+    case 'kotlin':
+      return StreamLanguage.define(kotlin);
+    case 'dart':
+      return StreamLanguage.define(dart);
+  }
+}
+
+function buildGutterExtension(lineNumbersEnabled: boolean, relative: boolean): Extension {
+  if (!lineNumbersEnabled) return [];
+  if (!relative) return lineNumbers();
+  return lineNumbers({
+    formatNumber: (lineNo, state) => {
+      const activeLine = state.doc.lineAt(state.selection.main.head).number;
+      if (lineNo === activeLine) return String(lineNo);
+      return String(Math.abs(lineNo - activeLine));
+    },
+  });
+}
+
+function parseVimMode(mode?: string, subMode?: string): VimMode {
+  if (mode === 'insert') return 'INSERT';
+  if (mode === 'replace') return 'REPLACE';
+  if (mode === 'visual') {
+    if (subMode === 'linewise') return 'V-LINE';
+    if (subMode === 'blockwise') return 'V-BLOCK';
+    return 'VISUAL';
+  }
+  return 'NORMAL';
+}
+
+export function CodeEditor({
+  session,
+  language,
+  settings,
+  onRun,
+  onClear,
+  onCopyCode,
+  onVimModeChange,
+  onCursorChange,
+}: CodeEditorProps) {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const viewRef = useRef<EditorView | null>(null);
+  const [lineCount, setLineCount] = useState(1);
+  const [byteCount, setByteCount] = useState(0);
+  const [codeCopied, setCodeCopied] = useState(false);
+
+  const onRunRef = useRef(onRun);
+  const onClearRef = useRef(onClear);
+  const onVimModeChangeRef = useRef(onVimModeChange);
+  const onCursorChangeRef = useRef(onCursorChange);
+  const relativeRef = useRef(settings.relativeLineNumbers);
+  const lineNumbersRef = useRef(settings.lineNumbers);
+
+  onRunRef.current = onRun;
+  onClearRef.current = onClear;
+  onVimModeChangeRef.current = onVimModeChange;
+  onCursorChangeRef.current = onCursorChange;
+  relativeRef.current = settings.relativeLineNumbers;
+  lineNumbersRef.current = settings.lineNumbers;
+
+  const compartmentsRef = useRef({
+    vim: new Compartment(),
+    lang: new Compartment(),
+    theme: new Compartment(),
+    gutter: new Compartment(),
+    wrap: new Compartment(),
+    tabSize: new Compartment(),
+  });
+
+  useEffect(() => {
+    const container = containerRef.current;
+    if (!container) return;
+
+    const c = compartmentsRef.current;
+    let lastActiveLine = 1;
+
+    const initialDoc = session.yText.toString();
+    setLineCount(Math.max(1, initialDoc.split('\n').length));
+    setByteCount(new TextEncoder().encode(initialDoc).byteLength);
+
+    const state = EditorState.create({
+      doc: initialDoc,
+      extensions: [
+        c.vim.of(settings.vimEnabled ? vim() : []),
+        c.gutter.of(buildGutterExtension(settings.lineNumbers, settings.relativeLineNumbers)),
+        foldGutter(),
+        highlightSpecialChars(),
+        drawSelection(),
+        dropCursor(),
+        EditorState.allowMultipleSelections.of(true),
+        indentOnInput(),
+        bracketMatching(),
+        closeBrackets(),
+        autocompletion(),
+        rectangularSelection(),
+        crosshairCursor(),
+        highlightActiveLine(),
+        highlightActiveLineGutter(),
+        highlightSelectionMatches(),
+        Prec.high(
+          keymap.of([
+            {
+              key: 'Mod-Enter',
+              run: () => {
+                onRunRef.current();
+                return true;
+              },
+            },
+            {
+              key: 'Mod-k',
+              run: () => {
+                onClearRef.current();
+                return true;
+              },
+            },
+          ]),
+        ),
+        keymap.of([
+          ...closeBracketsKeymap,
+          ...defaultKeymap,
+          ...searchKeymap,
+          ...foldKeymap,
+          ...completionKeymap,
+          indentWithTab,
+        ]),
+        c.lang.of(getLanguageExtension(language)),
+        c.theme.of(createPrimerEditorTheme(settings.theme)),
+        c.wrap.of(settings.lineWrap ? EditorView.lineWrapping : []),
+        c.tabSize.of([
+          EditorState.tabSize.of(settings.tabSize),
+          indentUnit.of(' '.repeat(settings.tabSize)),
+        ]),
+        yCollab(session.yText, session.awareness, {
+          undoManager: session.undoManager,
+        }),
+        EditorView.updateListener.of((update) => {
+          if (update.docChanged) {
+            setLineCount(update.state.doc.lines);
+            setByteCount(new TextEncoder().encode(update.state.doc.toString()).byteLength);
+          }
+          if (update.selectionSet || update.docChanged) {
+            const head = update.state.selection.main.head;
+            const line = update.state.doc.lineAt(head);
+            onCursorChangeRef.current({
+              line: line.number,
+              col: head - line.from + 1,
+            });
+            if (
+              relativeRef.current &&
+              lineNumbersRef.current &&
+              line.number !== lastActiveLine
+            ) {
+              lastActiveLine = line.number;
+              queueMicrotask(() => {
+                viewRef.current?.dispatch({
+                  effects: c.gutter.reconfigure(buildGutterExtension(true, true)),
+                });
+              });
+            } else {
+              lastActiveLine = line.number;
+            }
+          }
+        }),
+      ],
+    });
+
+    const view = new EditorView({ state, parent: container });
+    viewRef.current = view;
+
+    const attachVimListener = () => {
+      const cm = getCM(view);
+      if (cm) {
+        const handler = (event: { mode?: string; subMode?: string }) => {
+          onVimModeChangeRef.current(parseVimMode(event.mode, event.subMode));
+        };
+        cm.on('vim-mode-change', handler);
+        onVimModeChangeRef.current('NORMAL');
+        return () => cm.off('vim-mode-change', handler);
+      }
+      return undefined;
+    };
+
+    const detachVim = settings.vimEnabled ? attachVimListener() : undefined;
+    if (!settings.vimEnabled) {
+      onVimModeChangeRef.current('OFF');
+    }
+
+    view.focus();
+
+    return () => {
+      detachVim?.();
+      view.destroy();
+      viewRef.current = null;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [session]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.lang.reconfigure(getLanguageExtension(language)),
+    });
+  }, [language]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.theme.reconfigure(createPrimerEditorTheme(settings.theme)),
+    });
+  }, [settings.theme]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.vim.reconfigure(settings.vimEnabled ? vim() : []),
+    });
+
+    if (!settings.vimEnabled) {
+      onVimModeChangeRef.current('OFF');
+      return;
+    }
+
+    const cm = getCM(view);
+    if (!cm) {
+      onVimModeChangeRef.current('NORMAL');
+      return;
+    }
+    const handler = (event: { mode?: string; subMode?: string }) => {
+      onVimModeChangeRef.current(parseVimMode(event.mode, event.subMode));
+    };
+    cm.on('vim-mode-change', handler);
+    onVimModeChangeRef.current('NORMAL');
+    return () => {
+      cm.off('vim-mode-change', handler);
+    };
+  }, [settings.vimEnabled]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.gutter.reconfigure(
+        buildGutterExtension(settings.lineNumbers, settings.relativeLineNumbers),
+      ),
+    });
+  }, [settings.lineNumbers, settings.relativeLineNumbers]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.wrap.reconfigure(
+        settings.lineWrap ? EditorView.lineWrapping : [],
+      ),
+    });
+  }, [settings.lineWrap]);
+
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.tabSize.reconfigure([
+        EditorState.tabSize.of(settings.tabSize),
+        indentUnit.of(' '.repeat(settings.tabSize)),
+      ]),
+    });
+  }, [settings.tabSize]);
+
+  const handleCopy = async () => {
+    const ok = await onCopyCode();
+    if (ok) {
+      setCodeCopied(true);
+      window.setTimeout(() => setCodeCopied(false), 1800);
+    }
+  };
+
+  const formattedSize =
+    byteCount < 1024 ? `${byteCount} B` : `${(byteCount / 1024).toFixed(1)} KB`;
+
+  return (
+    <div className="flex flex-1 min-h-0 flex-col">
+      {/* GitHub Primer Blob Header (40px — aligns seamlessly with right pane UnderlineNav) */}
+      <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3">
+        <div className="flex items-center gap-2 min-w-0 text-[12.5px]">
+          <FileCode2
+            className="h-4 w-4 shrink-0 text-[var(--fg-muted)]"
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+          <span className="font-mono font-semibold text-[var(--fg-default)] truncate">
+            {LANGUAGE_META[language].filename}
+          </span>
+          <span className="text-[var(--fg-subtle)]" aria-hidden="true">
+            ·
+          </span>
+          <span className="text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
+            {lineCount} {lineCount === 1 ? 'line' : 'lines'}
+          </span>
+          <span className="hidden sm:inline text-[var(--fg-subtle)]" aria-hidden="true">
+            ·
+          </span>
+          <span className="hidden sm:inline text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
+            {formattedSize}
+          </span>
+        </div>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={handleCopy}
+              aria-label="Copy source code"
+            >
+              {codeCopied ? (
+                <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+              ) : (
+                <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+              )}
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Copy raw code</TooltipContent>
+        </Tooltip>
+      </div>
+
+      <div
+        className="flex-1 min-h-0 w-full overflow-hidden"
+        ref={containerRef}
+        aria-label="Collaborative code editor"
+      />
+    </div>
+  );
+}

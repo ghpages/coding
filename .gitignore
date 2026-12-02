@@ -1,0 +1,8 @@
+node_modules
+dist
+dist-ssr
+*.local
+.DS_Store
+coverage
+.impeccable/review/
+.impeccable/config.local.json

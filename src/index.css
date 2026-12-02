@@ -1,0 +1,375 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *, [data-theme="dark"], [data-theme="dark"] *));
+
+:root,
+:root[data-theme="light"] {
+  /* GitHub Primer Light Default */
+  --bg-canvas-default: #ffffff;
+  --bg-canvas-subtle: #f6f8fa;
+  --bg-canvas-inset: #eff2f5;
+  --bg-header: var(--bg-canvas-inset);
+  --bg-overlay: #ffffff;
+
+  --fg-default: #1f2328;
+  --fg-muted: #59636e;
+  --fg-subtle: #656d76;
+  --fg-on-emphasis: #ffffff;
+
+  --border-default: #d0d7de;
+  --border-muted: #d8dee4;
+  --border-subtle: rgba(31, 35, 40, 0.12);
+
+  --accent-fg: #0969da;
+  --accent-emphasis: #0969da;
+  --accent-subtle: #ddf4ff;
+  --accent-muted: rgba(84, 174, 255, 0.4);
+
+  --success-fg: #1a7f37;
+  --success-emphasis: #1f883d;
+  --success-emphasis-hover: #1a7f37;
+  --success-subtle: #dafbe1;
+  --success-muted: rgba(74, 194, 107, 0.4);
+
+  --attention-fg: #9a6700;
+  --attention-emphasis: #9a6700;
+  --attention-subtle: #fff8c5;
+  --attention-muted: rgba(212, 167, 44, 0.4);
+
+  --danger-fg: #d1242f;
+  --danger-emphasis: #cf222e;
+  --danger-emphasis-hover: #a40e26;
+  --danger-subtle: #ffebe9;
+  --danger-muted: rgba(255, 129, 130, 0.4);
+
+  --done-fg: #8250df;
+  --done-emphasis: #8250df;
+  --done-subtle: #fbefff;
+
+  --underline-active: #fd8c73;
+
+  --control-bg: #f6f8fa;
+  --control-bg-hover: #f3f4f6;
+  --control-bg-active: #ebecf0;
+  --control-border: rgba(31, 35, 40, 0.15);
+
+  /* shadcn/ui semantic mapping -> Primer Light */
+  --background: var(--bg-canvas-default);
+  --foreground: var(--fg-default);
+  --card: var(--bg-canvas-default);
+  --card-foreground: var(--fg-default);
+  --popover: var(--bg-overlay);
+  --popover-foreground: var(--fg-default);
+  --primary: var(--success-emphasis);
+  --primary-foreground: var(--fg-on-emphasis);
+  --secondary: var(--control-bg);
+  --secondary-foreground: var(--fg-default);
+  --muted: var(--bg-canvas-subtle);
+  --muted-foreground: var(--fg-muted);
+  --accent: var(--control-bg-hover);
+  --accent-foreground: var(--fg-default);
+  --destructive: var(--danger-emphasis);
+  --destructive-foreground: var(--fg-on-emphasis);
+  --border: var(--border-default);
+  --input: var(--border-default);
+  --ring: var(--accent-emphasis);
+
+  --shadow-overlay: 0 8px 24px rgba(31, 35, 40, 0.12), 0 1px 3px rgba(31, 35, 40, 0.08);
+  --shadow-control: 0 1px 0 rgba(31, 35, 40, 0.04);
+
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+
+  color-scheme: light;
+}
+
+:root[data-theme="dark"],
+.dark {
+  /* GitHub Primer Dark Default */
+  --bg-canvas-default: #0d1117;
+  --bg-canvas-subtle: #161b22;
+  --bg-canvas-inset: #010409;
+  --bg-header: #010409;
+  --bg-overlay: #161b22;
+
+  --fg-default: #e6edf3;
+  --fg-muted: #8d96a0;
+  --fg-subtle: #7d8590;
+  --fg-on-emphasis: #ffffff;
+
+  --border-default: #30363d;
+  --border-muted: #21262d;
+  --border-subtle: rgba(240, 246, 252, 0.1);
+
+  --accent-fg: #4493f8;
+  --accent-emphasis: #1f6feb;
+  --accent-subtle: rgba(56, 139, 253, 0.14);
+  --accent-muted: rgba(56, 139, 253, 0.4);
+
+  --success-fg: #3fb950;
+  --success-emphasis: #238636;
+  --success-emphasis-hover: #2ea043;
+  --success-subtle: rgba(46, 160, 67, 0.15);
+  --success-muted: rgba(46, 160, 67, 0.4);
+
+  --attention-fg: #d29922;
+  --attention-emphasis: #9e6a03;
+  --attention-subtle: rgba(187, 128, 9, 0.15);
+  --attention-muted: rgba(187, 128, 9, 0.4);
+
+  --danger-fg: #f85149;
+  --danger-emphasis: #da3633;
+  --danger-emphasis-hover: #b62324;
+  --danger-subtle: rgba(248, 81, 73, 0.15);
+  --danger-muted: rgba(248, 81, 73, 0.4);
+
+  --done-fg: #a371f7;
+  --done-emphasis: #8957e5;
+  --done-subtle: rgba(163, 113, 247, 0.15);
+
+  --underline-active: #f78166;
+
+  --control-bg: #21262d;
+  --control-bg-hover: #30363d;
+  --control-bg-active: #282e33;
+  --control-border: rgba(240, 246, 252, 0.12);
+
+  /* shadcn/ui semantic mapping -> Primer Dark */
+  --background: var(--bg-canvas-default);
+  --foreground: var(--fg-default);
+  --card: var(--bg-canvas-subtle);
+  --card-foreground: var(--fg-default);
+  --popover: var(--bg-overlay);
+  --popover-foreground: var(--fg-default);
+  --primary: var(--success-emphasis);
+  --primary-foreground: var(--fg-on-emphasis);
+  --secondary: var(--control-bg);
+  --secondary-foreground: var(--fg-default);
+  --muted: var(--bg-canvas-subtle);
+  --muted-foreground: var(--fg-muted);
+  --accent: var(--control-bg-hover);
+  --accent-foreground: var(--fg-default);
+  --destructive: var(--danger-emphasis);
+  --destructive-foreground: var(--fg-on-emphasis);
+  --border: var(--border-default);
+  --input: var(--border-default);
+  --ring: var(--accent-fg);
+
+  --shadow-overlay: 0 8px 24px rgba(1, 4, 9, 0.65), 0 1px 3px rgba(1, 4, 9, 0.45);
+  --shadow-control: 0 1px 0 rgba(1, 4, 9, 0.35);
+
+  color-scheme: dark;
+}
+
+@theme inline {
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+}
+
+@layer base {
+  *,
+  *::before,
+  *::after {
+    border-color: var(--border-default);
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    margin: 0;
+    padding: 0;
+    background-color: var(--bg-canvas-default);
+    color: var(--fg-default);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--accent-subtle);
+    color: var(--fg-default);
+  }
+
+  input,
+  textarea {
+    caret-color: var(--accent-fg);
+  }
+
+  /* Primer-themed subtle scrollbars */
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--border-default) transparent;
+  }
+
+  *::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  *::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  *::-webkit-scrollbar-thumb {
+    background-color: var(--border-default);
+    border-radius: 999px;
+    border: 2px solid transparent;
+    background-clip: content-box;
+  }
+
+  *::-webkit-scrollbar-thumb:hover {
+    background-color: var(--fg-subtle);
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Primer keyboard cap */
+.primer-kbd {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 20px;
+  padding: 0 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 18px;
+  color: var(--fg-default);
+  background-color: var(--bg-canvas-subtle);
+  border: 1px solid var(--border-default);
+  border-radius: 5px;
+  box-shadow: inset 0 -1px 0 var(--border-default);
+}
+
+/* Accessible focus outline matching Primer */
+.primer-focus:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+
+/* Split workspace responsive layout */
+.workspace-split {
+  display: flex;
+  flex-direction: row;
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.workspace-editor-pane {
+  flex: 0 0 var(--editor-basis, 58%);
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-canvas-default);
+}
+
+.workspace-divider {
+  width: 7px;
+  margin-inline: -3px;
+  flex-shrink: 0;
+  cursor: col-resize;
+  background-color: transparent;
+  position: relative;
+  z-index: 10;
+}
+
+.workspace-divider::after {
+  content: "";
+  position: absolute;
+  inset-block: 0;
+  inset-inline-start: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background-color: var(--border-default);
+  transition: width 150ms ease, height 150ms ease, background-color 150ms ease;
+}
+
+.workspace-divider:hover::after,
+.workspace-divider:focus-visible::after {
+  width: 2px;
+  background-color: var(--accent-emphasis);
+}
+
+.workspace-divider:focus-visible {
+  outline: none;
+}
+
+.workspace-side-pane {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background-color: var(--bg-canvas-default);
+}
+
+@media (max-width: 820px) {
+  .workspace-split {
+    flex-direction: column;
+  }
+
+  .workspace-editor-pane {
+    flex: 0 0 var(--editor-basis, 54%);
+  }
+
+  .workspace-divider {
+    width: auto;
+    height: 7px;
+    margin-inline: 0;
+    margin-block: -3px;
+    cursor: row-resize;
+  }
+
+  .workspace-divider::after {
+    inset-block: auto;
+    inset-inline: 0;
+    top: 50%;
+    width: auto;
+    height: 1px;
+    transform: translateY(-50%);
+  }
+
+  .workspace-divider:hover::after,
+  .workspace-divider:focus-visible::after {
+    width: auto;
+    height: 2px;
+  }
+
+  .workspace-side-pane {
+    flex: 1 1 0%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}

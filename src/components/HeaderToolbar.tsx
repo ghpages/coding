@@ -1,0 +1,367 @@
+import { useState } from 'react';
+import {
+  BookOpen,
+  Check,
+  Code2,
+  Copy,
+  Link2,
+  Moon,
+  Play,
+  Plus,
+  Square,
+  Sun,
+  Terminal,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { Separator } from '@/components/ui/separator';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { LANGUAGE_META } from '@/lib/defaults';
+import type { EditorSettings, Language, PeerUser, RuntimeState, SyncState } from '@/types';
+
+interface HeaderToolbarProps {
+  roomId: string;
+  peers: PeerUser[];
+  syncState: SyncState;
+  language: Language;
+  runtimeState: RuntimeState;
+  settings: EditorSettings;
+  userName: string;
+  activeRightTab: 'output' | 'info';
+  onChangeLanguage: (lang: Language) => void;
+  onRun: () => void;
+  onStop: () => void;
+  onCopyRoomLink: () => Promise<boolean>;
+  onCopySnapshotLink: () => Promise<boolean>;
+  onNewRoom: () => void;
+  onRenameUser: (name: string) => void;
+  onToggleVim: () => void;
+  onToggleTheme: () => void;
+  onToggleInfoTab: () => void;
+}
+
+export function HeaderToolbar({
+  roomId,
+  peers,
+  syncState,
+  language,
+  runtimeState,
+  settings,
+  userName,
+  activeRightTab,
+  onChangeLanguage,
+  onRun,
+  onStop,
+  onCopyRoomLink,
+  onCopySnapshotLink,
+  onNewRoom,
+  onRenameUser,
+  onToggleVim,
+  onToggleTheme,
+  onToggleInfoTab,
+}: HeaderToolbarProps) {
+  const [roomCopied, setRoomCopied] = useState(false);
+  const [snapCopied, setSnapCopied] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(userName);
+
+  const isRunning = runtimeState === 'running' || runtimeState === 'loading';
+
+  const handleCopyRoom = async () => {
+    const ok = await onCopyRoomLink();
+    if (ok) {
+      setRoomCopied(true);
+      window.setTimeout(() => setRoomCopied(false), 1800);
+    }
+  };
+
+  const handleCopySnapshot = async () => {
+    const ok = await onCopySnapshotLink();
+    if (ok) {
+      setSnapCopied(true);
+      window.setTimeout(() => setSnapCopied(false), 1800);
+    }
+  };
+
+  const commitName = () => {
+    const trimmed = draftName.trim().slice(0, 24);
+    if (trimmed && trimmed !== userName) {
+      onRenameUser(trimmed);
+    } else {
+      setDraftName(userName);
+    }
+    setEditingName(false);
+  };
+
+  const syncDotClass =
+    syncState === 'connected'
+      ? 'bg-[var(--success-fg)]'
+      : syncState === 'connecting'
+        ? 'bg-[var(--attention-fg)]'
+        : syncState === 'offline'
+          ? 'bg-[var(--fg-subtle)]'
+          : 'bg-[var(--accent-fg)]';
+
+  return (
+    <header className="flex flex-wrap sm:flex-nowrap sm:h-[48px] shrink-0 items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-3 py-2 sm:py-0">
+      {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room-id) + live peers */}
+      <div className="flex items-center gap-2 min-w-0 shrink-0">
+        <div className="flex items-center gap-1.5 text-[13.5px]">
+          <span
+            className="inline-flex h-[26px] w-[26px] items-center justify-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] text-[var(--fg-default)]"
+            aria-hidden="true"
+          >
+            <Code2 className="h-3.5 w-3.5" strokeWidth={2} />
+          </span>
+          <span className="font-semibold tracking-[-0.015em] text-[var(--fg-default)]">
+            coding-pages
+          </span>
+          <span className="text-[var(--fg-subtle)] font-normal select-none" aria-hidden="true">
+            /
+          </span>
+        </div>
+
+        <div
+          className="inline-flex items-center gap-1"
+          role="group"
+          aria-label="Collaboration room"
+        >
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={handleCopyRoom}
+                aria-label={`Copy room link for ${roomId}`}
+                className="font-mono text-[12px] gap-1.5 px-2"
+              >
+                <span
+                  className={`h-[7px] w-[7px] rounded-full shrink-0 ${syncDotClass}`}
+                  aria-hidden="true"
+                />
+                <span className="max-w-[116px] sm:max-w-[148px] truncate">{roomId}</span>
+                {roomCopied ? (
+                  <Check
+                    className="h-3 w-3 text-[var(--success-fg)]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Copy className="h-3 w-3 text-[var(--fg-muted)]" aria-hidden="true" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Copy live P2P room link (?room={roomId})</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onNewRoom}
+                aria-label="Create a new room"
+              >
+                <Plus className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>New room</TooltipContent>
+          </Tooltip>
+        </div>
+
+        {/* Peer presence pills */}
+        <div
+          className="hidden md:flex items-center gap-1.5 pl-1"
+          aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
+        >
+          {peers.slice(0, 4).map((peer) =>
+            peer.isSelf && editingName ? (
+              <Input
+                key={peer.clientId}
+                value={draftName}
+                onChange={(e) => setDraftName(e.target.value)}
+                onBlur={commitName}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') commitName();
+                  if (e.key === 'Escape') {
+                    setDraftName(userName);
+                    setEditingName(false);
+                  }
+                }}
+                aria-label="Your display name"
+                autoFocus
+                maxLength={24}
+                className="h-[24px] w-[120px] rounded-full px-2.5 text-[11.5px]"
+              />
+            ) : (
+              <button
+                key={peer.clientId}
+                type="button"
+                onClick={() => {
+                  if (peer.isSelf) {
+                    setDraftName(userName);
+                    setEditingName(true);
+                  }
+                }}
+                title={peer.isSelf ? `${peer.name} (you — click to rename)` : peer.name}
+                aria-label={peer.isSelf ? `Rename yourself (${peer.name})` : peer.name}
+                className={`inline-flex h-[24px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
+                  peer.isSelf
+                    ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'
+                    : 'cursor-default'
+                }`}
+              >
+                <span
+                  className="h-2 w-2 rounded-full shrink-0"
+                  style={{ backgroundColor: peer.color }}
+                  aria-hidden="true"
+                />
+                <span className="max-w-[92px] truncate">{peer.name}</span>
+              </button>
+            ),
+          )}
+          {peers.length > 4 && (
+            <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums">
+              +{peers.length - 4}
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* Right: Runtime select, Primer primary green Run, Snapshot, Vim, Theme, Shortcuts */}
+      <div
+        className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 shrink-0"
+        role="toolbar"
+        aria-label="Editor and runtime controls"
+      >
+        <div className="flex items-center gap-1.5">
+          <Select
+            value={language}
+            onValueChange={(value) => onChangeLanguage(value as Language)}
+          >
+            <SelectTrigger
+              aria-label="Select programming language"
+              className="w-[114px] sm:w-[122px] text-[12.5px]"
+            >
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              {(Object.keys(LANGUAGE_META) as Language[]).map((key) => (
+                <SelectItem key={key} value={key}>
+                  <span className="font-medium">{LANGUAGE_META[key].label}</span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          {isRunning ? (
+            <Button
+              variant="destructive"
+              onClick={onStop}
+              aria-label="Stop running code"
+            >
+              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+              <span>Stop</span>
+            </Button>
+          ) : (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button variant="primary" onClick={onRun}>
+                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span>Run</span>
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
+            </Tooltip>
+          )}
+        </div>
+
+        <Separator orientation="vertical" className="hidden sm:block mx-1" />
+
+        <div className="flex items-center gap-1.5" role="group" aria-label="Workspace actions">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="default"
+                onClick={handleCopySnapshot}
+                aria-label="Copy offline snapshot link"
+              >
+                {snapCopied ? (
+                  <Check
+                    className="h-3.5 w-3.5 text-[var(--success-fg)]"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {snapCopied ? 'Copied' : 'Snapshot'}
+                </span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Copy offline compressed URL (#s=...)</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="toggle"
+                aria-pressed={settings.vimEnabled}
+                onClick={onToggleVim}
+              >
+                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Vim</span>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Toggle Vim keybindings (:set vim / :set novim)</TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onToggleTheme}
+                aria-label={
+                  settings.theme === 'dark'
+                    ? 'Switch to Primer Light theme'
+                    : 'Switch to Primer Dark theme'
+                }
+              >
+                {settings.theme === 'dark' ? (
+                  <Sun className="h-4 w-4" aria-hidden="true" />
+                ) : (
+                  <Moon className="h-4 w-4" aria-hidden="true" />
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {settings.theme === 'dark' ? 'Switch to Primer Light' : 'Switch to Primer Dark'}
+            </TooltipContent>
+          </Tooltip>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="toggle"
+                size="icon"
+                aria-pressed={activeRightTab === 'info'}
+                onClick={onToggleInfoTab}
+                aria-label="Toggle shortcuts and room panel"
+              >
+                <BookOpen className="h-4 w-4" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Shortcuts &amp; Room info (:help)</TooltipContent>
+          </Tooltip>
+        </div>
+      </div>
+    </header>
+  );
+}

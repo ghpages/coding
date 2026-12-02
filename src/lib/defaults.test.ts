@@ -1,0 +1,45 @@
+import { describe, expect, it } from 'vitest';
+import {
+  DEFAULT_SETTINGS,
+  LANGUAGE_META,
+  PEER_COLORS,
+  STARTER_CODE,
+  generateRoomId,
+  generateUserName,
+  pickPeerColor,
+} from './defaults';
+import type { Language } from '@/types';
+
+const ALL_LANGUAGES: Language[] = ['javascript', 'typescript', 'python', 'kotlin', 'dart'];
+
+describe('defaults and language metadata', () => {
+  it('defines metadata and non-empty starter code for every supported language', () => {
+    for (const lang of ALL_LANGUAGES) {
+      expect(LANGUAGE_META[lang]).toBeDefined();
+      expect(LANGUAGE_META[lang].label.length).toBeGreaterThan(0);
+      expect(LANGUAGE_META[lang].filename.length).toBeGreaterThan(0);
+      expect(STARTER_CODE[lang].trim().length).toBeGreaterThan(20);
+    }
+  });
+
+  it('defaults to Vim mode enabled with line numbers and 2-space indentation', () => {
+    expect(DEFAULT_SETTINGS.vimEnabled).toBe(true);
+    expect(DEFAULT_SETTINGS.lineNumbers).toBe(true);
+    expect(DEFAULT_SETTINGS.tabSize).toBe(2);
+  });
+
+  it('generates URL-safe room IDs and readable display names', () => {
+    const room = generateRoomId();
+    expect(room).toMatch(/^[a-z]+-[a-z]+-[a-z0-9]{4}$/);
+
+    const name = generateUserName();
+    expect(name).toMatch(/^[A-Z][a-z]+[A-Z][a-z]+$/);
+  });
+
+  it('picks deterministic Primer peer colors for a given seed', () => {
+    const first = pickPeerColor('SwiftOtter');
+    const second = pickPeerColor('SwiftOtter');
+    expect(first).toBe(second);
+    expect(PEER_COLORS).toContain(first);
+  });
+});
