@@ -16,39 +16,64 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   theme: 'dark',
 };
 
+export type ExecutionLocality = 'local' | 'external';
+
 export const LANGUAGE_META: Record<
   Language,
-  { label: string; short: string; filename: string; runtimeLabel: string }
+  {
+    label: string;
+    short: string;
+    filename: string;
+    runtimeLabel: string;
+    locality: ExecutionLocality;
+    localityLabel: string;
+    privacySummary: string;
+  }
 > = {
   javascript: {
     label: 'JavaScript',
     short: 'JS',
     filename: 'main.js',
-    runtimeLabel: 'JS Worker',
+    runtimeLabel: 'Local · JS Worker',
+    locality: 'local',
+    localityLabel: 'Local',
+    privacySummary: 'Runs 100% locally in your browser Web Worker. Source code never leaves your device.',
   },
   typescript: {
     label: 'TypeScript',
     short: 'TS',
     filename: 'main.ts',
-    runtimeLabel: 'TS · Sucrase',
+    runtimeLabel: 'Local · TS (Sucrase)',
+    locality: 'local',
+    localityLabel: 'Local',
+    privacySummary: 'Transpiled and executed 100% locally in your browser Web Worker. Source code never leaves your device.',
   },
   python: {
     label: 'Python',
     short: 'PY',
     filename: 'main.py',
-    runtimeLabel: 'Pyodide Wasm',
+    runtimeLabel: 'Local · Pyodide Wasm',
+    locality: 'local',
+    localityLabel: 'Local Wasm',
+    privacySummary: 'Runs locally in WebAssembly (Pyodide downloaded once from CDN). Source code never leaves your device.',
   },
   kotlin: {
     label: 'Kotlin',
     short: 'KT',
     filename: 'Main.kt',
-    runtimeLabel: 'Kotlin API',
+    runtimeLabel: 'External · Kotlin API',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary: 'Clicking Run sends your Kotlin code over HTTPS to JetBrains public compiler server (api.kotlinlang.org).',
   },
   dart: {
     label: 'Dart',
     short: 'DART',
     filename: 'main.dart',
-    runtimeLabel: 'Dart DDC · Sandbox',
+    runtimeLabel: 'External · DartPad DDC',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary: 'Clicking Run sends your Dart code over HTTPS to Google DartPad DDC (stable.api.dartpad.dev) to compile, then executes locally in a sandboxed iframe.',
   },
 };
 

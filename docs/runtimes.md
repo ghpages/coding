@@ -1,14 +1,16 @@
 # Language Runtimes
 
-`coding-pages` supports five languages coordinated by `RuntimeRunner` (`src/runtime/runner.ts`). Every runtime supports cancellation via the **Stop** button and streams output into the right-hand **Output** console.
+`coding-pages` requires **no backend server of its own** (static GitHub Pages hosting only), and clearly distinguishes between **100% in-browser local runtimes** and **external public compiler APIs** in both the language selector and Output header.
 
-| Language | File | Compiler / Engine | Execution Environment | Offline? |
-| --- | --- | --- | --- | --- |
-| **JavaScript** | `main.js` | Native browser V8/JSC/SpiderMonkey | Dedicated Web Worker (`jsWorker.ts`) | Yes |
-| **TypeScript** | `main.ts` | `sucrase` (bundled, type-stripping) | Dedicated Web Worker (`jsWorker.ts`) | Yes |
-| **Python** | `main.py` | Pyodide `v0.29.5` (CPython Wasm, lazy CDN) | Dedicated Web Worker (`pyWorker.ts`) | After cache |
-| **Kotlin** | `Main.kt` | JetBrains Kotlin Compiler Server API | `api.kotlinlang.org` (`kotlinRunner.ts`) | Requires network |
-| **Dart** | `main.dart` | DartPad DDC (`stable.api.dartpad.dev`) | Sandboxed `<iframe>` (`dartSandbox.ts`) | Requires network |
+| Language | File | Execution Mode | Compiler / Engine | Source Code Leaves Browser on Run? | Offline? |
+| --- | --- | --- | --- | --- | --- |
+| **JavaScript** | `main.js` | **Local (In-Browser)** | Native browser JS engine in Web Worker (`jsWorker.ts`) | **No** — stays 100% local | Yes |
+| **TypeScript** | `main.ts` | **Local (In-Browser)** | Bundled `sucrase` transpiler + Web Worker (`jsWorker.ts`) | **No** — stays 100% local | Yes |
+| **Python** | `main.py` | **Local (In-Browser Wasm)** | Pyodide `v0.29.5` Wasm in Web Worker (`pyWorker.ts`, runtime fetched once from jsDelivr CDN) | **No** — stays 100% local | After CDN cache |
+| **Kotlin** | `Main.kt` | **External Compiler API** | JetBrains public compiler server (`api.kotlinlang.org`, `kotlinRunner.ts`) | **Yes** — sent over HTTPS on Run | Requires network |
+| **Dart** | `main.dart` | **External Compile API + Local Sandbox** | Google DartPad DDC (`stable.api.dartpad.dev`) + sandboxed `<iframe>` (`dartSandbox.ts`) | **Yes** — sent over HTTPS to compile on Run | Requires network |
+
+> **Privacy note:** Room collaboration and cursor sync are always end-to-end encrypted (`AES-256-GCM`) regardless of language. However, clicking **Run** on **Kotlin** or **Dart** transmits the buffer to JetBrains' or Google's public compiler endpoint over HTTPS. Keep sensitive/proprietary code on the local in-browser runtimes (**JavaScript**, **TypeScript**, **Python**), or self-host [`kotlin-compiler-server`](https://github.com/JetBrains/kotlin-compiler-server) / [`dart_services`](https://github.com/dart-lang/dart-pad/tree/main/pkgs/dart_services) if needed.
 
 ## JavaScript & TypeScript (`src/runtime/jsWorker.ts`, `src/runtime/jsFormat.ts`)
 

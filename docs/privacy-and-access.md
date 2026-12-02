@@ -27,5 +27,6 @@ Hosts can switch a room from **E2EE Link** to **Host Approval** inside the **Roo
 ## Honest Security Boundaries
 
 - **Confidentiality against relay & unapproved guests:** Cryptographically enforced by **AES-256-GCM** and **ECDH P-256**. Unapproved guests and public MQTT brokers cannot decrypt room content.
+- **Local vs External Compiler APIs when clicking Run:** **JavaScript**, **TypeScript**, and **Python (Pyodide Wasm)** compile and execute 100% locally inside your browser—source code never leaves your device. **Kotlin** (`api.kotlinlang.org`) and **Dart** (`stable.api.dartpad.dev`) send source code over HTTPS to third-party public compiler endpoints when you click **Run** (clearly marked as `External API` in the UI and detailed in [runtimes.md](runtimes.md)).
 - **View-only enforcement:** Because `coding-pages` has no backend authority filtering writes, `View-only` is enforced at the client editor layer (`EditorState.readOnly`) for cooperative collaboration rather than against a malicious client that already holds the room key. Revoking access rotates the room key cryptographically.
 - **Host identity:** Stored per-room in the creator's browser `localStorage` (`coding-pages:host:<roomId>`) so the host retains authority across page reloads.

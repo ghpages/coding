@@ -274,12 +274,26 @@ export function HeaderToolbar({
               >
                 <SelectValue />
               </SelectTrigger>
-              <SelectContent align="end">
-                {(Object.keys(LANGUAGE_META) as Language[]).map((key) => (
-                  <SelectItem key={key} value={key}>
-                    <span className="font-medium">{LANGUAGE_META[key].label}</span>
-                  </SelectItem>
-                ))}
+              <SelectContent align="end" className="min-w-[216px]">
+                {(Object.keys(LANGUAGE_META) as Language[]).map((key) => {
+                  const meta = LANGUAGE_META[key];
+                  return (
+                    <SelectItem key={key} value={key}>
+                      <span className="flex w-full items-center justify-between gap-3">
+                        <span className="font-medium">{meta.label}</span>
+                        <span
+                          className={`text-[11px] font-mono ${
+                            meta.locality === 'external'
+                              ? 'text-[var(--attention-fg)]'
+                              : 'text-[var(--fg-muted)]'
+                          }`}
+                        >
+                          {meta.localityLabel}
+                        </span>
+                      </span>
+                    </SelectItem>
+                  );
+                })}
               </SelectContent>
             </Select>
 

@@ -234,9 +234,19 @@ export function ConsolePanel({
                   </Badge>
                 )}
 
-              <Badge variant="default" className="hidden xl:inline-flex font-mono">
-                {LANGUAGE_META[language].runtimeLabel}
-              </Badge>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Badge
+                    variant={LANGUAGE_META[language].locality === 'external' ? 'attention' : 'default'}
+                    className="hidden xl:inline-flex font-mono cursor-default"
+                  >
+                    {LANGUAGE_META[language].runtimeLabel}
+                  </Badge>
+                </TooltipTrigger>
+                <TooltipContent className="max-w-[280px] leading-snug">
+                  {LANGUAGE_META[language].privacySummary}
+                </TooltipContent>
+              </Tooltip>
 
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -291,12 +301,8 @@ export function ConsolePanel({
                   <p className="font-sans text-[13.5px] font-medium text-[var(--fg-default)]">
                     Ready to run {LANGUAGE_META[language].label}
                   </p>
-                  <p className="font-sans text-[12.5px] text-[var(--fg-muted)] max-w-[38ch]">
-                    {language === 'kotlin'
-                      ? 'Compiled and executed via the official JetBrains Kotlin Compiler API.'
-                      : language === 'dart'
-                        ? 'Compiled with DartPad DDC and executed in an isolated browser sandbox.'
-                        : `Runs locally inside an isolated browser worker (${LANGUAGE_META[language].runtimeLabel}).`}
+                  <p className="font-sans text-[12.5px] text-[var(--fg-muted)] max-w-[42ch]">
+                    {LANGUAGE_META[language].privacySummary}
                   </p>
                 </div>
 

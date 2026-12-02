@@ -13,13 +13,19 @@ import type { Language } from '@/types';
 const ALL_LANGUAGES: Language[] = ['javascript', 'typescript', 'python', 'kotlin', 'dart'];
 
 describe('defaults and language metadata', () => {
-  it('defines metadata and non-empty starter code for every supported language', () => {
+  it('defines metadata, locality classification, and non-empty starter code for every supported language', () => {
     for (const lang of ALL_LANGUAGES) {
       expect(LANGUAGE_META[lang]).toBeDefined();
       expect(LANGUAGE_META[lang].label.length).toBeGreaterThan(0);
       expect(LANGUAGE_META[lang].filename.length).toBeGreaterThan(0);
+      expect(LANGUAGE_META[lang].privacySummary.length).toBeGreaterThan(10);
       expect(STARTER_CODE[lang].trim().length).toBeGreaterThan(20);
     }
+    expect(LANGUAGE_META.javascript.locality).toBe('local');
+    expect(LANGUAGE_META.typescript.locality).toBe('local');
+    expect(LANGUAGE_META.python.locality).toBe('local');
+    expect(LANGUAGE_META.kotlin.locality).toBe('external');
+    expect(LANGUAGE_META.dart.locality).toBe('external');
   });
 
   it('defaults to standard keymap (Vim optional/off) with line numbers and 2-space indentation', () => {

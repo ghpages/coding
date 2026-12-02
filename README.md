@@ -21,12 +21,17 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
 - **Privacy, E2EE & Host Approval**
   - End-to-end **AES-256-GCM** encryption by default (`#k=...` URL hash key never sent to servers or relays)
   - Optional **Host Approval (Waiting Room)** mode (`?room=<id>&access=approval`) with **ECDH P-256** key delivery, **Editor / View-only** roles, and **Revoke & Re-key**
-- **Multi-Language Runtime**
-  - **JavaScript** — isolated Web Worker with `console.*`, `console.table`, top-level `await`, and cancellable **Stop** button
-  - **TypeScript** — instantaneous local transpilation with `sucrase` inside the Web Worker
-  - **Python** — lazy-loaded **Pyodide (WebAssembly)** in a dedicated Web Worker with streaming `stdout`/`stderr` and automatic `loadPackagesFromImports`
-  - **Kotlin** — compiled and executed via JetBrains' official public Kotlin Compiler Server API (`api.kotlinlang.org`) with structured compiler diagnostics & stack traces
-  - **Dart** — compiled via Google's official DartPad DDC service (`stable.api.dartpad.dev`) and executed locally inside an isolated sandboxed iframe with `hotRestart()` reuse
+- **Multi-Language Runtime (In-Browser Local vs External Compiler API)**
+
+  | Language | Execution Mode | Compiler / Runtime | Source leaves browser on Run? |
+  | --- | --- | --- | --- |
+  | **JavaScript** | **Local (In-Browser)** | Native browser engine in isolated Web Worker | **No** — 100% local |
+  | **TypeScript** | **Local (In-Browser)** | Bundled `sucrase` transpiler + local Web Worker | **No** — 100% local |
+  | **Python** | **Local (In-Browser Wasm)** | Pyodide (CPython Wasm) in local Web Worker (runtime fetched once from CDN) | **No** — 100% local |
+  | **Kotlin** | **External Compiler API** | JetBrains public compiler server (`api.kotlinlang.org`) | **Yes** — sent over HTTPS when clicking Run |
+  | **Dart** | **External Compile API + Local Sandbox** | Google DartPad DDC (`stable.api.dartpad.dev`) → isolated sandboxed `<iframe>` (`hotRestart()`) | **Yes** — sent over HTTPS to compile when clicking Run |
+
+  > Editing & room sync remain **end-to-end encrypted (AES-256-GCM)** for all languages. For confidential code that must never leave your browser even during execution, use **JavaScript**, **TypeScript**, or **Python (Wasm)**.
 
 ## Development
 
