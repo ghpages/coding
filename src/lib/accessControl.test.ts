@@ -242,4 +242,52 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     guest.destroy();
     host.destroy();
   });
+
+  it('allows guests arriving without #h= (stripped hash or bare ?room=) to knock and receive signed approval', async () => {
+    const roomId = `ctrl-unpinned-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+    let hostPending: JoinRequest[] = [];
+    let guestGranted: { roomKeyB64: string; role: string } | null = null;
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: false,
+      onPendingChange: (list) => {
+        hostPending = list;
+      },
+    });
+    await host.ready;
+
+    // Guest has pinnedHostFingerprint: null (e.g. opened ?room=id without #h=)
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-unpinned',
+      userName: 'NoHashGuest',
+      userColor: '#d29922',
+      pinnedHostFingerprint: null,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        guestGranted = payload;
+      },
+    });
+
+    await guest.startKnocking('NoHashGuest');
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(hostPending).toHaveLength(1);
+    expect(hostPending[0].name).toBe('NoHashGuest');
+
+    const ok = await host.approveRequest('guest-unpinned', 'editor', roomKey);
+    expect(ok).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(guestGranted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+
+    guest.destroy();
+    host.destroy();
+  });
 });

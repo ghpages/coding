@@ -522,10 +522,12 @@ export class AccessController {
     if (this.destroyed) return;
 
     if (enableNetwork) {
-      const secret = this.isHost
-        ? this.hostSigningKeyPair!.fingerprint
-        : this.pinnedHostFingerprint ?? 'unpinned';
-      const opaqueTopic = await deriveOpaqueTopic('ctrl', this.roomId, secret);
+      // Derive an opaque SHA-256 control topic from the high-entropy roomId so:
+      // 1) Public MQTT wildcard subscribers cannot enumerate plaintext room IDs, AND
+      // 2) Guests arriving via stripped URLs (?room=... without #h=) or bare ?room=...
+      //    can still reach the host to request approval (while #h= guests still enforce
+      //    strict ECDSA host-key pinning + SAS code verification).
+      const opaqueTopic = await deriveOpaqueTopic('ctrl', this.roomId, 'v1-ctrl');
       if (this.destroyed) return;
       this.setupMqttRelay(opaqueTopic);
     }

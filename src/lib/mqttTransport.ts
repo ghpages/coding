@@ -295,7 +295,7 @@ export class MqttRelayTransport {
         }
         this.scheduleFailover();
       }
-    }, 4500);
+    }, 6000);
 
     ws.onopen = () => {
       if (this.destroyed || this.ws !== ws) return;
