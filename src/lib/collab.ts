@@ -132,6 +132,12 @@ export function sanitizeAwarenessUpdate(update: Uint8Array): {
               };
             }
           }
+          if (parsed.drawingDraft && typeof parsed.drawingDraft === 'object') {
+            const cleanDraft = sanitizeDrawingStroke(parsed.drawingDraft, 0);
+            if (cleanDraft) {
+              cleanState.drawingDraft = cleanDraft;
+            }
+          }
           sanitizedJson = JSON.stringify(cleanState);
         }
       }
@@ -403,12 +409,13 @@ export class CollabSession {
       this.onSyncStateChange?.('local');
     }
 
-    // Periodic awareness heartbeat + stale-peer cleanup
+    // Periodic awareness heartbeat + anti-entropy SyncStep1 (recovers any dropped MQTT QoS 0 frame)
     if (this.networkEnabled && typeof setInterval !== 'undefined') {
       this.heartbeatTimer = setInterval(() => {
         if (this.destroyed || !this.canTransmit()) return;
         this.pruneStalePeers();
         this.broadcast(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
+        this.broadcast(encodeSyncStep1Message(this.doc));
       }, AWARENESS_HEARTBEAT_MS);
     }
 

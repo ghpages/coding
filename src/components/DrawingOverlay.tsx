@@ -24,6 +24,7 @@ import {
   getStrokeLabelAnchor,
   hitTestStroke,
   pointsToSvgPath,
+  sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
 } from '@/lib/drawing';
 import type { DrawingPoint, DrawingStroke, DrawingTool } from '@/types';
@@ -199,11 +200,19 @@ export function DrawingOverlay({
   const [width, setWidth] = useState<number>(DRAWING_WIDTHS[1].value);
   const [draftStroke, setDraftStroke] = useState<DrawingStroke | null>(null);
   const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
+  const [remoteDrafts, setRemoteDrafts] = useState<DrawingStroke[]>([]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const isDrawingRef = useRef(false);
   const draftRef = useRef<DrawingStroke | null>(null);
-  const lastCursorSentRef = useRef(0);
+  const lastPresenceSentRef = useRef(0);
+  const lastPointerPtRef = useRef<DrawingPoint | null>(null);
+  const presenceFlushTimerRef = useRef<number | null>(null);
+  const pendingPresenceRef = useRef<{
+    pt: DrawingPoint | null;
+    draft: DrawingStroke | null;
+    isStrokeActive: boolean;
+  } | null>(null);
 
   // Follow userColor by default unless the user explicitly picked another swatch
   useEffect(() => {
@@ -212,10 +221,11 @@ export function DrawingOverlay({
     }
   }, [customColorPicked, userColor]);
 
-  // Subscribe to remote peers' live drawing cursors via Yjs Awareness
+  // Subscribe to remote peers' live drawing cursors AND live in-progress strokes via Awareness
   useEffect(() => {
-    const syncRemoteCursors = () => {
-      const next: RemoteDrawingCursor[] = [];
+    const syncRemoteDrawingState = () => {
+      const nextCursors: RemoteDrawingCursor[] = [];
+      const nextDrafts: DrawingStroke[] = [];
       session.awareness.getStates().forEach((state, clientId) => {
         if (clientId === session.doc.clientID) return;
         const dc = state?.drawingCursor as
@@ -229,7 +239,7 @@ export function DrawingOverlay({
           Number.isFinite(dc.x) &&
           Number.isFinite(dc.y)
         ) {
-          next.push({
+          nextCursors.push({
             clientId,
             name: sanitizeDisplayName(user?.name, 'Peer'),
             color: sanitizeHexColor(dc.color ?? user?.color),
@@ -238,42 +248,103 @@ export function DrawingOverlay({
             active: Boolean(dc.active),
           });
         }
+        if (state?.drawingDraft) {
+          const cleanDraft = sanitizeDrawingStroke(state.drawingDraft, clientId);
+          if (cleanDraft) {
+            nextDrafts.push(cleanDraft);
+          }
+        }
       });
-      setRemoteCursors(next);
+      setRemoteCursors(nextCursors);
+      setRemoteDrafts(nextDrafts);
     };
 
-    syncRemoteCursors();
-    session.awareness.on('change', syncRemoteCursors);
+    syncRemoteDrawingState();
+    session.awareness.on('change', syncRemoteDrawingState);
     return () => {
-      session.awareness.off('change', syncRemoteCursors);
+      session.awareness.off('change', syncRemoteDrawingState);
     };
   }, [session]);
 
-  // Clear local drawing cursor broadcast whenever Draw mode turns off or unmounts
+  // Clear local drawing cursor & live draft broadcast whenever Draw mode turns off or unmounts
   useEffect(() => {
-    if (!active || readOnly) {
-      session.awareness.setLocalStateField('drawingCursor', null);
-    }
-    return () => {
-      session.awareness.setLocalStateField('drawingCursor', null);
+    const clearPresence = () => {
+      if (presenceFlushTimerRef.current !== null) {
+        window.clearTimeout(presenceFlushTimerRef.current);
+        presenceFlushTimerRef.current = null;
+      }
+      pendingPresenceRef.current = null;
+      const prev = session.awareness.getLocalState();
+      if (prev && (prev.drawingCursor != null || prev.drawingDraft != null)) {
+        session.awareness.setLocalState({
+          ...prev,
+          drawingCursor: null,
+          drawingDraft: null,
+        });
+      }
     };
+    if (!active || readOnly) {
+      clearPresence();
+    }
+    return clearPresence;
   }, [active, readOnly, session]);
 
-  const publishDrawingCursor = useCallback(
-    (pt: DrawingPoint | null, isStrokeActive: boolean) => {
-      if (!pt) {
-        session.awareness.setLocalStateField('drawingCursor', null);
+  /**
+   * Publishes local pen cursor and live in-progress stroke together in a single
+   * Awareness update (leading + trailing 40ms throttle) so remote peers receive
+   * cursor tip and ink in the same frame without dropping trailing segments or
+   * doubling MQTT relay packet rate.
+   */
+  const publishDrawingPresence = useCallback(
+    (
+      pt: DrawingPoint | null,
+      draft: DrawingStroke | null,
+      isStrokeActive: boolean,
+      force = false,
+    ) => {
+      const sendNow = (
+        nextPt: DrawingPoint | null,
+        nextDraft: DrawingStroke | null,
+        nextActive: boolean,
+      ) => {
+        lastPresenceSentRef.current = performance.now();
+        const prev = session.awareness.getLocalState() ?? {};
+        session.awareness.setLocalState({
+          ...prev,
+          drawingCursor: nextPt
+            ? {
+                x: Math.round(nextPt.x * 10) / 10,
+                y: Math.round(nextPt.y * 10) / 10,
+                color,
+                active: nextActive,
+              }
+            : null,
+          drawingDraft: nextDraft,
+        });
+      };
+
+      const elapsed = performance.now() - lastPresenceSentRef.current;
+      if (force || elapsed >= 40) {
+        if (presenceFlushTimerRef.current !== null) {
+          window.clearTimeout(presenceFlushTimerRef.current);
+          presenceFlushTimerRef.current = null;
+        }
+        pendingPresenceRef.current = null;
+        sendNow(pt, draft, isStrokeActive);
         return;
       }
-      const now = performance.now();
-      if (now - lastCursorSentRef.current < 40) return;
-      lastCursorSentRef.current = now;
-      session.awareness.setLocalStateField('drawingCursor', {
-        x: Math.round(pt.x * 10) / 10,
-        y: Math.round(pt.y * 10) / 10,
-        color,
-        active: isStrokeActive,
-      });
+
+      pendingPresenceRef.current = { pt, draft, isStrokeActive };
+      if (presenceFlushTimerRef.current === null) {
+        presenceFlushTimerRef.current = window.setTimeout(() => {
+          presenceFlushTimerRef.current = null;
+          const queued = pendingPresenceRef.current;
+          pendingPresenceRef.current = null;
+          if (queued) {
+            sendNow(queued.pt, queued.draft, queued.isStrokeActive);
+          }
+        }, Math.max(10, 40 - elapsed));
+      }
     },
     [color, session],
   );
@@ -310,9 +381,10 @@ export function DrawingOverlay({
 
     e.currentTarget.setPointerCapture(e.pointerId);
     isDrawingRef.current = true;
-    publishDrawingCursor(pt, true);
+    lastPointerPtRef.current = pt;
 
     if (tool === 'eraser') {
+      publishDrawingPresence(pt, null, true, true);
       eraseAtPoint(pt);
       return;
     }
@@ -329,34 +401,43 @@ export function DrawingOverlay({
     };
     draftRef.current = nextDraft;
     setDraftStroke(nextDraft);
+    publishDrawingPresence(pt, nextDraft, true, true);
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
     if (!active || readOnly) return;
     const pt = toDocPoint(e.clientX, e.clientY);
     if (!pt) return;
+    lastPointerPtRef.current = pt;
 
-    publishDrawingCursor(pt, isDrawingRef.current);
-
-    if (!isDrawingRef.current) return;
+    if (!isDrawingRef.current) {
+      publishDrawingPresence(pt, null, false);
+      return;
+    }
 
     if (tool === 'eraser') {
+      publishDrawingPresence(pt, null, true);
       eraseAtPoint(pt);
       return;
     }
 
     const current = draftRef.current;
-    if (!current) return;
+    if (!current) {
+      publishDrawingPresence(pt, null, true);
+      return;
+    }
 
     const nextPoints =
       current.tool === 'arrow' || current.tool === 'rect'
         ? [current.points[0], pt]
         : appendPointSimplified(current.points, pt);
 
-    if (nextPoints === current.points) return;
-    const updated = { ...current, points: nextPoints };
-    draftRef.current = updated;
-    setDraftStroke(updated);
+    const updated = nextPoints === current.points ? current : { ...current, points: nextPoints };
+    if (updated !== current) {
+      draftRef.current = updated;
+      setDraftStroke(updated);
+    }
+    publishDrawingPresence(pt, updated, true);
   };
 
   const finishStroke = () => {
@@ -365,16 +446,26 @@ export function DrawingOverlay({
     const finished = draftRef.current;
     draftRef.current = null;
     setDraftStroke(null);
+    // Commit to Yjs CRDT first, then clear the ephemeral live draft so remote peers
+    // transition seamlessly from live draft to committed stroke without flicker.
     if (finished && finished.points.length > 0) {
       session.addDrawingStroke(finished);
     }
+    publishDrawingPresence(lastPointerPtRef.current, null, false, true);
   };
 
   const handlePointerLeave = () => {
     if (!isDrawingRef.current) {
-      publishDrawingCursor(null, false);
+      lastPointerPtRef.current = null;
+      publishDrawingPresence(null, null, false, true);
     }
   };
+
+  const committedIds = useMemo(() => new Set(strokes.map((s) => s.id)), [strokes]);
+  const liveRemoteDrafts = useMemo(
+    () => remoteDrafts.filter((d) => !committedIds.has(d.id)),
+    [committedIds, remoteDrafts],
+  );
 
   const authorLabels = useMemo(() => selectStrokeAuthorLabels(strokes), [strokes]);
   const draftAnchor = draftStroke ? getStrokeLabelAnchor(draftStroke) : null;
@@ -412,10 +503,12 @@ export function DrawingOverlay({
             onPointerMove={handlePointerMove}
             onPointerUp={finishStroke}
             onPointerCancel={finishStroke}
+            onLostPointerCapture={finishStroke}
             onPointerLeave={handlePointerLeave}
           >
             <g transform={`translate(${-scrollOffset.left}, ${-scrollOffset.top})`}>
               {strokes.map((s) => renderStrokeElement(s))}
+              {liveRemoteDrafts.map((s) => renderStrokeElement(s))}
               {draftStroke && renderStrokeElement(draftStroke)}
 
               {/* Author name badges anchored to stroke clusters */}

@@ -180,7 +180,8 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     sessionB.destroy();
   });
 
-  it('syncs collaborative drawing strokes across peers and supports undo/erase/clear', () => {
+  it('syncs collaborative drawing strokes live via doc updates and supports undo/erase/clear', () => {
+    const bobDrawingsHistory: number[] = [];
     const sessionA = new CollabSession({
       roomId: 'draw-sync-a',
       userName: 'Alice',
@@ -194,6 +195,12 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
       userColor: '#3fb950',
       requireEncryption: false,
       enableNetwork: false,
+      onDrawingsChange: (strokes) => bobDrawingsHistory.push(strokes.length),
+    });
+
+    // Forward incremental Y.Doc updates live from A to B
+    sessionA.doc.on('update', (u) => {
+      processCollabMessage(encodeDocUpdateMessage(u), sessionB.doc, sessionB.awareness);
     });
 
     sessionA.addDrawingStroke({
@@ -210,18 +217,79 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
       createdAt: Date.now(),
     });
 
-    const step1 = encodeSyncStep1Message(sessionB.doc);
-    const reply = processCollabMessage(step1, sessionA.doc, sessionA.awareness);
-    processCollabMessage(reply.reply!, sessionB.doc, sessionB.awareness);
-
     expect(sessionB.getDrawings()).toHaveLength(1);
     expect(sessionB.getDrawings()[0].tool).toBe('arrow');
     expect(sessionB.getDrawings()[0].id).toBe('stroke-1');
+    expect(bobDrawingsHistory).toContain(1);
 
     expect(sessionA.undoLastDrawingStroke(sessionA.doc.clientID)).toBe(true);
     expect(sessionA.getDrawings()).toHaveLength(0);
+    expect(sessionB.getDrawings()).toHaveLength(0);
 
     sessionA.destroy();
     sessionB.destroy();
+  });
+
+  it('preserves and sanitizes live drawingDraft and drawingCursor in awareness updates', () => {
+    const docA = new Y.Doc();
+    const docB = new Y.Doc();
+    const awareA = new awarenessProtocol.Awareness(docA);
+    const awareB = new awarenessProtocol.Awareness(docB);
+
+    awareA.setLocalState({
+      user: { name: 'Alice', color: '#a371f7', colorLight: '#a371f733' },
+      drawingCursor: { x: 120.45, y: 88.12, color: '#a371f7', active: true },
+      drawingDraft: {
+        id: 'drw-live-1',
+        tool: 'pen',
+        color: 'url(javascript:alert(1))',
+        width: 999,
+        points: [
+          { x: 10, y: 20 },
+          { x: Number.NaN, y: 30 },
+          { x: 120.45, y: 88.12 },
+        ],
+        authorId: docA.clientID,
+        authorName: 'Alice\x00',
+        createdAt: 12345,
+      },
+    });
+
+    const msg = encodeAwarenessMessage(awareA, [docA.clientID]);
+    processCollabMessage(msg, docB, awareB);
+
+    const stateB = awareB.getStates().get(docA.clientID) as
+      | {
+          drawingCursor?: { x: number; y: number; color: string; active: boolean };
+          drawingDraft?: {
+            id: string;
+            color: string;
+            width: number;
+            points: Array<{ x: number; y: number }>;
+            authorName: string;
+          };
+        }
+      | undefined;
+
+    expect(stateB?.drawingCursor).toEqual({
+      x: 120.5,
+      y: 88.1,
+      color: '#a371f7',
+      active: true,
+    });
+    expect(stateB?.drawingDraft).toBeDefined();
+    expect(stateB?.drawingDraft?.id).toBe('drw-live-1');
+    expect(stateB?.drawingDraft?.color).toBe('#2f81f7'); // sanitized fallback
+    expect(stateB?.drawingDraft?.width).toBe(32); // clamped max
+    expect(stateB?.drawingDraft?.authorName).toBe('Alice');
+    expect(stateB?.drawingDraft?.points).toEqual([
+      { x: 10, y: 20 },
+      { x: 120.5, y: 88.1 },
+    ]);
+
+    awareA.destroy();
+    awareB.destroy();
+    docA.destroy();
+    docB.destroy();
   });
 });
