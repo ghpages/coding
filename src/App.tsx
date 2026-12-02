@@ -251,6 +251,8 @@ export function App() {
                   session={room.session}
                   language={room.language}
                   settings={settings}
+                  drawings={room.drawings}
+                  userName={localUser.name}
                   readOnly={room.role === 'viewer'}
                   onRun={runtime.handleRun}
                   onClear={runtime.handleClear}

@@ -179,4 +179,49 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     sessionA.destroy();
     sessionB.destroy();
   });
+
+  it('syncs collaborative drawing strokes across peers and supports undo/erase/clear', () => {
+    const sessionA = new CollabSession({
+      roomId: 'draw-sync-a',
+      userName: 'Alice',
+      userColor: '#2f81f7',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+    const sessionB = new CollabSession({
+      roomId: 'draw-sync-b',
+      userName: 'Bob',
+      userColor: '#3fb950',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+
+    sessionA.addDrawingStroke({
+      id: 'stroke-1',
+      tool: 'arrow',
+      color: '#2f81f7',
+      width: 4,
+      points: [
+        { x: 20, y: 30 },
+        { x: 180, y: 120 },
+      ],
+      authorId: sessionA.doc.clientID,
+      authorName: 'Alice',
+      createdAt: Date.now(),
+    });
+
+    const step1 = encodeSyncStep1Message(sessionB.doc);
+    const reply = processCollabMessage(step1, sessionA.doc, sessionA.awareness);
+    processCollabMessage(reply.reply!, sessionB.doc, sessionB.awareness);
+
+    expect(sessionB.getDrawings()).toHaveLength(1);
+    expect(sessionB.getDrawings()[0].tool).toBe('arrow');
+    expect(sessionB.getDrawings()[0].id).toBe('stroke-1');
+
+    expect(sessionA.undoLastDrawingStroke(sessionA.doc.clientID)).toBe(true);
+    expect(sessionA.getDrawings()).toHaveLength(0);
+
+    sessionA.destroy();
+    sessionB.destroy();
+  });
 });

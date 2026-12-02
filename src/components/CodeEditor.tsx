@@ -37,7 +37,8 @@ import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
-import { Check, Copy, Eye, FileCode2, Redo2, Undo2 } from 'lucide-react';
+import { Check, Copy, Eye, EyeOff, FileCode2, PenTool, Redo2, Undo2 } from 'lucide-react';
+import { DrawingOverlay } from '@/components/DrawingOverlay';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -45,12 +46,21 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type { CollabSession } from '@/lib/collab';
-import type { CursorPosition, EditorSettings, Language, ThemeMode, VimMode } from '@/types';
+import type {
+  CursorPosition,
+  DrawingStroke,
+  EditorSettings,
+  Language,
+  ThemeMode,
+  VimMode,
+} from '@/types';
 
 interface CodeEditorProps {
   session: CollabSession;
   language: Language;
   settings: EditorSettings;
+  drawings: DrawingStroke[];
+  userName: string;
   readOnly?: boolean;
   onRun: () => void;
   onClear: () => void;
@@ -268,6 +278,8 @@ export function CodeEditor({
   session,
   language,
   settings,
+  drawings,
+  userName,
   readOnly = false,
   onRun,
   onClear,
@@ -281,6 +293,10 @@ export function CodeEditor({
   const [byteCount, setByteCount] = useState(0);
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
+  const [drawMode, setDrawMode] = useState(false);
+  const [showDrawings, setShowDrawings] = useState(true);
+  const [whiteboardMode, setWhiteboardMode] = useState(false);
+  const [scrollOffset, setScrollOffset] = useState({ left: 0, top: 0 });
 
   const { copied: codeCopied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
 
@@ -460,9 +476,17 @@ export function CodeEditor({
       head: initialPos,
     });
 
+    const scroller = view.scrollDOM;
+    const handleScroll = () => {
+      setScrollOffset({ left: scroller.scrollLeft, top: scroller.scrollTop });
+    };
+    scroller.addEventListener('scroll', handleScroll, { passive: true });
+    handleScroll();
+
     view.focus();
 
     return () => {
+      scroller.removeEventListener('scroll', handleScroll);
       view.destroy();
       viewRef.current = null;
     };
@@ -609,6 +633,57 @@ export function CodeEditor({
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
+                    variant="toggle"
+                    size="sm"
+                    aria-pressed={drawMode}
+                    onClick={() => {
+                      setDrawMode((prev) => {
+                        const next = !prev;
+                        if (next) setShowDrawings(true);
+                        return next;
+                      });
+                    }}
+                    className="h-[26px] px-2 text-[12px]"
+                  >
+                    <PenTool className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">Draw</span>
+                    {drawings.length > 0 && (
+                      <Badge variant="counter" className="tabular-nums">
+                        {drawings.length}
+                      </Badge>
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Draw over code / Whiteboard (synced via E2EE Yjs)</TooltipContent>
+              </Tooltip>
+
+              {drawings.length > 0 && !drawMode && (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => setShowDrawings((v) => !v)}
+                      aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
+                    >
+                      {showDrawings ? (
+                        <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                      ) : (
+                        <EyeOff className="h-3.5 w-3.5 text-[var(--fg-subtle)]" aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>
+                    {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
+                  </TooltipContent>
+                </Tooltip>
+              )}
+
+              <Separator orientation="vertical" className="mx-0.5 h-4" />
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
                     variant="ghost"
                     size="icon"
                     onClick={handleUndo}
@@ -640,6 +715,28 @@ export function CodeEditor({
             </>
           )}
 
+          {readOnly && drawings.length > 0 && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={() => setShowDrawings((v) => !v)}
+                  aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
+                >
+                  {showDrawings ? (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5 text-[var(--fg-subtle)]" aria-hidden="true" />
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
@@ -660,11 +757,29 @@ export function CodeEditor({
         </div>
       </div>
 
-      <div
-        className="flex-1 min-h-0 w-full overflow-hidden"
-        ref={containerRef}
-        aria-label="Collaborative code editor"
-      />
+      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+        <div
+          className="h-full w-full overflow-hidden"
+          ref={containerRef}
+          aria-label="Collaborative code editor"
+        />
+        <DrawingOverlay
+          session={session}
+          strokes={drawings}
+          active={drawMode && !readOnly}
+          visible={showDrawings}
+          whiteboard={whiteboardMode}
+          readOnly={readOnly}
+          userName={userName}
+          scrollOffset={scrollOffset}
+          onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
+          onExitDrawMode={() => {
+            setDrawMode(false);
+            setWhiteboardMode(false);
+            viewRef.current?.focus();
+          }}
+        />
+      </div>
     </div>
   );
 }

@@ -12,10 +12,12 @@ import {
   randomId,
 } from './crypto';
 import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import { MAX_DRAWING_STROKES, sanitizeDrawingStroke } from './drawing';
 import { MqttRelayTransport } from './mqttTransport';
 import type {
   ConsoleEntry,
   ConsoleLevel,
+  DrawingStroke,
   Language,
   PeerUser,
   SharedOutputMeta,
@@ -233,6 +235,7 @@ export interface CollabSessionOptions {
   onPeersChange?: (peers: PeerUser[]) => void;
   onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
+  onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 }
 
 export class CollabSession {
@@ -242,6 +245,7 @@ export class CollabSession {
   readonly yMeta: Y.Map<string>;
   readonly yOutput: Y.Array<ConsoleEntry>;
   readonly yOutputMeta: Y.Map<unknown>;
+  readonly yDrawings: Y.Array<DrawingStroke>;
   readonly awareness: awarenessProtocol.Awareness;
   readonly undoManager: Y.UndoManager;
   readonly indexeddbReady: Promise<void>;
@@ -267,6 +271,7 @@ export class CollabSession {
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
   private readonly onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
+  private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
@@ -278,12 +283,14 @@ export class CollabSession {
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
     this.onOutputChange = options.onOutputChange;
+    this.onDrawingsChange = options.onDrawingsChange;
 
     this.doc = new Y.Doc();
     this.yText = this.doc.getText('codemirror');
     this.yMeta = this.doc.getMap<string>('meta');
     this.yOutput = this.doc.getArray<ConsoleEntry>('output');
     this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
+    this.yDrawings = this.doc.getArray<DrawingStroke>('drawings');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     this.undoManager = new Y.UndoManager(this.yText);
 
@@ -323,6 +330,15 @@ export class CollabSession {
     this.unsubscribers.push(() => {
       this.yOutput.unobserve(handleOutputChange);
       this.yOutputMeta.unobserve(handleOutputChange);
+    });
+
+    // Observe collaborative drawing annotations synced across peers
+    const handleDrawingsChange = () => {
+      this.onDrawingsChange?.(this.getDrawings());
+    };
+    this.yDrawings.observe(handleDrawingsChange);
+    this.unsubscribers.push(() => {
+      this.yDrawings.unobserve(handleDrawingsChange);
     });
 
     // Broadcast local Y.Doc updates to BroadcastChannel + MQTT WSS relay
@@ -823,6 +839,57 @@ export class CollabSession {
     });
   }
 
+  getDrawings(): DrawingStroke[] {
+    const raw = this.yDrawings.toArray().slice(-MAX_DRAWING_STROKES);
+    const out: DrawingStroke[] = [];
+    for (let i = 0; i < raw.length; i++) {
+      const clean = sanitizeDrawingStroke(raw[i], i);
+      if (clean) out.push(clean);
+    }
+    return out;
+  }
+
+  addDrawingStroke(stroke: DrawingStroke): void {
+    const clean = sanitizeDrawingStroke(stroke, 0);
+    if (!clean) return;
+    this.doc.transact(() => {
+      if (this.yDrawings.length >= MAX_DRAWING_STROKES) {
+        this.yDrawings.delete(0, this.yDrawings.length - MAX_DRAWING_STROKES + 1);
+      }
+      this.yDrawings.push([clean]);
+    });
+  }
+
+  removeDrawingStroke(strokeId: string): boolean {
+    const arr = this.yDrawings.toArray();
+    const idx = arr.findIndex((s) => s && s.id === strokeId);
+    if (idx < 0) return false;
+    this.doc.transact(() => {
+      this.yDrawings.delete(idx, 1);
+    });
+    return true;
+  }
+
+  undoLastDrawingStroke(authorId?: number): boolean {
+    const arr = this.yDrawings.toArray();
+    for (let i = arr.length - 1; i >= 0; i--) {
+      if (authorId === undefined || arr[i]?.authorId === authorId) {
+        this.doc.transact(() => {
+          this.yDrawings.delete(i, 1);
+        });
+        return true;
+      }
+    }
+    return false;
+  }
+
+  clearDrawings(): void {
+    if (this.yDrawings.length === 0) return;
+    this.doc.transact(() => {
+      this.yDrawings.delete(0, this.yDrawings.length);
+    });
+  }
+
   /**
    * Purges all cached plaintext Yjs state from local IndexedDB and clears the
    * in-memory document. Used when access is revoked or a user deletes a room.
@@ -835,6 +902,9 @@ export class CollabSession {
       }
       if (this.yOutput.length > 0) {
         this.yOutput.delete(0, this.yOutput.length);
+      }
+      if (this.yDrawings.length > 0) {
+        this.yDrawings.delete(0, this.yDrawings.length);
       }
     }, REMOTE_ORIGIN);
     if (this.indexeddb) {

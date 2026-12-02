@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import {
+  BookOpen,
   Check,
   Code2,
   Copy,
@@ -345,6 +346,17 @@ export function HeaderToolbar({
               </Tooltip>
             </>
           )}
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button variant="ghost" size="icon" asChild aria-label="Documentation and guide">
+                <a href="./docs.html" target="_blank" rel="noopener noreferrer">
+                  <BookOpen className="h-4 w-4" aria-hidden="true" />
+                </a>
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Docs &amp; Guide (EN / 繁中)</TooltipContent>
+          </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>

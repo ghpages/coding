@@ -37,11 +37,16 @@ Browser A (Host)                             Browser B (Approved Guest)
    - `yText` (`doc.getText('codemirror')`): collaborative editor buffer with local per-user undo/redo via `Y.UndoManager`.
    - `yMeta` (`doc.getMap('meta')`): synchronizes the active runtime language (`javascript`, `typescript`, `python`, `kotlin`, `dart`).
    - `yOutput` (`doc.getArray('output')`) & `yOutputMeta` (`doc.getMap('outputMeta')`): synchronizes execution console logs (capped at 500 entries / 16 KB per entry), run status, duration, and runner attribution (`name`, `color`). View-only guests execute locally without overwriting room output.
+   - `yDrawings` (`doc.getArray('drawings')`): synchronizes PyTogether-style collaborative drawing annotations (**Pen**, **Highlighter**, **Arrow**, **Box**, **Eraser**) stored in scroll-relative coordinates so strokes stay aligned with scrolling code lines and also support a toggleable solid dot-grid **Whiteboard** mode.
    - `Awareness`: broadcasts sanitized display name, Primer hex color, and live cursor/selection ranges.
-2. **Three-Layer Sync & Persistence**
+2. **Why Static GitHub Pages Uses Public MQTT-over-WSS Relays (vs Conclave / WebRTC)**
+   - **GitHub Pages limitation:** GitHub Pages is a pure static file CDN (HTTP GET only). It has no server-side sockets and cannot directly bridge two browsers behind residential or corporate NATs.
+   - **Comparison with Conclave (WebRTC + PeerJS):** Even WebRTC P2P tools like [Conclave](https://conclave-team.github.io/conclave-site/#is-webrtc-secure) require a publicly reachable **Signaling Server** (PeerJS) and **STUN** servers for initial SDP/ICE exchange. Once connected, data travels directly peer-to-peer—which works well on open networks, but frequently stalls at `ice=checking` behind symmetric NATs, VPNs, or corporate firewalls unless a public **TURN** relay server is also provisioned.
+   - **`coding-pages` approach:** Encrypts every Yjs CRDT message inside the browser with **AES-256-GCM + AAD** and publishes ciphertext only over standard TLS WebSockets (`wss://broker.emqx.io:8084/mqtt` with automatic failover to `wss://test.mosquitto.org:8081/mqtt`) using **opaque SHA-256 hashed topics** (`coding-pages/v1/t/<sha256>`). This achieves near-100% firewall traversal with zero backend ops while keeping public brokers cryptographically blind.
+3. **Three-Layer Sync & Persistence**
    - **Local persistence (`y-indexeddb` + `coding-pages-meta`)**: stores CRDT room content (`coding-pages:<roomId>`), Saved Sessions list, and Git-like Edit History revisions in IndexedDB.
-   - **Same-browser tab sync (`BroadcastChannel`)**: zero-latency sync between tabs on the same browser.
-   - **Cross-device real-time sync (`MqttRelayTransport`)**: binary MQTT 3.1.1 over TLS WebSockets (`wss://broker.emqx.io:8084/mqtt` + failover `wss://test.mosquitto.org:8081/mqtt`) using opaque hashed topics (`coding-pages/v1/t/<sha256>`) derived from `roomId` + secret. Rotating the room key automatically rotates the MQTT topic as well.
+   - **Same-browser tab sync (`BroadcastChannel`)**: zero-latency sync between tabs on the same browser with zero network traffic.
+   - **Cross-device real-time sync (`MqttRelayTransport`)**: binary MQTT 3.1.1 over TLS WebSockets on opaque hashed topics derived from `roomId` + secret. Rotating the room key automatically rotates the MQTT topic as well.
 
 ## Undo/Redo & Git-Like Edit History (`src/lib/editHistory.ts`, `src/lib/lineDiff.ts`)
 

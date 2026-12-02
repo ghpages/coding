@@ -42,6 +42,7 @@ import type {
   AccessMode,
   ApprovedMember,
   ConsoleEntry,
+  DrawingStroke,
   EditRevision,
   GuestRole,
   JoinRequest,
@@ -215,9 +216,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     Boolean(initialRouteRef.current!.snapshot),
   );
 
-  // IndexedDB past sessions & Git-like edit history
+  // IndexedDB past sessions, Git-like edit history & collaborative drawings
   const [pastSessions, setPastSessions] = useState<SessionRecord[]>([]);
   const [revisions, setRevisions] = useState<EditRevision[]>([]);
+  const [drawings, setDrawings] = useState<DrawingStroke[]>([]);
 
   const roomKeyB64Ref = useRef(roomKeyB64);
   roomKeyB64Ref.current = roomKeyB64;
@@ -321,6 +323,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
     setGuestSasCode(null);
     setRevisions([]);
+    setDrawings([]);
     setRemoteExternalLangFlag(false);
     hostSigningPairRef.current = null;
 
@@ -355,6 +358,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           setLastDurationMs(null);
           setLastRunOk(null);
         }
+      },
+      onDrawingsChange: (nextDrawings) => {
+        if (active) setDrawings(nextDrawings);
       },
     });
 
@@ -563,6 +569,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             setLastDurationMs(persistedOut.meta.durationMs);
             setLastRunOk(persistedOut.meta.status === 'ok');
           }
+        }
+        const persistedDrawings = nextSession.getDrawings();
+        if (persistedDrawings.length > 0) {
+          setDrawings(persistedDrawings);
         }
       }
 
@@ -990,6 +1000,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     setSnapshotBanner,
     pastSessions,
     revisions,
+    drawings,
     handleChangeLanguage,
     handleCopyRoomLink,
     handleCopySnapshotLink,

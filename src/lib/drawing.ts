@@ -1,0 +1,196 @@
+import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import type { DrawingPoint, DrawingStroke, DrawingStrokeKind } from '@/types';
+
+export const MAX_DRAWING_STROKES = 500;
+export const MAX_POINTS_PER_STROKE = 600;
+
+export const DRAWING_COLORS = [
+  { label: 'Blue', hex: '#2f81f7' },
+  { label: 'Green', hex: '#3fb950' },
+  { label: 'Amber', hex: '#d29922' },
+  { label: 'Red', hex: '#f85149' },
+  { label: 'Purple', hex: '#a371f7' },
+  { label: 'Slate', hex: '#8d96a0' },
+] as const;
+
+export const DRAWING_WIDTHS = [
+  { label: 'S', value: 2 },
+  { label: 'M', value: 4 },
+  { label: 'L', value: 8 },
+] as const;
+
+const VALID_KINDS: ReadonlySet<string> = new Set(['pen', 'highlighter', 'arrow', 'rect']);
+
+function roundCoord(n: number): number {
+  return Math.round(n * 10) / 10;
+}
+
+/**
+ * Appends a point only if it moved at least `minDistance` px from the previous point
+ * (keeps Yjs CRDT payloads compact while preserving smooth curves).
+ */
+export function appendPointSimplified(
+  points: DrawingPoint[],
+  next: DrawingPoint,
+  minDistance = 2.5,
+): DrawingPoint[] {
+  const clean: DrawingPoint = { x: roundCoord(next.x), y: roundCoord(next.y) };
+  if (points.length === 0) return [clean];
+  if (points.length >= MAX_POINTS_PER_STROKE) return points;
+  const last = points[points.length - 1];
+  const dx = clean.x - last.x;
+  const dy = clean.y - last.y;
+  if (dx * dx + dy * dy < minDistance * minDistance) {
+    return points;
+  }
+  return [...points, clean];
+}
+
+/**
+ * Converts freehand points into a smooth SVG quadratic Bezier path string.
+ */
+export function pointsToSvgPath(points: readonly DrawingPoint[]): string {
+  if (points.length === 0) return '';
+  if (points.length === 1) {
+    const p = points[0];
+    return `M ${p.x} ${p.y} L ${p.x + 0.1} ${p.y + 0.1}`;
+  }
+  if (points.length === 2) {
+    return `M ${points[0].x} ${points[0].y} L ${points[1].x} ${points[1].y}`;
+  }
+
+  let d = `M ${points[0].x} ${points[0].y}`;
+  for (let i = 1; i < points.length - 1; i++) {
+    const midX = roundCoord((points[i].x + points[i + 1].x) / 2);
+    const midY = roundCoord((points[i].y + points[i + 1].y) / 2);
+    d += ` Q ${points[i].x} ${points[i].y} ${midX} ${midY}`;
+  }
+  const last = points[points.length - 1];
+  d += ` L ${last.x} ${last.y}`;
+  return d;
+}
+
+/**
+ * Computes arrowhead wing coordinates for an arrow from `start` to `end`.
+ */
+export function computeArrowHead(
+  start: DrawingPoint,
+  end: DrawingPoint,
+  headLength = 12,
+): { left: DrawingPoint; right: DrawingPoint } {
+  const angle = Math.atan2(end.y - start.y, end.x - start.x);
+  const spread = Math.PI / 6;
+  return {
+    left: {
+      x: roundCoord(end.x - headLength * Math.cos(angle - spread)),
+      y: roundCoord(end.y - headLength * Math.sin(angle - spread)),
+    },
+    right: {
+      x: roundCoord(end.x - headLength * Math.cos(angle + spread)),
+      y: roundCoord(end.y - headLength * Math.sin(angle + spread)),
+    },
+  };
+}
+
+function pointToSegmentDistance(p: DrawingPoint, a: DrawingPoint, b: DrawingPoint): number {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const lenSq = dx * dx + dy * dy;
+  if (lenSq === 0) {
+    return Math.hypot(p.x - a.x, p.y - a.y);
+  }
+  const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq));
+  const projX = a.x + t * dx;
+  const projY = a.y + t * dy;
+  return Math.hypot(p.x - projX, p.y - projY);
+}
+
+/**
+ * Hit-tests whether a point `(x, y)` intersects a given stroke (used by the Eraser tool).
+ */
+export function hitTestStroke(
+  stroke: DrawingStroke,
+  point: DrawingPoint,
+  tolerance = 10,
+): boolean {
+  const pts = stroke.points;
+  if (pts.length === 0) return false;
+
+  const threshold = Math.max(tolerance, stroke.width * 1.5);
+
+  if (stroke.tool === 'rect' && pts.length >= 2) {
+    const start = pts[0];
+    const end = pts[pts.length - 1];
+    const minX = Math.min(start.x, end.x);
+    const maxX = Math.max(start.x, end.x);
+    const minY = Math.min(start.y, end.y);
+    const maxY = Math.max(start.y, end.y);
+    const edges: Array<[DrawingPoint, DrawingPoint]> = [
+      [{ x: minX, y: minY }, { x: maxX, y: minY }],
+      [{ x: maxX, y: minY }, { x: maxX, y: maxY }],
+      [{ x: maxX, y: maxY }, { x: minX, y: maxY }],
+      [{ x: minX, y: maxY }, { x: minX, y: minY }],
+    ];
+    return edges.some(([a, b]) => pointToSegmentDistance(point, a, b) <= threshold);
+  }
+
+  if (stroke.tool === 'arrow' && pts.length >= 2) {
+    return pointToSegmentDistance(point, pts[0], pts[pts.length - 1]) <= threshold;
+  }
+
+  if (pts.length === 1) {
+    return Math.hypot(point.x - pts[0].x, point.y - pts[0].y) <= threshold;
+  }
+
+  for (let i = 0; i < pts.length - 1; i++) {
+    if (pointToSegmentDistance(point, pts[i], pts[i + 1]) <= threshold) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * Sanitizes a stroke loaded from Yjs (guards against malformed remote peer data).
+ */
+export function sanitizeDrawingStroke(raw: unknown, idx: number): DrawingStroke | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const s = raw as Partial<DrawingStroke>;
+  if (!Array.isArray(s.points) || s.points.length === 0) return null;
+
+  const tool: DrawingStrokeKind =
+    typeof s.tool === 'string' && VALID_KINDS.has(s.tool)
+      ? (s.tool as DrawingStrokeKind)
+      : 'pen';
+
+  const cleanPoints: DrawingPoint[] = [];
+  for (let i = 0; i < Math.min(s.points.length, MAX_POINTS_PER_STROKE); i++) {
+    const pt = s.points[i] as Partial<DrawingPoint> | undefined;
+    if (
+      pt &&
+      typeof pt.x === 'number' &&
+      typeof pt.y === 'number' &&
+      Number.isFinite(pt.x) &&
+      Number.isFinite(pt.y)
+    ) {
+      cleanPoints.push({ x: roundCoord(pt.x), y: roundCoord(pt.y) });
+    }
+  }
+  if (cleanPoints.length === 0) return null;
+
+  const width =
+    typeof s.width === 'number' && Number.isFinite(s.width)
+      ? Math.max(1, Math.min(32, s.width))
+      : 3;
+
+  return {
+    id: typeof s.id === 'string' && s.id.length > 0 ? s.id.slice(0, 64) : `stroke-${idx}`,
+    tool,
+    color: sanitizeHexColor(s.color),
+    width,
+    points: cleanPoints,
+    authorId: typeof s.authorId === 'number' ? s.authorId : 0,
+    authorName: sanitizeDisplayName(s.authorName),
+    createdAt: typeof s.createdAt === 'number' ? s.createdAt : 0,
+  };
+}

@@ -116,3 +116,23 @@ export interface EditRevision {
   additions: number;
   deletions: number;
 }
+
+export type DrawingTool = 'pen' | 'highlighter' | 'arrow' | 'rect' | 'eraser';
+
+export type DrawingStrokeKind = Exclude<DrawingTool, 'eraser'>;
+
+export interface DrawingPoint {
+  x: number;
+  y: number;
+}
+
+export interface DrawingStroke {
+  id: string;
+  tool: DrawingStrokeKind;
+  color: string;
+  width: number;
+  points: DrawingPoint[];
+  authorId: number;
+  authorName: string;
+  createdAt: number;
+}
