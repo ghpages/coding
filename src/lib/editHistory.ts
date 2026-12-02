@@ -90,7 +90,8 @@ export interface EditHistoryTrackerOptions {
  * Git-like idle-debounced edit history tracker persisted per room in IndexedDB.
  *
  * Automatically records an immutable revision after `idleMs` (default 3s) of typing
- * inactivity, as well as on manual checkpoints, before code runs, and on restores.
+ * inactivity, before code runs, on manual checkpoints, and on restores—skipping
+ * recording whenever there are no actual changes compared to the latest revision.
  */
 export class EditHistoryTracker {
   readonly roomId: string;
@@ -109,6 +110,7 @@ export class EditHistoryTracker {
   }
 
   async load(): Promise<EditRevision[]> {
+    this.cancelPending();
     const loaded = await listRevisions(this.roomId);
     if (this.destroyed) return [];
     this.revisions = loaded;
@@ -124,8 +126,22 @@ export class EditHistoryTracker {
     return this.revisions[0] ?? null;
   }
 
+  hasUnrecordedChanges(code: string, language: Language): boolean {
+    const latest = this.revisions[0] ?? null;
+    if (!latest) return code.length > 0;
+    if (latest.code === code && latest.language === language) return false;
+    if (latest.language !== language) return true;
+    return computeLineDiff(latest.code, code).hasChanges;
+  }
+
   scheduleIdleRecord(snapshot: RevisionSnapshotInput): void {
     if (this.destroyed) return;
+    // If buffer matches latest recorded revision (e.g. user undid back to HEAD), cancel pending timer
+    if (!this.hasUnrecordedChanges(snapshot.code, snapshot.language)) {
+      this.cancelPending();
+      return;
+    }
+
     this.pendingSnapshot = snapshot;
     if (this.idleTimer) {
       clearTimeout(this.idleTimer);
@@ -157,13 +173,8 @@ export class EditHistoryTracker {
     this.cancelPending();
 
     const latest = this.revisions[0] ?? null;
-    // Deduplicate unchanged states unless the user explicitly clicked Checkpoint
-    if (
-      latest &&
-      latest.code === snapshot.code &&
-      latest.language === snapshot.language &&
-      trigger !== 'checkpoint'
-    ) {
+    // Skip recording whenever there are no actual changes compared to HEAD
+    if (latest && !this.hasUnrecordedChanges(snapshot.code, snapshot.language)) {
       return null;
     }
 

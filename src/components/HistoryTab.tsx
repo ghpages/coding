@@ -60,6 +60,9 @@ export function HistoryTab({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [compareMode, setCompareMode] = useState<'vs-current' | 'vs-parent'>('vs-parent');
 
+  const latestRevision = revisions[0] ?? null;
+  const hasWorkingChanges = latestRevision ? latestRevision.code !== currentCode : currentCode.length > 0;
+
   const selectedIndex = useMemo(
     () => (selectedId ? revisions.findIndex((r) => r.id === selectedId) : -1),
     [revisions, selectedId],
@@ -109,16 +112,18 @@ export function HistoryTab({
           value={checkpointNote}
           onChange={(e) => setCheckpointNote(e.target.value)}
           maxLength={80}
-          disabled={readOnly}
+          disabled={readOnly || !hasWorkingChanges}
           placeholder={
             readOnly
               ? 'View-only mode — inspect history below'
-              : 'Checkpoint message (optional)...'
+              : !hasWorkingChanges
+                ? 'No changes since latest revision'
+                : 'Checkpoint message (optional)...'
           }
           aria-label="Checkpoint message"
           className="h-[26px] text-[12px]"
         />
-        <Button type="submit" variant="default" size="sm" disabled={readOnly}>
+        <Button type="submit" variant="default" size="sm" disabled={readOnly || !hasWorkingChanges}>
           <BookmarkPlus className="h-3.5 w-3.5" aria-hidden="true" />
           <span>Checkpoint</span>
         </Button>

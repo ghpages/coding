@@ -375,16 +375,19 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     });
     historyTrackerRef.current = tracker;
 
+    let historyReady = false;
     let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
     const handleTextObserve = () => {
       if (!active || gateStateRef.current !== 'granted') return;
       const code = nextSession.getCode();
-      tracker.scheduleIdleRecord({
-        code,
-        language: languageRef.current,
-        authorName: localUserRef.current.name,
-        authorColor: localUserRef.current.color,
-      });
+      if (historyReady) {
+        tracker.scheduleIdleRecord({
+          code,
+          language: languageRef.current,
+          authorName: localUserRef.current.name,
+          authorColor: localUserRef.current.color,
+        });
+      }
       if (metaSaveTimer) clearTimeout(metaSaveTimer);
       metaSaveTimer = setTimeout(() => {
         if (active) {
@@ -578,6 +581,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
       const loadedRevs = await tracker.load();
       if (!active) return;
+      historyReady = true;
       if (loadedRevs.length === 0 && gateStateRef.current === 'granted') {
         const initialCode = nextSession.getCode();
         if (initialCode.length > 0) {
@@ -810,6 +814,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       );
       if (rev) {
         showStatus(`Saved checkpoint ${rev.shortHash}`);
+      } else {
+        showStatus('No changes since last revision');
       }
     },
     [showStatus],

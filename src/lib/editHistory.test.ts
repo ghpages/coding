@@ -13,7 +13,7 @@ describe('EditHistoryTracker (idle-debounced Git-like history)', () => {
     vi.useRealTimers();
   });
 
-  it('records an automatic revision after idle period and deduplicates unchanged buffers', async () => {
+  it('records an automatic revision after idle period and skips recording whenever there are no changes', async () => {
     const snapshots: EditRevision[][] = [];
     const tracker = new EditHistoryTracker({
       roomId: 'hist-room-1',
@@ -30,16 +30,24 @@ describe('EditHistoryTracker (idle-debounced Git-like history)', () => {
     expect(tracker.getRevisions()).toHaveLength(1);
     expect(tracker.getLatest()?.summary).toBe('Initial buffer');
 
-    // Rapid typing resets idle timer
+    // Editing and reverting back to HEAD before idle fires cancels recording (no empty record!)
     tracker.scheduleIdleRecord({
-      code: 'const x = 10;',
+      code: 'const x = 999;',
       language: 'javascript',
       authorName: 'Alice',
       authorColor: '#2f81f7',
     });
-    await vi.advanceTimersByTimeAsync(2000);
+    await vi.advanceTimersByTimeAsync(1500);
+    tracker.scheduleIdleRecord({
+      code: 'const x = 1;',
+      language: 'javascript',
+      authorName: 'Alice',
+      authorColor: '#2f81f7',
+    });
+    await vi.advanceTimersByTimeAsync(3500);
     expect(tracker.getRevisions()).toHaveLength(1);
 
+    // Real edit after 3s idle records cleanly
     tracker.scheduleIdleRecord({
       code: 'const x = 10;\nconsole.log(x);',
       language: 'javascript',
@@ -53,21 +61,33 @@ describe('EditHistoryTracker (idle-debounced Git-like history)', () => {
     expect(tracker.getLatest()?.additions).toBe(2);
     expect(tracker.getLatest()?.deletions).toBe(1);
 
-    // Unchanged 'run' record should be deduplicated
-    const dup = await tracker.recordNow('run', {
+    // Unchanged 'run' AND unchanged 'checkpoint' MUST NOT create no-change records
+    const dupRun = await tracker.recordNow('run', {
       code: 'const x = 10;\nconsole.log(x);',
       language: 'javascript',
       authorName: 'Alice',
       authorColor: '#2f81f7',
     });
-    expect(dup).toBeNull();
-    expect(tracker.getRevisions()).toHaveLength(2);
+    expect(dupRun).toBeNull();
 
-    // Manual checkpoint always records even if code didn't change
-    const cp = await tracker.recordNow(
+    const dupCheckpoint = await tracker.recordNow(
       'checkpoint',
       {
         code: 'const x = 10;\nconsole.log(x);',
+        language: 'javascript',
+        authorName: 'Alice',
+        authorColor: '#2f81f7',
+      },
+      'Should skip because unchanged',
+    );
+    expect(dupCheckpoint).toBeNull();
+    expect(tracker.getRevisions()).toHaveLength(2);
+
+    // Checkpoint WITH actual changes records cleanly
+    const cp = await tracker.recordNow(
+      'checkpoint',
+      {
+        code: 'const x = 10;\nconsole.log(x * 2);',
         language: 'javascript',
         authorName: 'Alice',
         authorColor: '#2f81f7',
