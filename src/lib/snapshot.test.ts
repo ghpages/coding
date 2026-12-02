@@ -4,6 +4,8 @@ import {
   buildSnapshotUrl,
   decodeSnapshot,
   encodeSnapshot,
+  parseAccessModeFromSearch,
+  parseKeyFromHash,
   parseRoomFromSearch,
   parseSnapshotFromHash,
   sanitizeRoomId,
@@ -56,8 +58,25 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseRoomFromSearch('?foo=bar')).toBeNull();
   });
 
-  it('builds clean room URLs stripping snapshot hash', () => {
-    const url = buildRoomUrl('https://ghpages.github.io/coding/#s=abc', 'demo-room');
-    expect(url).toBe('https://ghpages.github.io/coding/?room=demo-room');
+  it('builds clean room URLs for E2EE link and Host Approval modes', () => {
+    const bare = buildRoomUrl('https://ghpages.github.io/coding/#s=abc', 'demo-room');
+    expect(bare).toBe('https://ghpages.github.io/coding/?room=demo-room');
+
+    const sampleKey = 'AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
+    const e2ee = buildRoomUrl('https://ghpages.github.io/coding/?access=approval', 'demo-room', {
+      keyB64: sampleKey,
+      accessMode: 'e2ee-link',
+    });
+    expect(e2ee).toBe(`https://ghpages.github.io/coding/?room=demo-room#k=${sampleKey}`);
+    expect(parseKeyFromHash(`#k=${sampleKey}`)).toBe(sampleKey);
+    expect(parseKeyFromHash('#k=short')).toBeNull();
+    expect(parseAccessModeFromSearch('?room=demo-room')).toBe('e2ee-link');
+
+    const approval = buildRoomUrl(e2ee, 'demo-room', {
+      keyB64: sampleKey,
+      accessMode: 'approval',
+    });
+    expect(approval).toBe('https://ghpages.github.io/coding/?room=demo-room&access=approval');
+    expect(parseAccessModeFromSearch('?room=demo-room&access=approval')).toBe('approval');
   });
 });

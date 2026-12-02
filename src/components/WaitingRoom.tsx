@@ -1,0 +1,139 @@
+import { useState } from 'react';
+import { KeyRound, Loader2, Lock, Plus, RefreshCw, ShieldAlert, ShieldX } from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import type { AccessGateState } from '@/types';
+
+interface WaitingRoomProps {
+  roomId: string;
+  gateState: Exclude<AccessGateState, 'granted'>;
+  userName: string;
+  onRequestAccess: (displayName: string) => void;
+  onCreateNewRoom: () => void;
+}
+
+export function WaitingRoom({
+  roomId,
+  gateState,
+  userName,
+  onRequestAccess,
+  onCreateNewRoom,
+}: WaitingRoomProps) {
+  const [nameDraft, setNameDraft] = useState(userName);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = nameDraft.trim().slice(0, 24) || userName;
+    onRequestAccess(clean);
+  };
+
+  const isWaiting = gateState === 'waiting';
+  const isDenied = gateState === 'denied';
+  const isRevoked = gateState === 'revoked';
+  const isMissingKey = gateState === 'missing-key';
+
+  return (
+    <main className="flex flex-1 min-h-0 items-center justify-center bg-[var(--bg-canvas-default)] p-6">
+      <div className="w-full max-w-[440px] rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] overflow-hidden">
+        {/* Primer Box Header */}
+        <div className="flex items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-4 py-3">
+          <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--fg-default)]">
+            {isDenied || isRevoked ? (
+              <ShieldX className="h-4 w-4 text-[var(--danger-fg)]" aria-hidden="true" />
+            ) : isMissingKey ? (
+              <KeyRound className="h-4 w-4 text-[var(--attention-fg)]" aria-hidden="true" />
+            ) : (
+              <Lock className="h-4 w-4 text-[var(--accent-fg)]" aria-hidden="true" />
+            )}
+            <span>
+              {isDenied
+                ? 'Access denied'
+                : isRevoked
+                  ? 'Access revoked'
+                  : isMissingKey
+                    ? 'Encrypted room'
+                    : 'Waiting for host approval'}
+            </span>
+          </div>
+          <span className="font-mono text-[11.5px] text-[var(--fg-muted)] truncate max-w-[160px]">
+            {roomId}
+          </span>
+        </div>
+
+        {/* Body */}
+        <div className="p-4 space-y-4">
+          {isWaiting && (
+            <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--accent-muted)] bg-[var(--accent-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--fg-default)]">
+              <Loader2
+                className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[var(--accent-fg)]"
+                aria-hidden="true"
+              />
+              <p className="m-0 leading-relaxed">
+                Your access request has been sent. Once the host approves, the room encryption key
+                is transferred directly via ECDH P-256 and the editor unlocks automatically.
+              </p>
+            </div>
+          )}
+
+          {isDenied && (
+            <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="m-0 leading-relaxed">
+                The room host declined your request. You can request access again or start your own
+                private room.
+              </p>
+            </div>
+          )}
+
+          {isRevoked && (
+            <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="m-0 leading-relaxed">
+                Your access to this room was revoked and the encryption key was rotated.
+              </p>
+            </div>
+          )}
+
+          {isMissingKey && (
+            <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--attention-fg)]">
+              <KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+              <p className="m-0 leading-relaxed">
+                This URL does not include an encryption key (<code className="font-mono">#k=...</code>
+                ). Ask the host for the full encrypted link, or request host approval below.
+              </p>
+            </div>
+          )}
+
+          <form onSubmit={handleSubmit} className="space-y-3">
+            <div className="space-y-1.5">
+              <label
+                htmlFor="waiting-room-name"
+                className="block text-[12px] font-medium text-[var(--fg-muted)]"
+              >
+                Display name shown to the host
+              </label>
+              <Input
+                id="waiting-room-name"
+                value={nameDraft}
+                onChange={(e) => setNameDraft(e.target.value)}
+                maxLength={24}
+                placeholder="Your name"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-1">
+              <Button type="submit" variant="primary">
+                <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{isWaiting ? 'Update Name & Re-send' : 'Request Host Approval'}</span>
+              </Button>
+              <Button type="button" variant="default" onClick={onCreateNewRoom}>
+                <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Create New Room</span>
+              </Button>
+            </div>
+          </form>
+        </div>
+      </div>
+    </main>
+  );
+}

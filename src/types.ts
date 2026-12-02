@@ -43,3 +43,29 @@ export interface SnapshotPayload {
   lang: Language;
   code: string;
 }
+
+export type AccessMode = 'e2ee-link' | 'approval';
+
+export type ParticipantRole = 'host' | 'editor' | 'viewer';
+
+export type GuestRole = 'editor' | 'viewer';
+
+export type AccessGateState = 'granted' | 'waiting' | 'denied' | 'revoked' | 'missing-key';
+
+export interface JoinRequest {
+  requestId: string;
+  guestId: string;
+  name: string;
+  color: string;
+  guestPubJwk: JsonWebKey;
+  requestedAt: number;
+}
+
+export interface ApprovedMember {
+  guestId: string;
+  name: string;
+  color: string;
+  role: GuestRole;
+  guestPubJwk: JsonWebKey;
+  approvedAt: number;
+}

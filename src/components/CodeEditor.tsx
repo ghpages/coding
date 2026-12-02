@@ -37,7 +37,8 @@ import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab } from 'y-codemirror.next';
 import * as Y from 'yjs';
-import { Check, Copy, FileCode2 } from 'lucide-react';
+import { Check, Copy, Eye, FileCode2 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { LANGUAGE_META } from '@/lib/defaults';
@@ -48,6 +49,7 @@ interface CodeEditorProps {
   session: CollabSession;
   language: Language;
   settings: EditorSettings;
+  readOnly?: boolean;
   onRun: () => void;
   onClear: () => void;
   onCopyCode: () => Promise<boolean>;
@@ -263,6 +265,7 @@ export function CodeEditor({
   session,
   language,
   settings,
+  readOnly = false,
   onRun,
   onClear,
   onCopyCode,
@@ -296,6 +299,7 @@ export function CodeEditor({
     gutter: new Compartment(),
     wrap: new Compartment(),
     tabSize: new Compartment(),
+    readOnly: new Compartment(),
   });
 
   useEffect(() => {
@@ -360,6 +364,10 @@ export function CodeEditor({
         c.tabSize.of([
           EditorState.tabSize.of(settings.tabSize),
           indentUnit.of(' '.repeat(settings.tabSize)),
+        ]),
+        c.readOnly.of([
+          EditorState.readOnly.of(readOnly),
+          EditorView.editable.of(!readOnly),
         ]),
         yCollab(session.yText, session.awareness, {
           undoManager: session.undoManager,
@@ -531,6 +539,17 @@ export function CodeEditor({
     });
   }, [settings.tabSize]);
 
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.dispatch({
+      effects: compartmentsRef.current.readOnly.reconfigure([
+        EditorState.readOnly.of(readOnly),
+        EditorView.editable.of(!readOnly),
+      ]),
+    });
+  }, [readOnly]);
+
   const handleCopy = async () => {
     const ok = await onCopyCode();
     if (ok) {
@@ -567,6 +586,12 @@ export function CodeEditor({
           <span className="hidden sm:inline text-[12px] text-[var(--fg-muted)] tabular-nums whitespace-nowrap">
             {formattedSize}
           </span>
+          {readOnly && (
+            <Badge variant="attention" className="ml-1">
+              <Eye className="h-3 w-3" aria-hidden="true" />
+              <span>View-only</span>
+            </Badge>
+          )}
         </div>
 
         <Tooltip>

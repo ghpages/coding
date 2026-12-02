@@ -1,5 +1,5 @@
 import { compressToEncodedURIComponent, decompressFromEncodedURIComponent } from 'lz-string';
-import type { Language, SnapshotPayload } from '../types';
+import type { AccessMode, Language, SnapshotPayload } from '../types';
 
 const VALID_LANGUAGES: ReadonlySet<string> = new Set([
   'javascript',
@@ -9,6 +9,7 @@ const VALID_LANGUAGES: ReadonlySet<string> = new Set([
   'dart',
 ]);
 const SNAPSHOT_HASH_PREFIX = '#s=';
+const KEY_HASH_PREFIX = '#k=';
 
 export function encodeSnapshot(lang: Language, code: string): string {
   const payload: SnapshotPayload = { v: 1, lang, code };
@@ -44,17 +45,46 @@ export function parseSnapshotFromHash(hash: string): SnapshotPayload | null {
   return decodeSnapshot(hash.slice(SNAPSHOT_HASH_PREFIX.length));
 }
 
+export function parseKeyFromHash(hash: string): string | null {
+  if (!hash.startsWith(KEY_HASH_PREFIX)) return null;
+  const candidate = hash.slice(KEY_HASH_PREFIX.length).trim();
+  if (!candidate || !/^[A-Za-z0-9_-]{32,64}$/.test(candidate)) return null;
+  return candidate;
+}
+
+export function parseAccessModeFromSearch(search: string): AccessMode {
+  const params = new URLSearchParams(search);
+  return params.get('access') === 'approval' ? 'approval' : 'e2ee-link';
+}
+
 export function buildSnapshotUrl(baseHref: string, lang: Language, code: string): string {
   const url = new URL(baseHref);
   url.searchParams.delete('room');
+  url.searchParams.delete('access');
   url.hash = `${SNAPSHOT_HASH_PREFIX}${encodeSnapshot(lang, code)}`;
   return url.toString();
 }
 
-export function buildRoomUrl(baseHref: string, roomId: string): string {
+export interface BuildRoomUrlOptions {
+  keyB64?: string | null;
+  accessMode?: AccessMode;
+}
+
+export function buildRoomUrl(
+  baseHref: string,
+  roomId: string,
+  options?: BuildRoomUrlOptions,
+): string {
   const url = new URL(baseHref);
   url.searchParams.set('room', roomId);
-  url.hash = '';
+
+  if (options?.accessMode === 'approval') {
+    url.searchParams.set('access', 'approval');
+    url.hash = '';
+  } else {
+    url.searchParams.delete('access');
+    url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';
+  }
   return url.toString();
 }
 

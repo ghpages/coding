@@ -1,17 +1,19 @@
 import { useState } from 'react';
 import {
-  BookOpen,
   Check,
   Code2,
   Copy,
   Link2,
+  Lock,
   Moon,
   Play,
   Plus,
+  ShieldCheck,
   Square,
   Sun,
   Terminal,
 } from 'lucide-react';
+import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import {
@@ -24,7 +26,15 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { LANGUAGE_META } from '@/lib/defaults';
-import type { EditorSettings, Language, PeerUser, RuntimeState, SyncState } from '@/types';
+import type {
+  AccessMode,
+  EditorSettings,
+  Language,
+  ParticipantRole,
+  PeerUser,
+  RuntimeState,
+  SyncState,
+} from '@/types';
 
 interface HeaderToolbarProps {
   roomId: string;
@@ -34,6 +44,10 @@ interface HeaderToolbarProps {
   runtimeState: RuntimeState;
   settings: EditorSettings;
   userName: string;
+  accessMode: AccessMode;
+  role: ParticipantRole;
+  pendingCount: number;
+  isLockedOut: boolean;
   activeRightTab: 'output' | 'info';
   onChangeLanguage: (lang: Language) => void;
   onRun: () => void;
@@ -55,6 +69,10 @@ export function HeaderToolbar({
   runtimeState,
   settings,
   userName,
+  accessMode,
+  role,
+  pendingCount,
+  isLockedOut,
   activeRightTab,
   onChangeLanguage,
   onRun,
@@ -111,7 +129,7 @@ export function HeaderToolbar({
 
   return (
     <header className="flex flex-wrap sm:flex-nowrap sm:h-[48px] shrink-0 items-center justify-between gap-x-3 gap-y-2 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-3 py-2 sm:py-0">
-      {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room-id) + live peers */}
+      {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room-id) + peers */}
       <div className="flex items-center gap-2 min-w-0 shrink-0">
         <div className="flex items-center gap-1.5 text-[13.5px]">
           <span
@@ -148,16 +166,17 @@ export function HeaderToolbar({
                 />
                 <span className="max-w-[116px] sm:max-w-[148px] truncate">{roomId}</span>
                 {roomCopied ? (
-                  <Check
-                    className="h-3 w-3 text-[var(--success-fg)]"
-                    aria-hidden="true"
-                  />
+                  <Check className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
                 ) : (
                   <Copy className="h-3 w-3 text-[var(--fg-muted)]" aria-hidden="true" />
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Copy live P2P room link (?room={roomId})</TooltipContent>
+            <TooltipContent>
+              {accessMode === 'approval'
+                ? 'Copy invite link (requires host approval)'
+                : 'Copy encrypted E2EE room link (#k=...)'}
+            </TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -171,156 +190,161 @@ export function HeaderToolbar({
                 <Plus className="h-4 w-4" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>New room</TooltipContent>
+            <TooltipContent>New encrypted room</TooltipContent>
           </Tooltip>
         </div>
 
         {/* Peer presence pills */}
-        <div
-          className="hidden md:flex items-center gap-1.5 pl-1"
-          aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
-        >
-          {peers.slice(0, 4).map((peer) =>
-            peer.isSelf && editingName ? (
-              <Input
-                key={peer.clientId}
-                value={draftName}
-                onChange={(e) => setDraftName(e.target.value)}
-                onBlur={commitName}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') commitName();
-                  if (e.key === 'Escape') {
-                    setDraftName(userName);
-                    setEditingName(false);
-                  }
-                }}
-                aria-label="Your display name"
-                autoFocus
-                maxLength={24}
-                className="h-[24px] w-[120px] rounded-full px-2.5 text-[11.5px]"
-              />
-            ) : (
-              <button
-                key={peer.clientId}
-                type="button"
-                onClick={() => {
-                  if (peer.isSelf) {
-                    setDraftName(userName);
-                    setEditingName(true);
-                  }
-                }}
-                title={peer.isSelf ? `${peer.name} (you — click to rename)` : peer.name}
-                aria-label={peer.isSelf ? `Rename yourself (${peer.name})` : peer.name}
-                className={`inline-flex h-[24px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
-                  peer.isSelf
-                    ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'
-                    : 'cursor-default'
-                }`}
-              >
-                <span
-                  className="h-2 w-2 rounded-full shrink-0"
-                  style={{ backgroundColor: peer.color }}
-                  aria-hidden="true"
+        {!isLockedOut && (
+          <div
+            className="hidden md:flex items-center gap-1.5 pl-1"
+            aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
+          >
+            {peers.slice(0, 4).map((peer) =>
+              peer.isSelf && editingName ? (
+                <Input
+                  key={peer.clientId}
+                  value={draftName}
+                  onChange={(e) => setDraftName(e.target.value)}
+                  onBlur={commitName}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') commitName();
+                    if (e.key === 'Escape') {
+                      setDraftName(userName);
+                      setEditingName(false);
+                    }
+                  }}
+                  aria-label="Your display name"
+                  autoFocus
+                  maxLength={24}
+                  className="h-[24px] w-[120px] rounded-full px-2.5 text-[11.5px]"
                 />
-                <span className="max-w-[92px] truncate">{peer.name}</span>
-              </button>
-            ),
-          )}
-          {peers.length > 4 && (
-            <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums">
-              +{peers.length - 4}
-            </span>
-          )}
-        </div>
+              ) : (
+                <button
+                  key={peer.clientId}
+                  type="button"
+                  onClick={() => {
+                    if (peer.isSelf) {
+                      setDraftName(userName);
+                      setEditingName(true);
+                    }
+                  }}
+                  title={peer.isSelf ? `${peer.name} (you — click to rename)` : peer.name}
+                  aria-label={peer.isSelf ? `Rename yourself (${peer.name})` : peer.name}
+                  className={`inline-flex h-[24px] items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
+                    peer.isSelf
+                      ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'
+                      : 'cursor-default'
+                  }`}
+                >
+                  <span
+                    className="h-2 w-2 rounded-full shrink-0"
+                    style={{ backgroundColor: peer.color }}
+                    aria-hidden="true"
+                  />
+                  <span className="max-w-[92px] truncate">{peer.name}</span>
+                </button>
+              ),
+            )}
+            {peers.length > 4 && (
+              <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums">
+                +{peers.length - 4}
+              </span>
+            )}
+          </div>
+        )}
       </div>
 
-      {/* Right: Runtime select, Primer primary green Run, Snapshot, Vim, Theme, Shortcuts */}
+      {/* Right: Runtime select, Run, Snapshot, Vim, Theme, Room & Access */}
       <div
         className="flex w-full sm:w-auto items-center justify-between sm:justify-end gap-1.5 shrink-0"
         role="toolbar"
         aria-label="Editor and runtime controls"
       >
-        <div className="flex items-center gap-1.5">
-          <Select
-            value={language}
-            onValueChange={(value) => onChangeLanguage(value as Language)}
-          >
-            <SelectTrigger
-              aria-label="Select programming language"
-              className="w-[114px] sm:w-[122px] text-[12.5px]"
+        {!isLockedOut && (
+          <div className="flex items-center gap-1.5">
+            <Select
+              value={language}
+              onValueChange={(value) => onChangeLanguage(value as Language)}
+              disabled={role === 'viewer'}
             >
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent align="end">
-              {(Object.keys(LANGUAGE_META) as Language[]).map((key) => (
-                <SelectItem key={key} value={key}>
-                  <span className="font-medium">{LANGUAGE_META[key].label}</span>
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+              <SelectTrigger
+                aria-label="Select programming language"
+                className="w-[114px] sm:w-[122px] text-[12.5px]"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                {(Object.keys(LANGUAGE_META) as Language[]).map((key) => (
+                  <SelectItem key={key} value={key}>
+                    <span className="font-medium">{LANGUAGE_META[key].label}</span>
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
 
-          {isRunning ? (
-            <Button
-              variant="destructive"
-              onClick={onStop}
-              aria-label="Stop running code"
-            >
-              <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-              <span>Stop</span>
-            </Button>
-          ) : (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button variant="primary" onClick={onRun}>
-                  <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                  <span>Run</span>
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
-            </Tooltip>
-          )}
-        </div>
+            {isRunning ? (
+              <Button variant="destructive" onClick={onStop} aria-label="Stop running code">
+                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                <span>Stop</span>
+              </Button>
+            ) : (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button variant="primary" onClick={onRun}>
+                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                    <span>Run</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
+              </Tooltip>
+            )}
+          </div>
+        )}
 
-        <Separator orientation="vertical" className="hidden sm:block mx-1" />
+        {!isLockedOut && <Separator orientation="vertical" className="hidden sm:block mx-1" />}
 
         <div className="flex items-center gap-1.5" role="group" aria-label="Workspace actions">
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="default"
-                onClick={handleCopySnapshot}
-                aria-label="Copy offline snapshot link"
-              >
-                {snapCopied ? (
-                  <Check
-                    className="h-3.5 w-3.5 text-[var(--success-fg)]"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
-                )}
-                <span className="hidden sm:inline">
-                  {snapCopied ? 'Copied' : 'Snapshot'}
-                </span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Copy offline compressed URL (#s=...)</TooltipContent>
-          </Tooltip>
+          {!isLockedOut && (
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="default"
+                    onClick={handleCopySnapshot}
+                    aria-label="Copy offline snapshot link"
+                  >
+                    {snapCopied ? (
+                      <Check
+                        className="h-3.5 w-3.5 text-[var(--success-fg)]"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
+                    )}
+                    <span className="hidden sm:inline">
+                      {snapCopied ? 'Copied' : 'Snapshot'}
+                    </span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Copy offline compressed URL (#s=...)</TooltipContent>
+              </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="toggle"
-                aria-pressed={settings.vimEnabled}
-                onClick={onToggleVim}
-              >
-                <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Vim</span>
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Toggle Vim keybindings (:set vim / :set novim)</TooltipContent>
-          </Tooltip>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="toggle"
+                    aria-pressed={settings.vimEnabled}
+                    onClick={onToggleVim}
+                  >
+                    <Terminal className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Vim</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Toggle Vim keybindings (:set vim / :set novim)</TooltipContent>
+              </Tooltip>
+            </>
+          )}
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -346,20 +370,34 @@ export function HeaderToolbar({
             </TooltipContent>
           </Tooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="toggle"
-                size="icon"
-                aria-pressed={activeRightTab === 'info'}
-                onClick={onToggleInfoTab}
-                aria-label="Toggle shortcuts and room panel"
-              >
-                <BookOpen className="h-4 w-4" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Shortcuts &amp; Room info (:help)</TooltipContent>
-          </Tooltip>
+          {!isLockedOut && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="toggle"
+                  aria-pressed={activeRightTab === 'info'}
+                  onClick={onToggleInfoTab}
+                  aria-label="Privacy, room access, and shortcuts"
+                  className="px-2"
+                >
+                  {accessMode === 'approval' ? (
+                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : (
+                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                  )}
+                  <span className="hidden lg:inline">
+                    {accessMode === 'approval' ? 'Approval' : 'E2EE'}
+                  </span>
+                  {pendingCount > 0 && (
+                    <Badge variant="attention" className="px-1.5 py-0 text-[11px] tabular-nums">
+                      {pendingCount}
+                    </Badge>
+                  )}
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Room access, E2EE privacy &amp; shortcuts (:help)</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
     </header>

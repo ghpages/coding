@@ -1,11 +1,19 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { Eye, UserCheck, UserX } from 'lucide-react';
 import { CodeEditor } from '@/components/CodeEditor';
 import { ConsolePanel } from '@/components/ConsolePanel';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { StatusBar } from '@/components/StatusBar';
+import { WaitingRoom } from '@/components/WaitingRoom';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import {
+  AccessController,
+  loadHostRoomRecord,
+  saveHostRoomRecord,
+} from '@/lib/accessControl';
 import { CollabSession } from '@/lib/collab';
+import { generateRoomKeyBase64Url, importRoomKey } from '@/lib/crypto';
 import {
   STARTER_CODE,
   generateRoomId,
@@ -17,17 +25,25 @@ import {
 import {
   buildRoomUrl,
   buildSnapshotUrl,
+  parseAccessModeFromSearch,
+  parseKeyFromHash,
   parseRoomFromSearch,
   parseSnapshotFromHash,
 } from '@/lib/snapshot';
 import { registerVimCommands } from '@/lib/vimCommands';
 import { RuntimeRunner } from '@/runtime/runner';
 import type {
+  AccessGateState,
+  AccessMode,
+  ApprovedMember,
   ConsoleEntry,
   ConsoleLevel,
   CursorPosition,
   EditorSettings,
+  GuestRole,
+  JoinRequest,
   Language,
+  ParticipantRole,
   PeerUser,
   RuntimeState,
   SnapshotPayload,
@@ -60,22 +76,107 @@ interface InitialRoute {
   roomId: string;
   isNewRoom: boolean;
   snapshot: SnapshotPayload | null;
+  roomKeyB64: string | null;
+  accessMode: AccessMode;
+  role: ParticipantRole;
+  gateState: AccessGateState;
 }
 
 function resolveInitialRoute(): InitialRoute {
+  // 1. Offline compressed snapshot (#s=...)
   const snapshot = parseSnapshotFromHash(window.location.hash);
   if (snapshot) {
     const roomId = generateRoomId();
-    return { roomId, isNewRoom: true, snapshot };
+    const roomKeyB64 = generateRoomKeyBase64Url();
+    saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'e2ee-link' });
+    return {
+      roomId,
+      isNewRoom: true,
+      snapshot,
+      roomKeyB64,
+      accessMode: 'e2ee-link',
+      role: 'host',
+      gateState: 'granted',
+    };
   }
+
+  // 2. Joining or reloading an existing ?room=...
   const existingRoom = parseRoomFromSearch(window.location.search);
   if (existingRoom) {
-    return { roomId: existingRoom, isNewRoom: false, snapshot: null };
+    const urlAccessMode = parseAccessModeFromSearch(window.location.search);
+    const hashKey = parseKeyFromHash(window.location.hash);
+    const savedHost = loadHostRoomRecord(existingRoom);
+
+    if (savedHost) {
+      const mode = urlAccessMode === 'approval' ? 'approval' : savedHost.accessMode;
+      if (mode !== savedHost.accessMode) {
+        saveHostRoomRecord(existingRoom, { ...savedHost, accessMode: mode });
+      }
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: savedHost.roomKeyB64,
+        accessMode: mode,
+        role: 'host',
+        gateState: 'granted',
+      };
+    }
+
+    if (urlAccessMode === 'approval') {
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: null,
+        accessMode: 'approval',
+        role: 'viewer',
+        gateState: 'waiting',
+      };
+    }
+
+    if (hashKey) {
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: hashKey,
+        accessMode: 'e2ee-link',
+        role: 'editor',
+        gateState: 'granted',
+      };
+    }
+
+    // Bare ?room=<id> with no #k= key and no host record
+    return {
+      roomId: existingRoom,
+      isNewRoom: false,
+      snapshot: null,
+      roomKeyB64: null,
+      accessMode: 'approval',
+      role: 'viewer',
+      gateState: 'missing-key',
+    };
   }
+
+  // 3. Brand-new room (default: E2EE Link with 256-bit key in #k=...)
   const roomId = generateRoomId();
-  const nextUrl = buildRoomUrl(window.location.href, roomId);
+  const roomKeyB64 = generateRoomKeyBase64Url();
+  saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'e2ee-link' });
+  const nextUrl = buildRoomUrl(window.location.href, roomId, {
+    keyB64: roomKeyB64,
+    accessMode: 'e2ee-link',
+  });
   window.history.replaceState(null, '', nextUrl);
-  return { roomId, isNewRoom: true, snapshot: null };
+  return {
+    roomId,
+    isNewRoom: true,
+    snapshot: null,
+    roomKeyB64,
+    accessMode: 'e2ee-link',
+    role: 'host',
+    gateState: 'granted',
+  };
 }
 
 const STARTER_SET = new Set(Object.values(STARTER_CODE).map((s) => s.trim()));
@@ -89,6 +190,19 @@ export function App() {
   const [localUser, setLocalUser] = useState(() => loadOrCreateLocalUser());
   const [settings, setSettings] = useState<EditorSettings>(() => loadSavedSettings());
   const [roomId, setRoomId] = useState<string>(() => initialRouteRef.current!.roomId);
+  const [roomKeyB64, setRoomKeyB64] = useState<string | null>(
+    () => initialRouteRef.current!.roomKeyB64,
+  );
+  const [accessMode, setAccessMode] = useState<AccessMode>(
+    () => initialRouteRef.current!.accessMode,
+  );
+  const [role, setRole] = useState<ParticipantRole>(() => initialRouteRef.current!.role);
+  const [gateState, setGateState] = useState<AccessGateState>(
+    () => initialRouteRef.current!.gateState,
+  );
+  const [pendingRequests, setPendingRequests] = useState<JoinRequest[]>([]);
+  const [approvedMembers, setApprovedMembers] = useState<ApprovedMember[]>([]);
+
   const [language, setLanguage] = useState<Language>(
     () => initialRouteRef.current!.snapshot?.lang ?? 'javascript',
   );
@@ -115,6 +229,12 @@ export function App() {
     Boolean(initialRouteRef.current!.snapshot),
   );
 
+  const roomKeyB64Ref = useRef(roomKeyB64);
+  roomKeyB64Ref.current = roomKeyB64;
+
+  const accessModeRef = useRef(accessMode);
+  accessModeRef.current = accessMode;
+
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
     const mq = window.matchMedia('(max-width: 820px)');
@@ -138,7 +258,7 @@ export function App() {
     statusTimerRef.current = window.setTimeout(() => {
       setStatusMessage('');
       statusTimerRef.current = null;
-    }, 3200);
+    }, 3400);
   }, []);
 
   const pendingSeedRef = useRef<{ isNewRoom: boolean; snapshot: SnapshotPayload | null }>({
@@ -150,12 +270,19 @@ export function App() {
   const sessionRef = useRef<CollabSession | null>(null);
   sessionRef.current = session;
 
+  const accessCtrlRef = useRef<AccessController | null>(null);
+
+  // Initialize CollabSession + AccessController per roomId
   useEffect(() => {
     let active = true;
+    const isHost = role === 'host';
+    const initialKeyB64 = roomKeyB64Ref.current;
+
     const nextSession = new CollabSession({
       roomId,
       userName: localUser.name,
       userColor: localUser.color,
+      requireEncryption: true,
       onSyncStateChange: (state) => {
         if (active) setSyncState(state);
       },
@@ -169,6 +296,84 @@ export function App() {
 
     sessionRef.current = nextSession;
     setSession(nextSession);
+
+    if (initialKeyB64) {
+      void importRoomKey(initialKeyB64).then((cryptoKey) => {
+        if (!active) return;
+        if (cryptoKey) {
+          nextSession.setRoomKey(cryptoKey);
+        } else {
+          setGateState('missing-key');
+        }
+      });
+    }
+
+    const ctrl = new AccessController({
+      roomId,
+      isHost,
+      userName: localUser.name,
+      userColor: localUser.color,
+      onPendingChange: (reqs) => {
+        if (!active) return;
+        setPendingRequests(reqs);
+        if (reqs.length > 0) {
+          showStatus(`${reqs[reqs.length - 1].name} is requesting access`);
+        }
+      },
+      onApprovedMembersChange: (members) => {
+        if (active) setApprovedMembers(members);
+      },
+      onGuestGranted: ({ roomKeyB64: grantedKey, role: grantedRole }) => {
+        if (!active) return;
+        setRoomKeyB64(grantedKey);
+        roomKeyB64Ref.current = grantedKey;
+        setRole(grantedRole);
+        setGateState('granted');
+        void importRoomKey(grantedKey).then((cryptoKey) => {
+          if (active && cryptoKey) {
+            nextSession.setRoomKey(cryptoKey);
+            showStatus(
+              grantedRole === 'viewer'
+                ? 'Approved (View-only) — synced via E2EE'
+                : 'Approved (Editor) — synced via E2EE',
+            );
+          }
+        });
+      },
+      onGuestDenied: () => {
+        if (!active) return;
+        setGateState('denied');
+      },
+      onGuestRoleChanged: (nextRole) => {
+        if (!active) return;
+        setRole(nextRole);
+        showStatus(nextRole === 'viewer' ? 'Host changed your role to View-only' : 'Host granted Edit access');
+      },
+      onGuestRekeyed: (rotatedKeyB64) => {
+        if (!active) return;
+        setRoomKeyB64(rotatedKeyB64);
+        roomKeyB64Ref.current = rotatedKeyB64;
+        void importRoomKey(rotatedKeyB64).then((cryptoKey) => {
+          if (active && cryptoKey) {
+            nextSession.setRoomKey(cryptoKey);
+            showStatus('Room encryption key rotated by host');
+          }
+        });
+      },
+      onGuestRevoked: () => {
+        if (!active) return;
+        setRoomKeyB64(null);
+        roomKeyB64Ref.current = null;
+        nextSession.setRoomKey(null);
+        setGateState('revoked');
+      },
+    });
+    accessCtrlRef.current = ctrl;
+
+    // Auto-knock immediately when a guest lands in waiting state (?access=approval)
+    if (!isHost && gateState === 'waiting') {
+      void ctrl.startKnocking(localUser.name);
+    }
 
     const { isNewRoom, snapshot } = pendingSeedRef.current;
 
@@ -192,8 +397,11 @@ export function App() {
 
     return () => {
       active = false;
+      ctrl.destroy();
+      accessCtrlRef.current = null;
       nextSession.destroy();
     };
+    // Re-create only when switching rooms
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [roomId]);
 
@@ -264,6 +472,7 @@ export function App() {
 
   const handleChangeLanguage = useCallback(
     (nextLang: Language) => {
+      if (role === 'viewer') return;
       setLanguage(nextLang);
       const activeSession = sessionRef.current;
       if (activeSession) {
@@ -278,15 +487,24 @@ export function App() {
       setRuntimeDetail('');
       showStatus(`Runtime: ${nextLang}`);
     },
-    [showStatus],
+    [role, showStatus],
   );
 
   const handleCopyRoomLink = useCallback(async () => {
-    const url = buildRoomUrl(window.location.href, roomId);
+    const url = buildRoomUrl(window.location.href, roomId, {
+      keyB64: roomKeyB64Ref.current,
+      accessMode: accessModeRef.current,
+    });
     window.history.replaceState(null, '', url);
     setSnapshotBanner(false);
     const ok = await copyText(url);
-    showStatus(ok ? 'Room link copied — share to collaborate live' : 'Failed to copy room link');
+    showStatus(
+      ok
+        ? accessModeRef.current === 'approval'
+          ? 'Invite link copied (host approval required)'
+          : 'Encrypted room link copied (#k=...)'
+        : 'Failed to copy room link',
+    );
     return ok;
   }, [roomId, showStatus]);
 
@@ -312,15 +530,31 @@ export function App() {
 
   const handleNewRoom = useCallback(() => {
     const nextRoom = generateRoomId();
+    const nextKey = generateRoomKeyBase64Url();
+    saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'e2ee-link' });
+
     pendingSeedRef.current = { isNewRoom: true, snapshot: null };
-    const nextUrl = buildRoomUrl(window.location.href, nextRoom);
+    roomKeyB64Ref.current = nextKey;
+    accessModeRef.current = 'e2ee-link';
+
+    const nextUrl = buildRoomUrl(window.location.href, nextRoom, {
+      keyB64: nextKey,
+      accessMode: 'e2ee-link',
+    });
     window.history.pushState(null, '', nextUrl);
+
+    setRoomKeyB64(nextKey);
+    setAccessMode('e2ee-link');
+    setRole('host');
+    setGateState('granted');
+    setPendingRequests([]);
+    setApprovedMembers([]);
     setSnapshotBanner(false);
     setEntries([]);
     setLastDurationMs(null);
     setLastRunOk(null);
     setRoomId(nextRoom);
-    showStatus(`Created room ${nextRoom}`);
+    showStatus(`Created encrypted room ${nextRoom}`);
   }, [showStatus]);
 
   const handleRenameUser = useCallback(
@@ -343,6 +577,113 @@ export function App() {
     showStatus(ok ? 'Output copied to clipboard' : 'Copy failed');
     return ok;
   }, [entries, showStatus]);
+
+  // --- Host privacy & approval handlers ---
+
+  const handleChangeAccessMode = useCallback(
+    (nextMode: AccessMode) => {
+      if (role !== 'host' || nextMode === accessModeRef.current) return;
+
+      let activeKeyB64 = roomKeyB64Ref.current ?? generateRoomKeyBase64Url();
+
+      if (nextMode === 'approval') {
+        // Rotate key when switching from open E2EE link -> Approval so previously shared #k= links lose future access
+        activeKeyB64 = generateRoomKeyBase64Url();
+        roomKeyB64Ref.current = activeKeyB64;
+        setRoomKeyB64(activeKeyB64);
+        void importRoomKey(activeKeyB64).then((cryptoKey) => {
+          if (cryptoKey) {
+            sessionRef.current?.setRoomKey(cryptoKey);
+          }
+        });
+        void accessCtrlRef.current?.distributeNewKeyToApproved(activeKeyB64);
+      }
+
+      accessModeRef.current = nextMode;
+      setAccessMode(nextMode);
+      saveHostRoomRecord(roomId, { roomKeyB64: activeKeyB64, accessMode: nextMode });
+
+      const nextUrl = buildRoomUrl(window.location.href, roomId, {
+        keyB64: activeKeyB64,
+        accessMode: nextMode,
+      });
+      window.history.replaceState(null, '', nextUrl);
+
+      showStatus(
+        nextMode === 'approval'
+          ? 'Host Approval enabled & room key rotated'
+          : 'Switched to E2EE Link mode (#k= restored)',
+      );
+    },
+    [role, roomId, showStatus],
+  );
+
+  const handleApproveRequest = useCallback(
+    (guestId: string, guestRole: GuestRole) => {
+      const key = roomKeyB64Ref.current;
+      if (!key) return;
+      void accessCtrlRef.current?.approveRequest(guestId, guestRole, key).then((ok) => {
+        if (ok) {
+          showStatus(`Approved guest as ${guestRole === 'viewer' ? 'View-only' : 'Editor'}`);
+        }
+      });
+    },
+    [showStatus],
+  );
+
+  const handleDenyRequest = useCallback(
+    (guestId: string) => {
+      if (accessCtrlRef.current?.denyRequest(guestId)) {
+        showStatus('Access request denied');
+      }
+    },
+    [showStatus],
+  );
+
+  const handleUpdateMemberRole = useCallback(
+    (guestId: string, nextRole: GuestRole) => {
+      if (accessCtrlRef.current?.updateMemberRole(guestId, nextRole)) {
+        showStatus(`Updated member role to ${nextRole === 'viewer' ? 'View-only' : 'Editor'}`);
+      }
+    },
+    [showStatus],
+  );
+
+  const handleRevokeMember = useCallback(
+    (guestId: string) => {
+      const rotatedKey = generateRoomKeyBase64Url();
+      roomKeyB64Ref.current = rotatedKey;
+      setRoomKeyB64(rotatedKey);
+      saveHostRoomRecord(roomId, { roomKeyB64: rotatedKey, accessMode: accessModeRef.current });
+
+      void importRoomKey(rotatedKey).then((cryptoKey) => {
+        if (cryptoKey) {
+          sessionRef.current?.setRoomKey(cryptoKey);
+        }
+      });
+      void accessCtrlRef.current?.revokeMemberAndRekey(guestId, rotatedKey).then((ok) => {
+        if (ok) {
+          showStatus('Member revoked & room key rotated');
+        }
+      });
+    },
+    [roomId, showStatus],
+  );
+
+  const handleGuestRequestAccess = useCallback(
+    (displayName: string) => {
+      setLocalUser((prev) => {
+        const updated = { ...prev, name: displayName };
+        saveLocalUserName(updated.name, updated.color);
+        sessionRef.current?.updateLocalUser(updated.name, updated.color);
+        return updated;
+      });
+      setGateState('waiting');
+      void accessCtrlRef.current?.startKnocking(displayName);
+      showStatus('Access request sent to host');
+    },
+    [showStatus],
+  );
 
   useEffect(() => {
     return registerVimCommands({
@@ -382,6 +723,9 @@ export function App() {
     window.addEventListener('pointerup', onUp);
   };
 
+  const isLockedOut = gateState !== 'granted';
+  const leadRequest = pendingRequests[0];
+
   return (
     <TooltipProvider delayDuration={300}>
       <div className="flex h-[100dvh] flex-col overflow-hidden bg-[var(--bg-canvas-default)] text-[var(--fg-default)]">
@@ -393,6 +737,10 @@ export function App() {
           runtimeState={runtimeState}
           settings={settings}
           userName={localUser.name}
+          accessMode={accessMode}
+          role={role}
+          pendingCount={pendingRequests.length}
+          isLockedOut={isLockedOut}
           activeRightTab={activeRightTab}
           onChangeLanguage={handleChangeLanguage}
           onRun={handleRun}
@@ -415,13 +763,62 @@ export function App() {
           }
         />
 
-        {snapshotBanner && (
+        {/* Host inline approval banner when a guest knocks */}
+        {role === 'host' && leadRequest && (
+          <div
+            className="flex flex-wrap shrink-0 items-center justify-between gap-2 border-b border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2 text-[12.5px] text-[var(--fg-default)]"
+            role="status"
+            aria-live="polite"
+          >
+            <div className="flex items-center gap-2">
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: leadRequest.color }}
+                aria-hidden="true"
+              />
+              <span>
+                <strong>{leadRequest.name}</strong> is requesting access to this room
+                {pendingRequests.length > 1 ? ` (+${pendingRequests.length - 1} more)` : ''}.
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => handleApproveRequest(leadRequest.guestId, 'editor')}
+              >
+                <UserCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Approve · Edit</span>
+              </Button>
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() => handleApproveRequest(leadRequest.guestId, 'viewer')}
+              >
+                <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>View-only</span>
+              </Button>
+              <Button
+                variant="ghost"
+                size="sm"
+                onClick={() => handleDenyRequest(leadRequest.guestId)}
+                className="text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+              >
+                <UserX className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Deny</span>
+              </Button>
+            </div>
+          </div>
+        )}
+
+        {snapshotBanner && !isLockedOut && (
           <div
             className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--accent-muted)] bg-[var(--accent-subtle)] px-3 py-2 text-[12.5px] text-[var(--fg-default)]"
             role="note"
           >
             <span>
-              Loaded from shared snapshot. Edits stay in a fresh live room you can share anytime.
+              Loaded from shared snapshot. Edits stay in a fresh encrypted live room you can share
+              anytime.
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
               <Button variant="default" size="sm" onClick={() => void handleCopyRoomLink()}>
@@ -434,68 +831,88 @@ export function App() {
           </div>
         )}
 
-        <main
-          className="workspace-split"
-          ref={workspaceRef}
-          style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
-        >
-          <section className="workspace-editor-pane" aria-label="Code editor pane">
-            {session && (
-              <CodeEditor
-                session={session}
-                language={language}
-                settings={settings}
-                onRun={handleRun}
-                onClear={handleClear}
-                onCopyCode={handleCopyCode}
-                onVimModeChange={setVimMode}
-                onCursorChange={setCursor}
-              />
-            )}
-          </section>
-
-          <div
-            className="workspace-divider"
-            role="separator"
-            aria-orientation={isStacked ? 'horizontal' : 'vertical'}
-            aria-label="Resize editor and output panels"
-            aria-valuenow={Math.round(splitPercent)}
-            aria-valuemin={25}
-            aria-valuemax={80}
-            tabIndex={0}
-            onPointerDown={startResize}
-            onKeyDown={(e) => {
-              const decKey = isStacked ? 'ArrowUp' : 'ArrowLeft';
-              const incKey = isStacked ? 'ArrowDown' : 'ArrowRight';
-              if (e.key === decKey) {
-                e.preventDefault();
-                setSplitPercent((p) => Math.max(25, p - 4));
-              } else if (e.key === incKey) {
-                e.preventDefault();
-                setSplitPercent((p) => Math.min(80, p + 4));
-              }
-            }}
-          />
-
-          <ConsolePanel
-            activeTab={activeRightTab}
-            onTabChange={setActiveRightTab}
-            entries={entries}
-            language={language}
-            runtimeState={runtimeState}
-            runtimeDetail={runtimeDetail}
-            lastDurationMs={lastDurationMs}
-            lastRunOk={lastRunOk}
+        {isLockedOut ? (
+          <WaitingRoom
             roomId={roomId}
+            gateState={gateState}
             userName={localUser.name}
-            peers={peers}
-            onClear={handleClear}
-            onCopyOutput={handleCopyOutput}
-            onCopyRoomLink={handleCopyRoomLink}
-            onCopySnapshotLink={handleCopySnapshotLink}
-            onRenameUser={handleRenameUser}
+            onRequestAccess={handleGuestRequestAccess}
+            onCreateNewRoom={handleNewRoom}
           />
-        </main>
+        ) : (
+          <main
+            className="workspace-split"
+            ref={workspaceRef}
+            style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
+          >
+            <section className="workspace-editor-pane" aria-label="Code editor pane">
+              {session && (
+                <CodeEditor
+                  session={session}
+                  language={language}
+                  settings={settings}
+                  readOnly={role === 'viewer'}
+                  onRun={handleRun}
+                  onClear={handleClear}
+                  onCopyCode={handleCopyCode}
+                  onVimModeChange={setVimMode}
+                  onCursorChange={setCursor}
+                />
+              )}
+            </section>
+
+            <div
+              className="workspace-divider"
+              role="separator"
+              aria-orientation={isStacked ? 'horizontal' : 'vertical'}
+              aria-label="Resize editor and output panels"
+              aria-valuenow={Math.round(splitPercent)}
+              aria-valuemin={25}
+              aria-valuemax={80}
+              tabIndex={0}
+              onPointerDown={startResize}
+              onKeyDown={(e) => {
+                const decKey = isStacked ? 'ArrowUp' : 'ArrowLeft';
+                const incKey = isStacked ? 'ArrowDown' : 'ArrowRight';
+                if (e.key === decKey) {
+                  e.preventDefault();
+                  setSplitPercent((p) => Math.max(25, p - 4));
+                } else if (e.key === incKey) {
+                  e.preventDefault();
+                  setSplitPercent((p) => Math.min(80, p + 4));
+                }
+              }}
+            />
+
+            <ConsolePanel
+              activeTab={activeRightTab}
+              onTabChange={setActiveRightTab}
+              entries={entries}
+              language={language}
+              runtimeState={runtimeState}
+              runtimeDetail={runtimeDetail}
+              lastDurationMs={lastDurationMs}
+              lastRunOk={lastRunOk}
+              roomId={roomId}
+              userName={localUser.name}
+              peers={peers}
+              accessMode={accessMode}
+              role={role}
+              pendingRequests={pendingRequests}
+              approvedMembers={approvedMembers}
+              onClear={handleClear}
+              onCopyOutput={handleCopyOutput}
+              onCopyRoomLink={handleCopyRoomLink}
+              onCopySnapshotLink={handleCopySnapshotLink}
+              onRenameUser={handleRenameUser}
+              onChangeAccessMode={handleChangeAccessMode}
+              onApproveRequest={handleApproveRequest}
+              onDenyRequest={handleDenyRequest}
+              onUpdateMemberRole={handleUpdateMemberRole}
+              onRevokeMember={handleRevokeMember}
+            />
+          </main>
+        )}
 
         <StatusBar
           vimMode={vimMode}

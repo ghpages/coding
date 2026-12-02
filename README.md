@@ -18,6 +18,9 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
   - **Yjs CRDT** synced in real time over public **MQTT WebSocket relays** (`broker.emqx.io` + automatic failover to `test.mosquitto.org`, works reliably across NAT/VPN/firewalls) + `BroadcastChannel` (instant same-browser multi-tab sync) + **IndexedDB** local persistence (`y-indexeddb`)
   - Live remote cursors & participant badges via `y-codemirror.next`
   - Share `?room=<room-id>` for live collaboration, or click **Snapshot** (`#s=...`) for a self-contained compressed URL that works offline
+- **Privacy, E2EE & Host Approval**
+  - End-to-end **AES-256-GCM** encryption by default (`#k=...` URL hash key never sent to servers or relays)
+  - Optional **Host Approval (Waiting Room)** mode (`?room=<id>&access=approval`) with **ECDH P-256** key delivery, **Editor / View-only** roles, and **Revoke & Re-key**
 - **Multi-Language Runtime**
   - **JavaScript** — isolated Web Worker with `console.*`, `console.table`, top-level `await`, and cancellable **Stop** button
   - **TypeScript** — instantaneous local transpilation with `sucrase` inside the Web Worker
@@ -44,7 +47,8 @@ npm run build
 
 Full guides live in [`docs/`](docs/README.md):
 
-- [Architecture](docs/architecture.md) — Yjs CRDT + WebRTC P2P sync, IndexedDB persistence, `#s=` snapshots, and Primer + shadcn/ui system
+- [Architecture](docs/architecture.md) — Yjs CRDT + MQTT-over-WSS sync, IndexedDB persistence, `#s=` snapshots, and Primer + shadcn/ui system
+- [Privacy & Access Control](docs/privacy-and-access.md) — AES-256-GCM E2EE, ECDH Host Approval waiting room, Editor/View-only roles, and key rotation
 - [Language Runtimes](docs/runtimes.md) — JavaScript, TypeScript, Python (Pyodide Wasm), Kotlin, and Dart execution details
 - [Vim Commands & Shortcuts](docs/vim-commands.md) — `:w`, `:run`, `:clear`, `:lang`, `:set`, `:share`, `:help`, and global bindings
 - [Deployment & Development](docs/deployment.md) — Local dev, Vitest test suite, and GitHub Pages CI/CD

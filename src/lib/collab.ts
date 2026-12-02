@@ -4,6 +4,7 @@ import * as decoding from 'lib0/decoding';
 import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
+import { decryptBytes, encryptBytes } from './crypto';
 import { MqttRelayTransport } from './mqttTransport';
 import type { Language, PeerUser, SyncState } from '../types';
 
@@ -124,6 +125,8 @@ export interface CollabSessionOptions {
   roomId: string;
   userName: string;
   userColor: string;
+  roomKey?: CryptoKey | null;
+  requireEncryption?: boolean;
   enableNetwork?: boolean;
   onSyncStateChange?: (state: SyncState) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
@@ -139,6 +142,8 @@ export class CollabSession {
   readonly undoManager: Y.UndoManager;
   readonly indexeddbReady: Promise<void>;
 
+  private roomKey: CryptoKey | null;
+  private readonly requireEncryption: boolean;
   private indexeddb: IndexeddbPersistence | null = null;
   private channel: BroadcastChannel | null = null;
   private relay: MqttRelayTransport | null = null;
@@ -155,6 +160,8 @@ export class CollabSession {
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
+    this.roomKey = options.roomKey ?? null;
+    this.requireEncryption = options.requireEncryption ?? true;
     this.onSyncStateChange = options.onSyncStateChange;
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
@@ -224,7 +231,7 @@ export class CollabSession {
     // 2. Same-browser instant tab sync via BroadcastChannel
     this.setupBroadcastChannel();
 
-    // 3. Cross-device / cross-network real-time sync via MQTT over WSS
+    // 3. Cross-device / cross-network real-time sync via MQTT over WSS (AES-256-GCM E2EE)
     if (options.enableNetwork !== false) {
       this.setupMqttRelay();
     } else {
@@ -234,13 +241,12 @@ export class CollabSession {
     // Periodic awareness heartbeat + stale-peer cleanup
     if (options.enableNetwork !== false && typeof setInterval !== 'undefined') {
       this.heartbeatTimer = setInterval(() => {
-        if (this.destroyed) return;
+        if (this.destroyed || !this.canTransmit()) return;
         this.pruneStalePeers();
         this.broadcast(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
       }, AWARENESS_HEARTBEAT_MS);
     }
 
-    // Clean up local awareness on tab close / reload & monitor online/offline
     if (typeof window !== 'undefined') {
       const handleUnload = () => {
         awarenessProtocol.removeAwarenessStates(
@@ -266,6 +272,51 @@ export class CollabSession {
     this.emitPeers();
   }
 
+  private canTransmit(): boolean {
+    return !this.requireEncryption || this.roomKey !== null;
+  }
+
+  setRoomKey(key: CryptoKey | null): void {
+    if (this.destroyed) return;
+    const hadKey = this.roomKey !== null;
+    this.roomKey = key;
+
+    if (key) {
+      // Immediately initiate encrypted sync handshake once unlocked or rotated
+      this.initiateHandshake();
+      if (!hadKey && this.retrySyncTimer) {
+        clearTimeout(this.retrySyncTimer);
+      }
+      this.retrySyncTimer = setTimeout(() => {
+        if (!this.destroyed && this.roomKey && this.peerLastSeen.size === 0) {
+          this.initiateHandshake();
+        }
+      }, 1200);
+    } else {
+      // Revoked: clear remote peers immediately
+      const remoteIds = Array.from(this.peerLastSeen.keys());
+      if (remoteIds.length > 0) {
+        awarenessProtocol.removeAwarenessStates(this.awareness, remoteIds, REMOTE_ORIGIN);
+      }
+    }
+  }
+
+  private async encodeWire(plaintext: Uint8Array): Promise<Uint8Array | null> {
+    if (this.requireEncryption) {
+      if (!this.roomKey) return null;
+      return encryptBytes(this.roomKey, plaintext);
+    }
+    return this.roomKey ? encryptBytes(this.roomKey, plaintext) : plaintext;
+  }
+
+  private async decodeWire(wire: Uint8Array): Promise<Uint8Array | null> {
+    if (this.requireEncryption) {
+      if (!this.roomKey) return null;
+      return decryptBytes(this.roomKey, wire);
+    }
+    return this.roomKey ? decryptBytes(this.roomKey, wire) : wire;
+  }
+
   private setupBroadcastChannel(): void {
     if (typeof BroadcastChannel === 'undefined') return;
     try {
@@ -274,17 +325,12 @@ export class CollabSession {
 
       channel.onmessage = (event: MessageEvent<Uint8Array>) => {
         if (this.destroyed || !(event.data instanceof Uint8Array)) return;
-        const result = processCollabMessage(event.data, this.doc, this.awareness, REMOTE_ORIGIN);
-        if (result.replies) {
-          for (const reply of result.replies) {
-            channel.postMessage(reply);
-          }
-        }
+        void this.handleIncomingWire(event.data, 'channel');
       };
 
-      channel.postMessage(encodeSyncStep1Message(this.doc));
-      channel.postMessage(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
-      channel.postMessage(encodeQueryAwarenessMessage());
+      if (this.canTransmit()) {
+        this.initiateHandshake();
+      }
     } catch {
       // BroadcastChannel unavailable in restricted contexts
     }
@@ -304,15 +350,15 @@ export class CollabSession {
         if (this.destroyed) return;
         this.relayConnected = true;
         this.updateSyncState();
-        this.initiateHandshake();
-
-        // Retry handshake once after 1.2s if no remote peer replied yet (handles simultaneous join)
-        if (this.retrySyncTimer) clearTimeout(this.retrySyncTimer);
-        this.retrySyncTimer = setTimeout(() => {
-          if (!this.destroyed && this.relayConnected && this.peerLastSeen.size === 0) {
-            this.initiateHandshake();
-          }
-        }, 1200);
+        if (this.canTransmit()) {
+          this.initiateHandshake();
+          if (this.retrySyncTimer) clearTimeout(this.retrySyncTimer);
+          this.retrySyncTimer = setTimeout(() => {
+            if (!this.destroyed && this.relayConnected && this.canTransmit() && this.peerLastSeen.size === 0) {
+              this.initiateHandshake();
+            }
+          }, 1200);
+        }
       },
       onDisconnected: () => {
         if (this.destroyed) return;
@@ -321,20 +367,42 @@ export class CollabSession {
       },
       onMessage: (payload) => {
         if (this.destroyed) return;
-        const result = processCollabMessage(payload, this.doc, this.awareness, REMOTE_ORIGIN);
-        if (result.replies) {
-          for (const reply of result.replies) {
-            this.relay?.publish(reply);
-          }
-        }
+        void this.handleIncomingWire(payload, 'relay');
       },
     });
   }
 
+  private async handleIncomingWire(
+    wire: Uint8Array,
+    source: 'channel' | 'relay',
+  ): Promise<void> {
+    if (this.destroyed || !this.canTransmit()) return;
+    const plain = await this.decodeWire(wire);
+    if (!plain || this.destroyed) return;
+
+    const result = processCollabMessage(plain, this.doc, this.awareness, REMOTE_ORIGIN);
+    if (!result.replies) return;
+
+    for (const reply of result.replies) {
+      const encoded = await this.encodeWire(reply);
+      if (!encoded || this.destroyed) continue;
+      if (source === 'channel') {
+        try {
+          this.channel?.postMessage(encoded);
+        } catch {
+          // ignore
+        }
+      } else {
+        this.relay?.publish(encoded);
+      }
+    }
+  }
+
   private initiateHandshake(): void {
-    this.relay?.publish(encodeSyncStep1Message(this.doc));
-    this.relay?.publish(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
-    this.relay?.publish(encodeQueryAwarenessMessage());
+    if (!this.canTransmit()) return;
+    this.broadcast(encodeSyncStep1Message(this.doc));
+    this.broadcast(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
+    this.broadcast(encodeQueryAwarenessMessage());
   }
 
   private pruneStalePeers(): void {
@@ -365,16 +433,20 @@ export class CollabSession {
   }
 
   private broadcast(msg: Uint8Array): void {
-    if (this.channel) {
-      try {
-        this.channel.postMessage(msg);
-      } catch {
-        // Ignore closed channel
+    if (!this.canTransmit() || this.destroyed) return;
+    void this.encodeWire(msg).then((encoded) => {
+      if (!encoded || this.destroyed) return;
+      if (this.channel) {
+        try {
+          this.channel.postMessage(encoded);
+        } catch {
+          // Ignore closed channel
+        }
       }
-    }
-    if (this.relay) {
-      this.relay.publish(msg);
-    }
+      if (this.relay) {
+        this.relay.publish(encoded);
+      }
+    });
   }
 
   private emitPeers(): void {
