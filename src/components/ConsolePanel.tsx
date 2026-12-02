@@ -407,26 +407,6 @@ export function ConsolePanel({
                       <button
                         type="button"
                         role="radio"
-                        aria-checked={accessMode === 'e2ee-link'}
-                        onClick={() => onChangeAccessMode('e2ee-link')}
-                        className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                          accessMode === 'e2ee-link'
-                            ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
-                            : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
-                        }`}
-                      >
-                        <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
-                          <KeyRound className="h-3.5 w-3.5 text-[var(--accent-fg)]" aria-hidden="true" />
-                          <span>E2EE Link</span>
-                        </span>
-                        <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                          Anyone with the full <code className="font-mono">#k=...</code> link can edit.
-                        </span>
-                      </button>
-
-                      <button
-                        type="button"
-                        role="radio"
                         aria-checked={accessMode === 'approval'}
                         onClick={() => onChangeAccessMode('approval')}
                         className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
@@ -441,6 +421,26 @@ export function ConsolePanel({
                         </span>
                         <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
                           Waiting room. Guests receive the key only after you approve.
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={accessMode === 'e2ee-link'}
+                        onClick={() => onChangeAccessMode('e2ee-link')}
+                        className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                          accessMode === 'e2ee-link'
+                            ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                            : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                          <KeyRound className="h-3.5 w-3.5 text-[var(--accent-fg)]" aria-hidden="true" />
+                          <span>E2EE Link</span>
+                        </span>
+                        <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                          Anyone with the full <code className="font-mono">#k=...</code> link can edit.
                         </span>
                       </button>
                     </div>

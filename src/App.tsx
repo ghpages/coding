@@ -89,13 +89,13 @@ function resolveInitialRoute(): InitialRoute {
   if (snapshot) {
     const roomId = generateRoomId();
     const roomKeyB64 = generateRoomKeyBase64Url();
-    saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'e2ee-link' });
+    saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'approval' });
     return {
       roomId,
       isNewRoom: true,
       snapshot,
       roomKeyB64,
-      accessMode: 'e2ee-link',
+      accessMode: 'approval',
       role: 'host',
       gateState: 'granted',
     };
@@ -160,13 +160,13 @@ function resolveInitialRoute(): InitialRoute {
     };
   }
 
-  // 3. Brand-new room (default: E2EE Link with 256-bit key in #k=...)
+  // 3. Brand-new room (default: Host Approval with 256-bit AES-GCM key kept off URL)
   const roomId = generateRoomId();
   const roomKeyB64 = generateRoomKeyBase64Url();
-  saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'e2ee-link' });
+  saveHostRoomRecord(roomId, { roomKeyB64, accessMode: 'approval' });
   const nextUrl = buildRoomUrl(window.location.href, roomId, {
     keyB64: roomKeyB64,
-    accessMode: 'e2ee-link',
+    accessMode: 'approval',
   });
   window.history.replaceState(null, '', nextUrl);
   return {
@@ -174,7 +174,7 @@ function resolveInitialRoute(): InitialRoute {
     isNewRoom: true,
     snapshot: null,
     roomKeyB64,
-    accessMode: 'e2ee-link',
+    accessMode: 'approval',
     role: 'host',
     gateState: 'granted',
   };
@@ -613,20 +613,20 @@ export function App() {
   const handleNewRoom = useCallback(() => {
     const nextRoom = generateRoomId();
     const nextKey = generateRoomKeyBase64Url();
-    saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'e2ee-link' });
+    saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'approval' });
 
     pendingSeedRef.current = { isNewRoom: true, snapshot: null };
     roomKeyB64Ref.current = nextKey;
-    accessModeRef.current = 'e2ee-link';
+    accessModeRef.current = 'approval';
 
     const nextUrl = buildRoomUrl(window.location.href, nextRoom, {
       keyB64: nextKey,
-      accessMode: 'e2ee-link',
+      accessMode: 'approval',
     });
     window.history.pushState(null, '', nextUrl);
 
     setRoomKeyB64(nextKey);
-    setAccessMode('e2ee-link');
+    setAccessMode('approval');
     setRole('host');
     setGateState('granted');
     setPendingRequests([]);
@@ -637,7 +637,7 @@ export function App() {
     setLastDurationMs(null);
     setLastRunOk(null);
     setRoomId(nextRoom);
-    showStatus(`Created encrypted room ${nextRoom}`);
+    showStatus(`Created private room ${nextRoom} (Host Approval)`);
   }, [showStatus]);
 
   const handleRenameUser = useCallback(

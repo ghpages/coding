@@ -19,8 +19,8 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
   - Live remote cursors, participant badges, and **shared synced console output** (everyone in the room sees execution logs & who triggered the run in real time)
   - Share `?room=<room-id>` for live collaboration, or click **Snapshot** (`#s=...`) for a self-contained compressed URL that works offline
 - **Privacy, E2EE & Host Approval**
-  - End-to-end **AES-256-GCM** encryption by default (`#k=...` URL hash key never sent to servers or relays)
-  - Optional **Host Approval (Waiting Room)** mode (`?room=<id>&access=approval`) with **ECDH P-256** key delivery, **Editor / View-only** roles, and **Revoke & Re-key**
+  - **Host Approval (Waiting Room)** enabled by default (`?room=<id>&access=approval`) with **ECDH P-256** key delivery, **Editor / View-only** roles, and **Revoke & Re-key**
+  - All room sync traffic is end-to-end encrypted with **AES-256-GCM**; hosts can also switch to **E2EE Link** (`#k=...`) for instant join-by-link collaboration
 - **Multi-Language Runtime (In-Browser Local vs External Compiler API)**
 
   | Language | Execution Mode | Compiler / Runtime | Source leaves browser on Run? |
