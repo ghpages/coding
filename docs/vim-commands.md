@@ -12,6 +12,7 @@ Global shortcuts work across the workspace, including for View-only guests and r
 | `Ctrl + K` / `⌘ + K` | Clear console output |
 | `Ctrl + Z` / `⌘ + Z` | Undo edit (`Y.UndoManager`) |
 | `Ctrl + Shift + Z` / `⌘ + Shift + Z` / `Ctrl + Y` | Redo edit (`Y.UndoManager`) |
+| `u` / `Ctrl + R` (Vim Normal mode) | Undo / Redo via `Y.UndoManager` (supports repeat counts like `3u` and `2<C-r>`, plus `:u` / `:undo` / `:red` / `:redo`) |
 
 ## Custom Ex Commands
 

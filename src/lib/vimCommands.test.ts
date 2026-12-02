@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
+import { CodeMirror } from '@replit/codemirror-vim';
 import { DEFAULT_SETTINGS } from './defaults';
-import { applySetDirective, parseLanguageAlias } from './vimCommands';
+import { applySetDirective, parseLanguageAlias, registerVimCommands, runVimYjsHistory } from './vimCommands';
 
 describe('vim command helpers', () => {
   it('parses language aliases', () => {
@@ -57,5 +58,27 @@ describe('vim command helpers', () => {
     const bg = applySetDirective('bg=light', DEFAULT_SETTINGS);
     expect(bg.ok).toBe(true);
     expect(bg.patch).toEqual({ theme: 'light' });
+  });
+
+  it('wires Vim CodeMirror.commands.undo/redo safely to Yjs history bridge', () => {
+    const noop = () => undefined;
+    const cleanup = registerVimCommands({
+      onRun: noop,
+      onClear: noop,
+      onChangeLanguage: noop,
+      onShareSnapshot: noop,
+      onOpenHelp: noop,
+      onUpdateSettings: noop,
+      onStatusMessage: noop,
+    });
+
+    const cmds = CodeMirror.commands as Record<string, unknown>;
+    expect(typeof cmds.undo).toBe('function');
+    expect(typeof cmds.redo).toBe('function');
+    // Safely returns false when called without a live EditorView
+    expect(runVimYjsHistory(undefined, true)).toBe(false);
+    expect(runVimYjsHistory({}, false)).toBe(false);
+
+    cleanup();
   });
 });

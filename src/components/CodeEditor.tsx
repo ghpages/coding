@@ -528,6 +528,9 @@ export function CodeEditor({
       return;
     }
     const handler = (event: { mode?: string; subMode?: string }) => {
+      // Seal Y.UndoManager capture group on Vim mode transitions so each
+      // Insert session (`i...<Esc>`) undoes cleanly as a single atomic `u` step.
+      session.undoManager.stopCapturing();
       onVimModeChangeRef.current(parseVimMode(event.mode, event.subMode));
     };
     cm.on('vim-mode-change', handler);

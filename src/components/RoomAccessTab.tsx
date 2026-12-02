@@ -26,6 +26,7 @@ import type {
 } from '@/types';
 
 const VIM_EX_COMMANDS: Array<{ cmd: string; desc: string }> = [
+  { cmd: 'u  /  Ctrl+r', desc: 'Undo / redo via Y.UndoManager (supports counts like 3u, :u, :redo)' },
   { cmd: ':w  /  :run', desc: 'Execute current buffer in browser runtime' },
   { cmd: ':clear', desc: 'Clear console output' },
   { cmd: ':lang js|ts|py|kt|dart', desc: 'Switch runtime (synced across room peers)' },

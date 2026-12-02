@@ -352,6 +352,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       ],
       vimTitle: 'Vim Ex Commands (when Vim mode is ON)',
       vimRows: [
+        { cmd: 'u  /  Ctrl+r', desc: 'Undo / redo via Y.UndoManager (also :u, :undo, :red, :redo)' },
         { cmd: ':w  /  :run', desc: 'Execute current buffer' },
         { cmd: ':clear  /  :cl', desc: 'Clear console output' },
         { cmd: ':lang js|ts|py|kt|dart', desc: 'Switch runtime language (synced across room)' },
@@ -615,6 +616,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       ],
       vimTitle: 'Vim Ex 指令（開啟 Vim 模式時）',
       vimRows: [
+        { cmd: 'u  /  Ctrl+r', desc: '透過 Y.UndoManager 復原 / 重做（亦支援 3u、:u、:undo、:redo）' },
         { cmd: ':w  /  :run', desc: '執行目前程式碼' },
         { cmd: ':clear  /  :cl', desc: '清除 Console 輸出' },
         { cmd: ':lang js|ts|py|kt|dart', desc: '切換程式語言（同步給房間所有人）' },

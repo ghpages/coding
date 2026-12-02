@@ -14,6 +14,7 @@
 | `Ctrl + K` / `⌘ + K` | 清除 Console 輸出 |
 | `Ctrl + Z` / `⌘ + Z` | 復原編輯（Undo，`Y.UndoManager`） |
 | `Ctrl + Shift + Z` / `⌘ + Shift + Z` / `Ctrl + Y` | 重做編輯（Redo，`Y.UndoManager`） |
+| `u` / `Ctrl + R`（Vim Normal 模式） | 透過 `Y.UndoManager` 復原 / 重做（支援次數前綴如 `3u`、`2<C-r>` 與 `:u` / `:undo` / `:red` / `:redo`） |
 
 ## 內建 Vim Ex 指令
 
