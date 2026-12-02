@@ -21,6 +21,7 @@ import {
   appendPointSimplified,
   buildColorPalette,
   computeArrowHead,
+  encodeCompactDrawingDraft,
   getStrokeLabelAnchor,
   hitTestStroke,
   pointsToSvgPath,
@@ -291,9 +292,9 @@ export function DrawingOverlay({
 
   /**
    * Publishes local pen cursor and live in-progress stroke together in a single
-   * Awareness update (leading + trailing 40ms throttle) so remote peers receive
-   * cursor tip and ink in the same frame without dropping trailing segments or
-   * doubling MQTT relay packet rate.
+   * compact Awareness update (leading + trailing 80ms throttle, ~12.5 fps) so
+   * remote peers see live ink without releasing the mouse while staying safely
+   * under public MQTT broker publish rate limits.
    */
   const publishDrawingPresence = useCallback(
     (
@@ -319,12 +320,12 @@ export function DrawingOverlay({
                 active: nextActive,
               }
             : null,
-          drawingDraft: nextDraft,
+          drawingDraft: nextDraft ? encodeCompactDrawingDraft(nextDraft) : null,
         });
       };
 
       const elapsed = performance.now() - lastPresenceSentRef.current;
-      if (force || elapsed >= 40) {
+      if (force || elapsed >= 80) {
         if (presenceFlushTimerRef.current !== null) {
           window.clearTimeout(presenceFlushTimerRef.current);
           presenceFlushTimerRef.current = null;
@@ -343,7 +344,7 @@ export function DrawingOverlay({
           if (queued) {
             sendNow(queued.pt, queued.draft, queued.isStrokeActive);
           }
-        }, Math.max(10, 40 - elapsed));
+        }, Math.max(15, 80 - elapsed));
       }
     },
     [color, session],
@@ -379,7 +380,12 @@ export function DrawingOverlay({
     const pt = toDocPoint(e.clientX, e.clientY);
     if (!pt) return;
 
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // Synthetic or unsupported pointer capture
+    }
     isDrawingRef.current = true;
     lastPointerPtRef.current = pt;
 

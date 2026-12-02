@@ -9,6 +9,7 @@ import {
   encodeSyncStep1Message,
   processCollabMessage,
 } from './collab';
+import { sanitizeDrawingStroke } from './drawing';
 
 describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
   it('syncs document text between two peers via SyncStep1 handshake and incremental updates', () => {
@@ -265,7 +266,7 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
             id: string;
             color: string;
             width: number;
-            points: Array<{ x: number; y: number }>;
+            pts: number[];
             authorName: string;
           };
         }
@@ -282,7 +283,10 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     expect(stateB?.drawingDraft?.color).toBe('#2f81f7'); // sanitized fallback
     expect(stateB?.drawingDraft?.width).toBe(32); // clamped max
     expect(stateB?.drawingDraft?.authorName).toBe('Alice');
-    expect(stateB?.drawingDraft?.points).toEqual([
+    expect(stateB?.drawingDraft?.pts).toEqual([10, 20, 120.5, 88.1]);
+
+    const decoded = sanitizeDrawingStroke(stateB?.drawingDraft, 0);
+    expect(decoded?.points).toEqual([
       { x: 10, y: 20 },
       { x: 120.5, y: 88.1 },
     ]);

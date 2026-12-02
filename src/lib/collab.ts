@@ -12,7 +12,11 @@ import {
   randomId,
 } from './crypto';
 import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
-import { MAX_DRAWING_STROKES, sanitizeDrawingStroke } from './drawing';
+import {
+  MAX_DRAWING_STROKES,
+  encodeCompactDrawingDraft,
+  sanitizeDrawingStroke,
+} from './drawing';
 import { MqttRelayTransport } from './mqttTransport';
 import type {
   ConsoleEntry,
@@ -135,7 +139,7 @@ export function sanitizeAwarenessUpdate(update: Uint8Array): {
           if (parsed.drawingDraft && typeof parsed.drawingDraft === 'object') {
             const cleanDraft = sanitizeDrawingStroke(parsed.drawingDraft, 0);
             if (cleanDraft) {
-              cleanState.drawingDraft = cleanDraft;
+              cleanState.drawingDraft = encodeCompactDrawingDraft(cleanDraft);
             }
           }
           sanitizedJson = JSON.stringify(cleanState);

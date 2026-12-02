@@ -233,13 +233,46 @@ export function hitTestStroke(
   return false;
 }
 
+export interface CompactDrawingDraft {
+  id: string;
+  tool: DrawingStrokeKind;
+  color: string;
+  width: number;
+  pts: number[];
+  authorId: number;
+  authorName: string;
+  createdAt: number;
+}
+
 /**
- * Sanitizes a stroke loaded from Yjs (guards against malformed remote peer data).
+ * Encodes an in-progress drawing stroke using a flat `[x0, y0, x1, y1, ...]` coordinate
+ * array to cut live Awareness MQTT payload size by more than half.
+ */
+export function encodeCompactDrawingDraft(stroke: DrawingStroke): CompactDrawingDraft {
+  const pts: number[] = [];
+  const limit = Math.min(stroke.points.length, MAX_POINTS_PER_STROKE);
+  for (let i = 0; i < limit; i++) {
+    pts.push(roundCoord(stroke.points[i].x), roundCoord(stroke.points[i].y));
+  }
+  return {
+    id: stroke.id.slice(0, 64),
+    tool: stroke.tool,
+    color: sanitizeHexColor(stroke.color),
+    width: Math.max(1, Math.min(32, stroke.width)),
+    pts,
+    authorId: stroke.authorId,
+    authorName: sanitizeDisplayName(stroke.authorName),
+    createdAt: stroke.createdAt,
+  };
+}
+
+/**
+ * Sanitizes a stroke loaded from Yjs or live Awareness (supports both standard
+ * `{ points: [{x, y}] }` and compact `{ pts: [x0, y0, ...] }` wire formats).
  */
 export function sanitizeDrawingStroke(raw: unknown, idx: number): DrawingStroke | null {
   if (!raw || typeof raw !== 'object') return null;
-  const s = raw as Partial<DrawingStroke>;
-  if (!Array.isArray(s.points) || s.points.length === 0) return null;
+  const s = raw as Partial<DrawingStroke> & { pts?: unknown };
 
   const tool: DrawingStrokeKind =
     typeof s.tool === 'string' && VALID_KINDS.has(s.tool)
@@ -247,16 +280,32 @@ export function sanitizeDrawingStroke(raw: unknown, idx: number): DrawingStroke 
       : 'pen';
 
   const cleanPoints: DrawingPoint[] = [];
-  for (let i = 0; i < Math.min(s.points.length, MAX_POINTS_PER_STROKE); i++) {
-    const pt = s.points[i] as Partial<DrawingPoint> | undefined;
-    if (
-      pt &&
-      typeof pt.x === 'number' &&
-      typeof pt.y === 'number' &&
-      Number.isFinite(pt.x) &&
-      Number.isFinite(pt.y)
-    ) {
-      cleanPoints.push({ x: roundCoord(pt.x), y: roundCoord(pt.y) });
+  if (Array.isArray(s.points)) {
+    for (let i = 0; i < Math.min(s.points.length, MAX_POINTS_PER_STROKE); i++) {
+      const pt = s.points[i] as Partial<DrawingPoint> | undefined;
+      if (
+        pt &&
+        typeof pt.x === 'number' &&
+        typeof pt.y === 'number' &&
+        Number.isFinite(pt.x) &&
+        Number.isFinite(pt.y)
+      ) {
+        cleanPoints.push({ x: roundCoord(pt.x), y: roundCoord(pt.y) });
+      }
+    }
+  } else if (Array.isArray(s.pts)) {
+    const maxCoords = Math.min(s.pts.length - (s.pts.length % 2), MAX_POINTS_PER_STROKE * 2);
+    for (let i = 0; i < maxCoords; i += 2) {
+      const x = s.pts[i];
+      const y = s.pts[i + 1];
+      if (
+        typeof x === 'number' &&
+        typeof y === 'number' &&
+        Number.isFinite(x) &&
+        Number.isFinite(y)
+      ) {
+        cleanPoints.push({ x: roundCoord(x), y: roundCoord(y) });
+      }
     }
   }
   if (cleanPoints.length === 0) return null;
