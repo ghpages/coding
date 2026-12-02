@@ -1,133 +1,34 @@
 import type { ConsoleLevel } from '@/types';
 
-const DARTPAD_BASE = 'https://stable.api.dartpad.dev';
-const COMPILE_URL = `${DARTPAD_BASE}/api/v3/compileNewDDC`;
-const LOADER_URL = `${DARTPAD_BASE}/artifacts/ddc_module_loader.js`;
-const SDK_URL = `${DARTPAD_BASE}/artifacts/dart_sdk.js`;
-const DART_EXEC_TIMEOUT_MS = 20_000;
+const GODBOLT_DART_URL = 'https://godbolt.org/api/compiler/dart394/compile';
+const JUDGE0_DART_URL = 'https://ce.judge0.com/submissions?base64_encoded=false&wait=true';
+const JUDGE0_DART_LANG_ID = 90;
 
-const SANDBOX_SRCDOC = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta
-    http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' ${DARTPAD_BASE}; connect-src 'none'; img-src 'none'; frame-src 'none'; object-src 'none';"
-  />
-  <script>
-    (function () {
-      var activeRunId = 0;
-      var hasRunOnce = false;
-      var pendingCode = '';
-      var failed = false;
-      var rawConsoleLog = console.log.bind(console);
+interface GodboltLine {
+  text?: string;
+}
 
-      function send(payload) {
-        parent.postMessage(Object.assign({ sender: 'coding-pages-dart' }, payload), '*');
-      }
+interface GodboltResponse {
+  code?: number;
+  didExecute?: boolean;
+  timedOut?: boolean;
+  stdout?: GodboltLine[];
+  stderr?: GodboltLine[];
+  buildResult?: {
+    code?: number;
+    timedOut?: boolean;
+    stdout?: GodboltLine[];
+    stderr?: GodboltLine[];
+  };
+}
 
-      console.log = function () {
-        var first = typeof arguments[0] === 'string' ? arguments[0] : '';
-        if (
-          first.indexOf('Launching application') === 0 ||
-          first.indexOf('Hot restarting application') === 0
-        ) {
-          return;
-        }
-        rawConsoleLog.apply(console, arguments);
-      };
-
-      window.dartPrint = function (line) {
-        send({ type: 'log', runId: activeRunId, level: 'log', text: String(line) });
-      };
-
-      window.addEventListener('error', function (ev) {
-        failed = true;
-        send({
-          type: 'log',
-          runId: activeRunId,
-          level: 'error',
-          text: (ev.error && ev.error.message) || ev.message || 'Dart runtime error',
-        });
-      });
-
-      window.addEventListener('unhandledrejection', function (ev) {
-        ev.preventDefault();
-        failed = true;
-        var reason = ev.reason;
-        send({
-          type: 'log',
-          runId: activeRunId,
-          level: 'error',
-          text: (reason && reason.message) || String(reason),
-        });
-      });
-
-      function evalScript(code) {
-        var old = document.getElementById('dart-user-code');
-        if (old) old.remove();
-        var s = document.createElement('script');
-        s.id = 'dart-user-code';
-        s.textContent = code;
-        document.head.appendChild(s);
-      }
-
-      window.$dartReloadModifiedModules = function (_entry, callback) {
-        evalScript(pendingCode);
-        callback();
-        return Promise.resolve();
-      };
-
-      window.addEventListener('message', async function (event) {
-        if (event.source !== parent) return;
-        var msg = event.data;
-        if (!msg || msg.command !== 'execute') return;
-        activeRunId = msg.runId;
-        failed = false;
-        pendingCode = msg.js;
-
-        try {
-          window.$dartDevEmbedderConfig = {
-            mainErrorCallback: function () {
-              failed = true;
-            },
-          };
-
-          if (!hasRunOnce) {
-            evalScript(pendingCode);
-            window.dartDevEmbedder.runMain('package:dartpad_sample/bootstrap.dart', {});
-            hasRunOnce = true;
-          } else {
-            await window.dartDevEmbedder.hotRestart();
-          }
-
-          await new Promise(function (r) { setTimeout(r, 35); });
-          send({ type: 'done', runId: activeRunId, ok: !failed });
-        } catch (err) {
-          send({
-            type: 'log',
-            runId: activeRunId,
-            level: 'error',
-            text: (err && err.message) || String(err),
-          });
-          send({ type: 'done', runId: activeRunId, ok: false });
-        }
-      });
-
-      window.addEventListener('load', function () {
-        if (window.dartDevEmbedder) {
-          send({ type: 'ready' });
-        } else {
-          send({ type: 'init-error', text: 'Dart SDK failed to initialize in sandbox.' });
-        }
-      });
-    })();
-  </script>
-  <script src="${LOADER_URL}"></script>
-  <script src="${SDK_URL}"></script>
-</head>
-<body></body>
-</html>`;
+interface Judge0Response {
+  stdout?: string | null;
+  stderr?: string | null;
+  compile_output?: string | null;
+  message?: string | null;
+  status?: { id?: number; description?: string };
+}
 
 export interface DartSandboxCallbacks {
   onStatus: (status: 'loading' | 'running', message: string) => void;
@@ -135,183 +36,182 @@ export interface DartSandboxCallbacks {
   onDone: (result: { ok: boolean; durationMs: number }) => void;
 }
 
-interface SandboxMessage {
-  sender?: string;
-  type?: 'ready' | 'init-error' | 'log' | 'done';
-  runId?: number;
-  level?: ConsoleLevel;
-  text?: string;
-  ok?: boolean;
+function joinLines(lines?: GodboltLine[]): string {
+  if (!Array.isArray(lines) || lines.length === 0) return '';
+  return lines
+    .map((l) => (typeof l?.text === 'string' ? l.text : ''))
+    .join('\n')
+    .replace(/\n+$/, '');
 }
 
+async function runViaGodbolt(
+  code: string,
+  signal: AbortSignal,
+): Promise<{
+  ok: boolean;
+  logs: Array<{ level: ConsoleLevel; text: string }>;
+}> {
+  const res = await fetch(GODBOLT_DART_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      source: code,
+      options: {
+        compilerOptions: { executorRequest: true },
+        filters: { execute: true },
+      },
+    }),
+    signal,
+  });
+
+  if (!res.ok) {
+    throw new Error(`Compiler Explorer Dart API returned HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as GodboltResponse;
+  const logs: Array<{ level: ConsoleLevel; text: string }> = [];
+
+  const buildErr = joinLines(data.buildResult?.stderr);
+  const runOut = joinLines(data.stdout);
+  const runErr = joinLines(data.stderr);
+
+  if (data.didExecute === false || (data.buildResult?.code ?? 0) !== 0) {
+    if (buildErr) {
+      logs.push({ level: 'error', text: buildErr });
+    } else if (runErr) {
+      logs.push({ level: 'error', text: runErr });
+    } else {
+      logs.push({ level: 'error', text: 'Dart compilation failed.' });
+    }
+    return { ok: false, logs };
+  }
+
+  if (runOut) {
+    for (const line of runOut.split('\n')) {
+      logs.push({ level: 'log', text: line });
+    }
+  }
+  if (runErr) {
+    logs.push({ level: 'error', text: runErr });
+  }
+  if (data.timedOut) {
+    logs.push({ level: 'error', text: 'Dart execution timed out.' });
+    return { ok: false, logs };
+  }
+
+  const ok = (data.code ?? 0) === 0;
+  if (!ok && !runErr) {
+    logs.push({ level: 'error', text: `Process exited with code ${data.code}` });
+  }
+  return { ok, logs };
+}
+
+async function runViaJudge0(
+  code: string,
+  signal: AbortSignal,
+): Promise<{
+  ok: boolean;
+  logs: Array<{ level: ConsoleLevel; text: string }>;
+}> {
+  const res = await fetch(JUDGE0_DART_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Accept: 'application/json',
+    },
+    body: JSON.stringify({
+      language_id: JUDGE0_DART_LANG_ID,
+      source_code: code,
+    }),
+    signal,
+  });
+
+  if (!res.ok) {
+    const errText = await res.text().catch(() => `HTTP ${res.status}`);
+    throw new Error(errText.trim() || `Judge0 Dart API returned HTTP ${res.status}`);
+  }
+
+  const data = (await res.json()) as Judge0Response;
+  const logs: Array<{ level: ConsoleLevel; text: string }> = [];
+  const statusId = data.status?.id ?? 0;
+
+  if (data.stdout) {
+    const trimmed = data.stdout.replace(/\n+$/, '');
+    if (trimmed) {
+      for (const line of trimmed.split('\n')) {
+        logs.push({ level: 'log', text: line });
+      }
+    }
+  }
+
+  const ok = statusId === 3;
+  if (!ok) {
+    const errDetail = [data.compile_output, data.stderr, data.message]
+      .filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+      .map((s) => s.trim())
+      .join('\n');
+    logs.push({
+      level: 'error',
+      text: errDetail || data.status?.description || 'Dart execution failed.',
+    });
+  } else if (data.stderr && data.stderr.trim().length > 0) {
+    logs.push({ level: 'error', text: data.stderr.trim() });
+  }
+
+  return { ok, logs };
+}
+
+/**
+ * Compiles and executes Dart 3 code via Compiler Explorer (godbolt.org, Dart 3.9.4)
+ * with automatic failover to Judge0 CE if the primary endpoint is unreachable.
+ */
 export class DartSandbox {
-  private iframe: HTMLIFrameElement | null = null;
-  private readyPromise: Promise<void> | null = null;
-  private readyResolve: (() => void) | null = null;
-  private readyReject: ((err: Error) => void) | null = null;
   private abortController: AbortController | null = null;
-  private execTimeout: ReturnType<typeof setTimeout> | null = null;
-  private activeRun: { runId: number; start: number; callbacks: DartSandboxCallbacks } | null = null;
-  private readonly boundOnMessage: (event: MessageEvent<SandboxMessage>) => void;
-
-  constructor() {
-    this.boundOnMessage = this.handleMessage.bind(this);
-    if (typeof window !== 'undefined') {
-      window.addEventListener('message', this.boundOnMessage);
-    }
-  }
-
-  private handleMessage(event: MessageEvent<SandboxMessage>): void {
-    const data = event.data;
-    if (!data || data.sender !== 'coding-pages-dart') return;
-    // Security [M-5]: strictly require our live iframe as event.source
-    if (!this.iframe || event.source !== this.iframe.contentWindow) return;
-
-    if (data.type === 'ready') {
-      this.readyResolve?.();
-      this.readyResolve = null;
-      this.readyReject = null;
-      return;
-    }
-
-    if (data.type === 'init-error') {
-      this.readyReject?.(new Error(data.text || 'Dart SDK failed to initialize.'));
-      this.readyResolve = null;
-      this.readyReject = null;
-      return;
-    }
-
-    const active = this.activeRun;
-    if (!active || data.runId !== active.runId) return;
-
-    if (data.type === 'log' && data.level && typeof data.text === 'string') {
-      active.callbacks.onLog(data.level, data.text);
-      return;
-    }
-
-    if (data.type === 'done') {
-      this.clearExecTimeout();
-      this.activeRun = null;
-      active.callbacks.onDone({
-        ok: Boolean(data.ok),
-        durationMs: Math.round(performance.now() - active.start),
-      });
-    }
-  }
-
-  private clearExecTimeout(): void {
-    if (this.execTimeout) {
-      clearTimeout(this.execTimeout);
-      this.execTimeout = null;
-    }
-  }
-
-  private ensureIframe(callbacks: DartSandboxCallbacks): Promise<void> {
-    if (this.readyPromise && this.iframe) {
-      return this.readyPromise;
-    }
-
-    callbacks.onStatus('loading', 'Loading Dart SDK runtime...');
-    callbacks.onLog('system', 'Loading Dart SDK runtime (cached in browser)...');
-
-    this.readyPromise = new Promise<void>((resolve, reject) => {
-      this.readyResolve = resolve;
-      this.readyReject = reject;
-
-      const iframe = document.createElement('iframe');
-      iframe.setAttribute('sandbox', 'allow-scripts');
-      iframe.setAttribute('aria-hidden', 'true');
-      iframe.tabIndex = -1;
-      iframe.style.cssText =
-        'position:fixed;width:0;height:0;border:0;opacity:0;pointer-events:none;';
-      iframe.srcdoc = SANDBOX_SRCDOC;
-      document.body.appendChild(iframe);
-      this.iframe = iframe;
-    });
-
-    this.readyPromise.catch(() => {
-      this.teardownIframe();
-    });
-
-    return this.readyPromise;
-  }
-
-  private teardownIframe(): void {
-    this.clearExecTimeout();
-    if (this.iframe) {
-      this.iframe.remove();
-      this.iframe = null;
-    }
-    this.readyPromise = null;
-    this.readyResolve = null;
-    this.readyReject = null;
-  }
+  private activeRunId: number | null = null;
 
   async run(runId: number, code: string, callbacks: DartSandboxCallbacks): Promise<void> {
     this.abortController?.abort();
-    this.clearExecTimeout();
     const controller = new AbortController();
     this.abortController = controller;
+    this.activeRunId = runId;
 
     const start = performance.now();
-    this.activeRun = { runId, start, callbacks };
 
     try {
-      callbacks.onStatus('loading', 'Compiling Dart (DDC)...');
-      callbacks.onLog('system', 'Compiling Dart via DartPad DDC...');
+      callbacks.onStatus('loading', 'Compiling & running Dart 3...');
+      callbacks.onLog('system', 'Compiling Dart 3.9 via Compiler Explorer (godbolt.org)...');
 
-      const compileRes = await fetch(COMPILE_URL, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source: code }),
-        signal: controller.signal,
-      });
-
-      if (controller.signal.aborted || this.activeRun?.runId !== runId) return;
-
-      if (!compileRes.ok) {
-        const errText = await compileRes.text().catch(() => `HTTP ${compileRes.status}`);
+      let result: { ok: boolean; logs: Array<{ level: ConsoleLevel; text: string }> };
+      try {
+        result = await runViaGodbolt(code, controller.signal);
+      } catch (primaryErr) {
+        if (controller.signal.aborted || this.activeRunId !== runId) return;
+        callbacks.onStatus('loading', 'Retrying via Judge0 CE Dart...');
         callbacks.onLog(
-          'error',
-          errText.trim() || `Dart compilation failed (HTTP ${compileRes.status})`,
+          'system',
+          `Primary Dart compiler unavailable (${primaryErr instanceof Error ? primaryErr.message : String(primaryErr)}); retrying via Judge0 CE...`,
         );
-        this.activeRun = null;
-        callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
-        return;
+        result = await runViaJudge0(code, controller.signal);
       }
 
-      const compiled = (await compileRes.json()) as {
-        result?: string;
-        error?: { message?: string };
-      };
-      if (!compiled.result) {
-        callbacks.onLog('error', compiled.error?.message || 'Dart compiler returned no output.');
-        this.activeRun = null;
-        callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
-        return;
+      if (controller.signal.aborted || this.activeRunId !== runId) return;
+
+      for (const entry of result.logs) {
+        callbacks.onLog(entry.level, entry.text);
       }
-
-      await this.ensureIframe(callbacks);
-      if (controller.signal.aborted || this.activeRun?.runId !== runId) return;
-
-      callbacks.onStatus('running', 'Running Dart...');
-      this.execTimeout = setTimeout(() => {
-        if (this.activeRun?.runId !== runId) return;
-        this.activeRun = null;
-        this.teardownIframe();
-        callbacks.onLog('error', `Dart execution timed out after ${DART_EXEC_TIMEOUT_MS / 1000}s.`);
-        callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
-      }, DART_EXEC_TIMEOUT_MS);
-
-      this.iframe?.contentWindow?.postMessage(
-        { command: 'execute', runId, js: compiled.result },
-        '*',
-      );
+      this.activeRunId = null;
+      callbacks.onDone({
+        ok: result.ok,
+        durationMs: Math.round(performance.now() - start),
+      });
     } catch (err) {
-      if (controller.signal.aborted || this.activeRun?.runId !== runId) return;
+      if (controller.signal.aborted || this.activeRunId !== runId) return;
       const msg = err instanceof Error ? err.message : String(err);
       callbacks.onLog('error', msg);
-      this.activeRun = null;
+      this.activeRunId = null;
       callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
     }
   }
@@ -319,14 +219,10 @@ export class DartSandbox {
   stop(): void {
     this.abortController?.abort();
     this.abortController = null;
-    this.activeRun = null;
-    this.teardownIframe();
+    this.activeRunId = null;
   }
 
   destroy(): void {
     this.stop();
-    if (typeof window !== 'undefined') {
-      window.removeEventListener('message', this.boundOnMessage);
-    }
   }
 }

@@ -89,11 +89,11 @@ export const LANGUAGE_META: Record<
     label: 'Dart',
     short: 'DART',
     filename: 'main.dart',
-    runtimeLabel: 'External · DartPad DDC',
+    runtimeLabel: 'External · Dart 3.9 API',
     locality: 'external',
     localityLabel: 'External API',
     privacySummary:
-      'Clicking Run sends your Dart code over HTTPS to Google DartPad DDC (stable.api.dartpad.dev) to compile, then executes locally in a sandboxed iframe.',
+      'Clicking Run sends your Dart code over HTTPS to Compiler Explorer (godbolt.org, Dart 3.9.4) with automatic failover to Judge0 CE.',
   },
 };
 
@@ -173,7 +173,7 @@ fun main() {
     println("Squares: \$squares")
 }
 `,
-  dart: `// coding-pages — Dart compiled via DartPad DDC & run in sandboxed iframe
+  dart: `// coding-pages — Dart 3 via Compiler Explorer API (godbolt.org)
 // Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
 
 class Task {
@@ -186,8 +186,8 @@ class Task {
 void main() {
   const tasks = [
     Task(1, 'Edit collaboratively in real time', done: true),
-    Task(2, 'Compile Dart 3 via DartPad DDC', done: true),
-    Task(3, 'Execute in isolated browser sandbox', done: true),
+    Task(2, 'Compile Dart 3.9 via Compiler Explorer API', done: true),
+    Task(3, 'Share console output with peers', done: true),
   ];
 
   final completed = tasks.where((t) => t.done).length;

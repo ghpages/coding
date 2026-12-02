@@ -33,7 +33,7 @@
   | **TypeScript** | **本地瀏覽器沙盒** | 內建 `sucrase` 轉譯 + 不透明 `<iframe sandbox="allow-scripts">`（CSP 封鎖網路） | **不會** — 100% 本地 |
   | **Python** | **本地 Wasm 沙盒** | Pyodide `v0.29.5` (CPython Wasm) 於不透明 `<iframe sandbox="allow-scripts">` | **不會** — 100% 本地 |
   | **Kotlin** | **外部編譯器 API** | JetBrains 公開編譯伺服器（`api.kotlinlang.org`） | **會** — 執行時經 HTTPS 送出 |
-  | **Dart** | **外部編譯 + 本地沙盒** | Google DartPad DDC（`stable.api.dartpad.dev`）→ 不透明 `<iframe sandbox="allow-scripts">`（`hotRestart()`） | **會** — 編譯時經 HTTPS 送出 |
+  | **Dart** | **外部編譯器 API** | Compiler Explorer（`godbolt.org`，Dart 3.9.4 AOT）搭配 Judge0 CE 自動備援 | **會** — 執行時經 HTTPS 送出 |
 
 ## 本地開發與測試
 

@@ -34,7 +34,7 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
   | **TypeScript** | **Local (In-Browser)** | Bundled `sucrase` transpiler + opaque-origin `<iframe sandbox="allow-scripts">` (CSP `connect-src 'none'`) | **No** — 100% local |
   | **Python** | **Local (In-Browser Wasm)** | Pyodide `v0.29.5` (CPython Wasm) in opaque-origin `<iframe sandbox="allow-scripts">` | **No** — 100% local |
   | **Kotlin** | **External Compiler API** | JetBrains public compiler server (`api.kotlinlang.org`) | **Yes** — sent over HTTPS when clicking Run |
-  | **Dart** | **External Compile API + Local Sandbox** | Google DartPad DDC (`stable.api.dartpad.dev`) → opaque-origin `<iframe sandbox="allow-scripts">` (`hotRestart()`) | **Yes** — sent over HTTPS to compile when clicking Run |
+  | **Dart** | **External Compiler API** | Compiler Explorer (`godbolt.org`, Dart 3.9.4 AOT) with Judge0 CE automatic failover | **Yes** — sent over HTTPS when clicking Run |
 
 ## Development
 
