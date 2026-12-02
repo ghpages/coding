@@ -22,8 +22,8 @@ describe('defaults and language metadata', () => {
     }
   });
 
-  it('defaults to Vim mode enabled with line numbers and 2-space indentation', () => {
-    expect(DEFAULT_SETTINGS.vimEnabled).toBe(true);
+  it('defaults to standard keymap (Vim optional/off) with line numbers and 2-space indentation', () => {
+    expect(DEFAULT_SETTINGS.vimEnabled).toBe(false);
     expect(DEFAULT_SETTINGS.lineNumbers).toBe(true);
     expect(DEFAULT_SETTINGS.tabSize).toBe(2);
   });

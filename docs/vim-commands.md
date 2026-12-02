@@ -1,6 +1,6 @@
 # Vim Commands & Shortcuts
 
-`coding-pages` ships with `@replit/codemirror-vim` enabled by default so you can navigate, edit, run, configure, and share without leaving the keyboard.
+`coding-pages` uses a standard CodeMirror 6 keymap by default and includes an optional Vim mode (`@replit/codemirror-vim`) you can toggle on/off anytime with the **Vim** button in the top toolbar (your preference is persisted in `localStorage`).
 
 ## Global Shortcuts
 

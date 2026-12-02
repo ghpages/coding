@@ -4,8 +4,8 @@ Serverless real-time collaborative coding pad built for **GitHub Pages** with **
 
 ## Features
 
-- **CodeMirror 6 + Vim Mode (`@replit/codemirror-vim`)**
-  - Vim mode enabled by default with live statusline (`NORMAL`, `INSERT`, `VISUAL`, `V-LINE`, `V-BLOCK`, `REPLACE`)
+- **CodeMirror 6 + Optional Vim Mode (`@replit/codemirror-vim`)**
+  - Standard editor keymap by default; toggle Vim mode anytime from the top toolbar (`Vim` button, persisted in `localStorage`) with live statusline (`NORMAL`, `INSERT`, `VISUAL`, `V-LINE`, `V-BLOCK`, `REPLACE`)
   - Custom Ex commands:
     - `:w` / `:run` — run current buffer
     - `:clear` — clear console output

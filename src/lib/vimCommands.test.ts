@@ -28,7 +28,10 @@ describe('vim command helpers', () => {
     const wrapOn = applySetDirective('wrap', DEFAULT_SETTINGS);
     expect(wrapOn.patch).toEqual({ lineWrap: true });
 
-    const noVim = applySetDirective('novim', DEFAULT_SETTINGS);
+    const vimOn = applySetDirective('vim', DEFAULT_SETTINGS);
+    expect(vimOn.patch).toEqual({ vimEnabled: true });
+
+    const noVim = applySetDirective('novim', { ...DEFAULT_SETTINGS, vimEnabled: true });
     expect(noVim.patch).toEqual({ vimEnabled: false });
   });
 

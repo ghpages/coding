@@ -8,7 +8,7 @@ function detectPreferredTheme(): ThemeMode {
 }
 
 export const DEFAULT_SETTINGS: EditorSettings = {
-  vimEnabled: true,
+  vimEnabled: false,
   lineNumbers: true,
   relativeLineNumbers: false,
   lineWrap: false,
