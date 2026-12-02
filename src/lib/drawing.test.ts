@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendPointSimplified,
+  buildColorPalette,
   computeArrowHead,
   hitTestStroke,
   pointsToSvgPath,
   sanitizeDrawingStroke,
+  selectStrokeAuthorLabels,
 } from './drawing';
 import type { DrawingStroke } from '@/types';
 
@@ -83,5 +85,59 @@ describe('drawing geometry, hit-testing & sanitization', () => {
       createdAt: 123,
     });
     expect(sanitizeDrawingStroke({ points: [] }, 0)).toBeNull();
+  });
+
+  it('places user color first in palette and de-clutters stroke author labels per cluster', () => {
+    const palette = buildColorPalette('#39c5cf');
+    expect(palette[0].hex).toBe('#39c5cf');
+    expect(palette[0].isUserColor).toBe(true);
+    expect(palette.filter((p) => p.hex === '#39c5cf')).toHaveLength(1);
+
+    const strokes: DrawingStroke[] = [
+      {
+        id: 'a1',
+        tool: 'pen',
+        color: '#2f81f7',
+        width: 3,
+        points: [{ x: 10, y: 10 }, { x: 40, y: 20 }],
+        authorId: 1,
+        authorName: 'Alice',
+        createdAt: 1,
+      },
+      {
+        id: 'a2',
+        tool: 'pen',
+        color: '#2f81f7',
+        width: 3,
+        points: [{ x: 45, y: 25 }, { x: 60, y: 30 }],
+        authorId: 1,
+        authorName: 'Alice',
+        createdAt: 2,
+      },
+      {
+        id: 'b1',
+        tool: 'arrow',
+        color: '#3fb950',
+        width: 3,
+        points: [{ x: 20, y: 20 }, { x: 55, y: 28 }],
+        authorId: 2,
+        authorName: 'Bob',
+        createdAt: 3,
+      },
+      {
+        id: 'a3',
+        tool: 'rect',
+        color: '#2f81f7',
+        width: 3,
+        points: [{ x: 300, y: 260 }, { x: 380, y: 310 }],
+        authorId: 1,
+        authorName: 'Alice',
+        createdAt: 4,
+      },
+    ];
+
+    const labels = selectStrokeAuthorLabels(strokes, 120);
+    // a1 & a2 are close (Alice keeps newest a2); b1 is Bob (kept); a3 is far away (Alice gets second label)
+    expect(labels.map((l) => l.id)).toEqual(['a2', 'b1', 'a3']);
   });
 });

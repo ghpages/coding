@@ -253,6 +253,7 @@ export function App() {
                   settings={settings}
                   drawings={room.drawings}
                   userName={localUser.name}
+                  userColor={localUser.color}
                   readOnly={room.role === 'viewer'}
                   onRun={runtime.handleRun}
                   onClear={runtime.handleClear}

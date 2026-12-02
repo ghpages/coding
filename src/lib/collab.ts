@@ -116,6 +116,22 @@ export function sanitizeAwarenessUpdate(update: Uint8Array): {
           if (parsed.cursor && typeof parsed.cursor === 'object') {
             cleanState.cursor = parsed.cursor;
           }
+          if (parsed.drawingCursor && typeof parsed.drawingCursor === 'object') {
+            const dc = parsed.drawingCursor as Record<string, unknown>;
+            if (
+              typeof dc.x === 'number' &&
+              Number.isFinite(dc.x) &&
+              typeof dc.y === 'number' &&
+              Number.isFinite(dc.y)
+            ) {
+              cleanState.drawingCursor = {
+                x: Math.round(dc.x * 10) / 10,
+                y: Math.round(dc.y * 10) / 10,
+                color: sanitizeHexColor(dc.color),
+                active: Boolean(dc.active),
+              };
+            }
+          }
           sanitizedJson = JSON.stringify(cleanState);
         }
       }

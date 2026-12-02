@@ -61,6 +61,7 @@ interface CodeEditorProps {
   settings: EditorSettings;
   drawings: DrawingStroke[];
   userName: string;
+  userColor: string;
   readOnly?: boolean;
   onRun: () => void;
   onClear: () => void;
@@ -280,6 +281,7 @@ export function CodeEditor({
   settings,
   drawings,
   userName,
+  userColor,
   readOnly = false,
   onRun,
   onClear,
@@ -774,6 +776,7 @@ export function CodeEditor({
           whiteboard={whiteboardMode}
           readOnly={readOnly}
           userName={userName}
+          userColor={userColor}
           scrollOffset={scrollOffset}
           onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
           onExitDrawMode={() => {

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
   Eraser,
@@ -15,13 +15,16 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import type { CollabSession } from '@/lib/collab';
 import { randomId } from '@/lib/crypto';
+import { sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
-  DRAWING_COLORS,
   DRAWING_WIDTHS,
   appendPointSimplified,
+  buildColorPalette,
   computeArrowHead,
+  getStrokeLabelAnchor,
   hitTestStroke,
   pointsToSvgPath,
+  selectStrokeAuthorLabels,
 } from '@/lib/drawing';
 import type { DrawingPoint, DrawingStroke, DrawingTool } from '@/types';
 
@@ -33,9 +36,19 @@ interface DrawingOverlayProps {
   whiteboard: boolean;
   readOnly: boolean;
   userName: string;
+  userColor: string;
   scrollOffset: { left: number; top: number };
   onToggleWhiteboard: () => void;
   onExitDrawMode: () => void;
+}
+
+interface RemoteDrawingCursor {
+  clientId: number;
+  name: string;
+  color: string;
+  x: number;
+  y: number;
+  active: boolean;
 }
 
 function renderStrokeElement(stroke: DrawingStroke) {
@@ -61,7 +74,9 @@ function renderStrokeElement(stroke: DrawingStroke) {
         stroke={stroke.color}
         strokeWidth={stroke.width}
         strokeLinejoin="round"
-      />
+      >
+        <title>{stroke.authorName}</title>
+      </rect>
     );
   }
 
@@ -71,6 +86,7 @@ function renderStrokeElement(stroke: DrawingStroke) {
     const head = computeArrowHead(start, end, Math.max(10, stroke.width * 3.2));
     return (
       <g key={stroke.id} stroke={stroke.color} strokeWidth={stroke.width} strokeLinecap="round">
+        <title>{stroke.authorName}</title>
         <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
         <path
           d={`M ${head.left.x} ${head.left.y} L ${end.x} ${end.y} L ${head.right.x} ${head.right.y}`}
@@ -93,7 +109,65 @@ function renderStrokeElement(stroke: DrawingStroke) {
       strokeOpacity={isHighlighter ? 0.32 : 0.96}
       strokeLinecap="round"
       strokeLinejoin="round"
-    />
+    >
+      <title>{stroke.authorName}</title>
+    </path>
+  );
+}
+
+/**
+ * Compact Primer-styled author name tag rendered inside the SVG drawing layer.
+ */
+function renderAuthorPill(params: {
+  key: string;
+  x: number;
+  y: number;
+  name: string;
+  color: string;
+  showCursorDot?: boolean;
+}) {
+  const label = params.name.slice(0, 18);
+  const pillWidth = Math.max(38, label.length * 6.5 + 14);
+  const pillHeight = 18;
+  const offsetX = params.x + 8;
+  const offsetY = Math.max(4, params.y - 22);
+
+  return (
+    <g
+      key={params.key}
+      className="pointer-events-none select-none"
+      data-drawing-author={label}
+    >
+      {params.showCursorDot && (
+        <circle
+          cx={params.x}
+          cy={params.y}
+          r={4}
+          fill={params.color}
+          stroke="var(--fg-on-emphasis)"
+          strokeWidth={1.5}
+        />
+      )}
+      <rect
+        x={offsetX}
+        y={offsetY}
+        width={pillWidth}
+        height={pillHeight}
+        rx={4}
+        fill={params.color}
+        fillOpacity={0.94}
+      />
+      <text
+        x={offsetX + 7}
+        y={offsetY + 12.5}
+        fill="#ffffff"
+        fontSize={11}
+        fontWeight={600}
+        fontFamily="var(--font-sans)"
+      >
+        {label}
+      </text>
+    </g>
   );
 }
 
@@ -113,18 +187,96 @@ export function DrawingOverlay({
   whiteboard,
   readOnly,
   userName,
+  userColor,
   scrollOffset,
   onToggleWhiteboard,
   onExitDrawMode,
 }: DrawingOverlayProps) {
+  const palette = useMemo(() => buildColorPalette(userColor), [userColor]);
   const [tool, setTool] = useState<DrawingTool>('pen');
-  const [color, setColor] = useState<string>(DRAWING_COLORS[0].hex);
+  const [color, setColor] = useState<string>(() => sanitizeHexColor(userColor).toLowerCase());
+  const [customColorPicked, setCustomColorPicked] = useState(false);
   const [width, setWidth] = useState<number>(DRAWING_WIDTHS[1].value);
   const [draftStroke, setDraftStroke] = useState<DrawingStroke | null>(null);
+  const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const isDrawingRef = useRef(false);
   const draftRef = useRef<DrawingStroke | null>(null);
+  const lastCursorSentRef = useRef(0);
+
+  // Follow userColor by default unless the user explicitly picked another swatch
+  useEffect(() => {
+    if (!customColorPicked) {
+      setColor(sanitizeHexColor(userColor).toLowerCase());
+    }
+  }, [customColorPicked, userColor]);
+
+  // Subscribe to remote peers' live drawing cursors via Yjs Awareness
+  useEffect(() => {
+    const syncRemoteCursors = () => {
+      const next: RemoteDrawingCursor[] = [];
+      session.awareness.getStates().forEach((state, clientId) => {
+        if (clientId === session.doc.clientID) return;
+        const dc = state?.drawingCursor as
+          | { x?: number; y?: number; color?: string; active?: boolean }
+          | undefined;
+        const user = state?.user as { name?: string; color?: string } | undefined;
+        if (
+          dc &&
+          typeof dc.x === 'number' &&
+          typeof dc.y === 'number' &&
+          Number.isFinite(dc.x) &&
+          Number.isFinite(dc.y)
+        ) {
+          next.push({
+            clientId,
+            name: sanitizeDisplayName(user?.name, 'Peer'),
+            color: sanitizeHexColor(dc.color ?? user?.color),
+            x: dc.x,
+            y: dc.y,
+            active: Boolean(dc.active),
+          });
+        }
+      });
+      setRemoteCursors(next);
+    };
+
+    syncRemoteCursors();
+    session.awareness.on('change', syncRemoteCursors);
+    return () => {
+      session.awareness.off('change', syncRemoteCursors);
+    };
+  }, [session]);
+
+  // Clear local drawing cursor broadcast whenever Draw mode turns off or unmounts
+  useEffect(() => {
+    if (!active || readOnly) {
+      session.awareness.setLocalStateField('drawingCursor', null);
+    }
+    return () => {
+      session.awareness.setLocalStateField('drawingCursor', null);
+    };
+  }, [active, readOnly, session]);
+
+  const publishDrawingCursor = useCallback(
+    (pt: DrawingPoint | null, isStrokeActive: boolean) => {
+      if (!pt) {
+        session.awareness.setLocalStateField('drawingCursor', null);
+        return;
+      }
+      const now = performance.now();
+      if (now - lastCursorSentRef.current < 40) return;
+      lastCursorSentRef.current = now;
+      session.awareness.setLocalStateField('drawingCursor', {
+        x: Math.round(pt.x * 10) / 10,
+        y: Math.round(pt.y * 10) / 10,
+        color,
+        active: isStrokeActive,
+      });
+    },
+    [color, session],
+  );
 
   const toDocPoint = useCallback(
     (clientX: number, clientY: number): DrawingPoint | null => {
@@ -158,6 +310,7 @@ export function DrawingOverlay({
 
     e.currentTarget.setPointerCapture(e.pointerId);
     isDrawingRef.current = true;
+    publishDrawingCursor(pt, true);
 
     if (tool === 'eraser') {
       eraseAtPoint(pt);
@@ -179,9 +332,13 @@ export function DrawingOverlay({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!isDrawingRef.current || !active || readOnly) return;
+    if (!active || readOnly) return;
     const pt = toDocPoint(e.clientX, e.clientY);
     if (!pt) return;
+
+    publishDrawingCursor(pt, isDrawingRef.current);
+
+    if (!isDrawingRef.current) return;
 
     if (tool === 'eraser') {
       eraseAtPoint(pt);
@@ -213,6 +370,14 @@ export function DrawingOverlay({
     }
   };
 
+  const handlePointerLeave = () => {
+    if (!isDrawingRef.current) {
+      publishDrawingCursor(null, false);
+    }
+  };
+
+  const authorLabels = useMemo(() => selectStrokeAuthorLabels(strokes), [strokes]);
+  const draftAnchor = draftStroke ? getStrokeLabelAnchor(draftStroke) : null;
   const showCanvas = visible || active;
 
   return (
@@ -247,10 +412,46 @@ export function DrawingOverlay({
             onPointerMove={handlePointerMove}
             onPointerUp={finishStroke}
             onPointerCancel={finishStroke}
+            onPointerLeave={handlePointerLeave}
           >
             <g transform={`translate(${-scrollOffset.left}, ${-scrollOffset.top})`}>
               {strokes.map((s) => renderStrokeElement(s))}
               {draftStroke && renderStrokeElement(draftStroke)}
+
+              {/* Author name badges anchored to stroke clusters */}
+              {authorLabels.map((lbl) =>
+                renderAuthorPill({
+                  key: `lbl-${lbl.id}`,
+                  x: lbl.x,
+                  y: lbl.y,
+                  name: lbl.authorName,
+                  color: lbl.color,
+                }),
+              )}
+
+              {/* Live local author pill while actively drawing */}
+              {draftStroke &&
+                draftAnchor &&
+                renderAuthorPill({
+                  key: 'lbl-local-draft',
+                  x: draftAnchor.x,
+                  y: draftAnchor.y,
+                  name: draftStroke.authorName,
+                  color: draftStroke.color,
+                  showCursorDot: true,
+                })}
+
+              {/* Live remote peer pen cursors + user name tags */}
+              {remoteCursors.map((rc) =>
+                renderAuthorPill({
+                  key: `rc-${rc.clientId}`,
+                  x: rc.x,
+                  y: rc.y,
+                  name: rc.name,
+                  color: rc.color,
+                  showCursorDot: true,
+                }),
+              )}
             </g>
           </svg>
         </div>
@@ -283,25 +484,30 @@ export function DrawingOverlay({
 
           <Separator orientation="vertical" className="mx-0.5 h-4" />
 
-          {/* Primer Color Swatches */}
+          {/* Primer Color Swatches (first swatch automatically matches userColor) */}
           <div className="flex items-center gap-1 px-0.5" role="group" aria-label="Stroke color">
-            {DRAWING_COLORS.map((swatch) => (
-              <button
-                key={swatch.hex}
-                type="button"
-                aria-label={`Color ${swatch.label}`}
-                aria-pressed={color === swatch.hex}
-                onClick={() => {
-                  setColor(swatch.hex);
-                  if (tool === 'eraser') setTool('pen');
-                }}
-                className={`h-4 w-4 rounded-full cursor-pointer transition-transform focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                  color === swatch.hex
-                    ? 'scale-115 ring-2 ring-[var(--fg-default)] ring-offset-1 ring-offset-[var(--bg-overlay)]'
-                    : 'opacity-80 hover:opacity-100'
-                }`}
-                style={{ backgroundColor: swatch.hex }}
-              />
+            {palette.map((swatch) => (
+              <Tooltip key={swatch.hex}>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    aria-label={`Color ${swatch.label}`}
+                    aria-pressed={color === swatch.hex}
+                    onClick={() => {
+                      setColor(swatch.hex);
+                      setCustomColorPicked(!swatch.isUserColor);
+                      if (tool === 'eraser') setTool('pen');
+                    }}
+                    className={`h-4 w-4 rounded-full cursor-pointer transition-transform focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                      color === swatch.hex
+                        ? 'scale-115 ring-2 ring-[var(--fg-default)] ring-offset-1 ring-offset-[var(--bg-overlay)]'
+                        : 'opacity-80 hover:opacity-100'
+                    }`}
+                    style={{ backgroundColor: swatch.hex }}
+                  />
+                </TooltipTrigger>
+                <TooltipContent>{swatch.label}</TooltipContent>
+              </Tooltip>
             ))}
           </div>
 

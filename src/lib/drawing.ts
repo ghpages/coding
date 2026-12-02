@@ -10,8 +10,91 @@ export const DRAWING_COLORS = [
   { label: 'Amber', hex: '#d29922' },
   { label: 'Red', hex: '#f85149' },
   { label: 'Purple', hex: '#a371f7' },
-  { label: 'Slate', hex: '#8d96a0' },
+  { label: 'Pink', hex: '#db61a2' },
+  { label: 'Coral', hex: '#f78166' },
+  { label: 'Teal', hex: '#39c5cf' },
+  { label: 'Orange', hex: '#f0883e' },
 ] as const;
+
+export interface DrawingColorOption {
+  label: string;
+  hex: string;
+  isUserColor?: boolean;
+}
+
+/**
+ * Returns the drawing color palette with the participant's own color placed first
+ * so the default pen color matches their avatar/cursor color.
+ */
+export function buildColorPalette(userColor: string): DrawingColorOption[] {
+  const safeUserHex = sanitizeHexColor(userColor).toLowerCase();
+  const matched = DRAWING_COLORS.find((c) => c.hex.toLowerCase() === safeUserHex);
+  const rest = DRAWING_COLORS.filter((c) => c.hex.toLowerCase() !== safeUserHex).slice(0, 5);
+  return [
+    {
+      label: matched ? `${matched.label} (Your color)` : 'Your color',
+      hex: safeUserHex,
+      isUserColor: true,
+    },
+    ...rest,
+  ];
+}
+
+export interface StrokeAuthorLabel {
+  id: string;
+  x: number;
+  y: number;
+  authorName: string;
+  color: string;
+}
+
+export function getStrokeLabelAnchor(stroke: DrawingStroke): DrawingPoint {
+  const pts = stroke.points;
+  if (pts.length === 0) return { x: 0, y: 0 };
+  if (stroke.tool === 'rect' && pts.length >= 2) {
+    return {
+      x: Math.min(pts[0].x, pts[pts.length - 1].x),
+      y: Math.min(pts[0].y, pts[pts.length - 1].y),
+    };
+  }
+  return pts[pts.length - 1];
+}
+
+/**
+ * Selects non-overlapping author name badges for strokes: newest stroke in each
+ * spatial cluster per author displays a compact name pill so collaborators always
+ * know who annotated what without cluttering multi-stroke sketches.
+ */
+export function selectStrokeAuthorLabels(
+  strokes: readonly DrawingStroke[],
+  minClusterDistance = 120,
+): StrokeAuthorLabel[] {
+  const placed: StrokeAuthorLabel[] = [];
+  const minDistSq = minClusterDistance * minClusterDistance;
+
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const s = strokes[i];
+    if (!s.authorName || s.points.length === 0) continue;
+    const anchor = getStrokeLabelAnchor(s);
+    const tooCloseSameAuthor = placed.some((existing) => {
+      if (existing.authorName !== s.authorName) return false;
+      const dx = existing.x - anchor.x;
+      const dy = existing.y - anchor.y;
+      return dx * dx + dy * dy < minDistSq;
+    });
+    if (!tooCloseSameAuthor) {
+      placed.push({
+        id: s.id,
+        x: anchor.x,
+        y: anchor.y,
+        authorName: s.authorName,
+        color: s.color,
+      });
+    }
+  }
+
+  return placed.reverse();
+}
 
 export const DRAWING_WIDTHS = [
   { label: 'S', value: 2 },
