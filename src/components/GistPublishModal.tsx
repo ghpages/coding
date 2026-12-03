@@ -67,10 +67,7 @@ export function GistPublishModal({
   onStatusMessage,
 }: GistPublishModalProps) {
   const [auth, setAuth] = useState<StoredGitHubAuth | null>(() => loadGitHubAuth());
-  const [authMethod, setAuthMethod] = useState<'device-flow' | 'pat'>(() => {
-    const cfg = loadDeviceFlowConfig();
-    return cfg.clientId && cfg.proxyUrl ? 'device-flow' : 'pat';
-  });
+  const [authMethod, setAuthMethod] = useState<'device-flow' | 'pat'>('device-flow');
 
   // Scheme A: GitHub Device Flow state
   const [deviceClientId, setDeviceClientId] = useState(() => loadDeviceFlowConfig().clientId);
