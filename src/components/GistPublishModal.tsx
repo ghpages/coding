@@ -110,6 +110,9 @@ export function GistPublishModal({
       return;
     }
     setAuth(loadGitHubAuth());
+    const cfg = loadDeviceFlowConfig();
+    setDeviceClientId(cfg.clientId);
+    setDeviceProxyUrl(cfg.proxyUrl);
     setFilename(linkedGist?.filename || LANGUAGE_META[language].filename);
     setLoadUrlInput(linkedGist?.url || '');
     setAuthError(null);
@@ -194,7 +197,6 @@ export function GistPublishModal({
       setAuthError('Enter both your GitHub OAuth Client ID and stateless CORS Proxy Worker URL.');
       return;
     }
-    saveDeviceFlowConfig({ clientId, proxyUrl });
 
     const controller = new AbortController();
     pollAbortRef.current = controller;
@@ -207,6 +209,7 @@ export function GistPublishModal({
         scope: 'gist',
         signal: controller.signal,
       });
+      saveDeviceFlowConfig({ clientId, proxyUrl });
       setDeviceCodeState(codeRes);
       setAuthLoading(false);
       setDevicePolling(true);

@@ -190,5 +190,25 @@ describe('githubGist', () => {
       clientId: 'Ov23li87FFRMcfmK5WHM',
       proxyUrl: 'https://coding.ghpages.workers.dev',
     });
+
+    // Auto-heal stale github.io static URL previously saved in localStorage
+    const store = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => store.get(k) ?? null,
+      setItem: (k: string, v: string) => {
+        store.set(k, v);
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+    });
+    store.set(
+      'coding-pages:github-device-config',
+      JSON.stringify({
+        clientId: 'Ov23li87FFRMcfmK5WHM',
+        proxyUrl: 'https://ghpages.github.io/coding/auth',
+      }),
+    );
+    expect(loadDeviceFlowConfig().proxyUrl).toBe('https://coding.ghpages.workers.dev');
   });
 });

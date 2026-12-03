@@ -436,6 +436,11 @@ export async function requestGitHubDeviceCode(params: {
   });
 
   if (!res.ok) {
+    if (res.status === 405) {
+      throw new Error(
+        `Device Flow proxy returned HTTP 405 (static pages like github.io cannot handle POST). Use ${DEFAULT_GITHUB_DEVICE_PROXY_URL}.`,
+      );
+    }
     throw new Error(`Device Flow init failed (HTTP ${res.status}). Check your CORS proxy & Client ID.`);
   }
 
@@ -554,6 +559,20 @@ export function clearGitHubAuth(): void {
   }
 }
 
+function isStaleOrStaticProxyUrl(raw: string): boolean {
+  try {
+    const u = new URL(raw.trim());
+    const host = u.hostname.toLowerCase();
+    return (
+      host.endsWith('.github.io') ||
+      host === 'github.com' ||
+      host === 'coding-github-device-proxy.ghpages.workers.dev'
+    );
+  } catch {
+    return true;
+  }
+}
+
 export function loadDeviceFlowConfig(): GitHubDeviceFlowConfig {
   const envClientId =
     (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_DEVICE_CLIENT_ID ??
@@ -568,10 +587,17 @@ export function loadDeviceFlowConfig(): GitHubDeviceFlowConfig {
     const raw = localStorage.getItem(GITHUB_DEVICE_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GitHubDeviceFlowConfig>;
-      return {
+      const savedProxy = parsed.proxyUrl?.trim() ?? '';
+      const healedProxy =
+        !savedProxy || isStaleOrStaticProxyUrl(savedProxy) ? fallbackProxyUrl : savedProxy;
+      const resolved = {
         clientId: parsed.clientId?.trim() || fallbackClientId,
-        proxyUrl: parsed.proxyUrl?.trim() || fallbackProxyUrl,
+        proxyUrl: healedProxy,
       };
+      if (healedProxy !== savedProxy) {
+        saveDeviceFlowConfig(resolved);
+      }
+      return resolved;
     }
   } catch {
     // ignore
