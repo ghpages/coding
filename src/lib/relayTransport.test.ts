@@ -16,7 +16,7 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
       onMessage: () => {},
       createP2p: (opts): RelayTransport => {
         setTimeout(() => {
-          opts.onConnected?.('trystero:nostr');
+          opts.onConnected?.('cf-worker:wss://coding-signaling.ghpages.workers.dev/signal/test');
           opts.onPeerConnected?.('peer-1');
         }, 5);
         return {
@@ -92,7 +92,13 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
       onTransportChange: (t) => transitions.push(t),
       onMessage: (payload) => received.push(payload[0]),
       createP2p: (opts): RelayTransport => {
-        setTimeout(() => opts.onConnected?.('trystero:nostr'), 5);
+        setTimeout(
+          () =>
+            opts.onConnected?.(
+              'cf-worker:wss://coding-signaling.ghpages.workers.dev/signal/test',
+            ),
+          5,
+        );
         return { isConnected: true, publish: () => {}, destroy: () => {} };
       },
       createMqtt: (opts): RelayTransport => {
@@ -119,6 +125,38 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
     expect(mqttPublished).toHaveLength(1);
     expect(Array.from(mqttPublished[0])).toEqual([43]);
     expect(transitions[transitions.length - 1]).toBe('mqtt');
+    transport.destroy();
+  });
+
+  it('keeps P2P status when Tier 1 falls back to MQTT-signaled WebRTC P2P', async () => {
+    const transitions: ActiveSyncTransport[] = [];
+    let emitInnerMessage: ((payload: Uint8Array, senderId: number) => void) | null = null;
+
+    const transport = new HybridP2pFirstTransport({
+      topic: 'test-topic-mqtt-signaled-p2p',
+      senderId: 4,
+      fallbackTimeoutMs: 25,
+      onTransportChange: (t) => transitions.push(t),
+      onMessage: () => {},
+      createP2p: (opts): RelayTransport => {
+        setTimeout(() => opts.onFallbackHint?.('signaling-unavailable'), 5);
+        return { isConnected: false, publish: () => {}, destroy: () => {} };
+      },
+      createMqtt: (opts): RelayTransport => {
+        emitInnerMessage = opts.onMessage;
+        setTimeout(() => {
+          opts.onTransportChange?.('p2p');
+          opts.onConnected?.('wss://broker.emqx.io:8084/mqtt');
+        }, 10);
+        return { isConnected: true, publish: () => {}, destroy: () => {} };
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 50));
+    // Receiving a message over MQTT-signaled WebRTC must NOT clobber status back to 'mqtt'
+    emitInnerMessage!(new Uint8Array([77]), 88);
+
+    expect(transitions[transitions.length - 1]).toBe('p2p');
     transport.destroy();
   });
 });

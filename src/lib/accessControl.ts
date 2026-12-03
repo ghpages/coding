@@ -642,8 +642,10 @@ export class AccessController {
     // Critical room-admission & security control envelopes (knock, approve, deny, role-update,
     // revoke, room-closed) ALWAYS use reliable MQTT WSS so Host Approval never drops packets,
     // even while live document collaboration flows P2P over WebRTC.
+    // MQTT RETAIN=1 on `${topic}/cmd` is reserved strictly for signed room directives (e.g. `room-closed`).
     this.relay = new MqttRelayTransport({
       topic,
+      retainedTopic: `${topic}/cmd`,
       senderId: this.senderId,
       onConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
@@ -654,6 +656,13 @@ export class AccessController {
         if (this.destroyed) return;
         const msg = decodeControlMessage(payload);
         if (msg) void this.handleControlMessage(msg);
+      },
+      onRetainedMessage: (payload) => {
+        if (this.destroyed) return;
+        const msg = decodeControlMessage(payload);
+        if (msg && msg.type === 'room-closed') {
+          void this.handleControlMessage(msg);
+        }
       },
     });
   }
@@ -1079,11 +1088,14 @@ export class AccessController {
       : undefined;
     const seq = Math.max(++this.hostSeq, Date.now());
     this.hostSeq = seq;
-    await this.signAndSendHostMessage({
+    const signed = await this.signAndSendHostMessage({
       type: 'room-closed',
       seq,
       closeProof,
     });
+    if (signed) {
+      this.relay?.publishRetained?.(encodeControlMessage(signed));
+    }
   }
 
   getApprovedMembers(): ApprovedMember[] {
@@ -1178,10 +1190,12 @@ export async function broadcastRoomClosedForSavedRoom(
     const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
     relay = new MqttRelayTransport({
       topic,
+      retainedTopic: `${topic}/cmd`,
       senderId,
       onConnected: () => {
         relay?.publish(encoded);
-        setTimeout(finish, 120);
+        relay?.publishRetained?.(encoded);
+        setTimeout(finish, 180);
       },
       onMessage: () => {
         // write-only one-shot broadcast

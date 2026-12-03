@@ -40,8 +40,6 @@ const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
 const LANG_TX_ORIGIN = 'collab-lang';
 const DRAWING_RETRY_DELAY_MS = 350;
-const RETAINED_SNAPSHOT_DEBOUNCE_MS = 1_500;
-const MAX_RETAINED_SNAPSHOT_BYTES = 256 * 1024;
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
 const MAX_SHARED_OUTPUT_ENTRIES = 500;
@@ -306,8 +304,6 @@ export class CollabSession {
   private heartbeatTimer: ReturnType<typeof setInterval> | null = null;
   private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
   private retryUpdateTimers = new Set<ReturnType<typeof setTimeout>>();
-  private retainedTimer: ReturnType<typeof setTimeout> | null = null;
-  private retainedDirty = false;
   private readOnly = false;
   private unsubscribers: Array<() => void> = [];
   private destroyed = false;
@@ -419,7 +415,6 @@ export class CollabSession {
       if (origin === REMOTE_ORIGIN || this.destroyed) return;
       const msg = encodeDocUpdateMessage(update);
       this.broadcast(msg);
-      this.scheduleRetainedSnapshot();
       // Drawing & language commits can momentarily trip public MQTT QoS-0 rate limits.
       // Re-broadcast the idempotent Yjs update once after 350ms (fresh AES-GCM IV) so peers
       // never lose a finished stroke or language switch.
@@ -490,9 +485,6 @@ export class CollabSession {
 
     if (typeof window !== 'undefined') {
       const handleUnload = () => {
-        if (this.retainedDirty && !this.readOnly) {
-          void this.publishRetainedSnapshotNow();
-        }
         awarenessProtocol.removeAwarenessStates(
           this.awareness,
           [this.doc.clientID],
@@ -522,62 +514,22 @@ export class CollabSession {
 
   setReadOnly(readOnly: boolean): void {
     this.readOnly = readOnly;
-    if (readOnly && this.retainedTimer) {
-      clearTimeout(this.retainedTimer);
-      this.retainedTimer = null;
-      this.retainedDirty = false;
-    }
-  }
-
-  private scheduleRetainedSnapshot(): void {
-    if (this.destroyed || this.readOnly || !this.networkEnabled || !this.canTransmit()) return;
-    if (this.yText.length === 0 && !this.yMeta.has('language')) return;
-    this.retainedDirty = true;
-    if (typeof setTimeout === 'undefined') return;
-    if (this.retainedTimer) clearTimeout(this.retainedTimer);
-    this.retainedTimer = setTimeout(() => {
-      this.retainedTimer = null;
-      void this.publishRetainedSnapshotNow();
-    }, RETAINED_SNAPSHOT_DEBOUNCE_MS);
-  }
-
-  async publishRetainedSnapshotNow(): Promise<void> {
-    if (this.destroyed || this.readOnly || !this.networkEnabled || !this.canTransmit()) return;
-    if (!this.relay?.publishRetained) return;
-    if (this.yText.length === 0 && !this.yMeta.has('language')) return;
-    this.retainedDirty = false;
-    try {
-      const fullUpdate = Y.encodeStateAsUpdate(this.doc);
-      if (fullUpdate.byteLength === 0) return;
-      const msg = encodeDocUpdateMessage(fullUpdate);
-      const encrypted = await this.encodeWire(msg);
-      if (!encrypted || this.destroyed || encrypted.byteLength > MAX_RETAINED_SNAPSHOT_BYTES) {
-        return;
-      }
-      this.relay?.publishRetained?.(encrypted);
-    } catch {
-      // ignore transient encryption errors
-    }
   }
 
   /**
-   * Publishes a 0-byte MQTT RETAIN=1 packet to immediately wipe the broker's
-   * encrypted snapshot for this room (called when Host deletes the room or rotates keys).
+   * Best-effort wipe for any legacy MQTT RETAIN=1 `/state` topic left by older clients.
+   * Document snapshots stay strictly in the browser (IndexedDB / URL snapshots); MQTT RETAIN
+   * is reserved solely for signed control directives (e.g. `room-closed`).
    */
   clearRetainedSnapshot(): void {
-    if (this.retainedTimer) {
-      clearTimeout(this.retainedTimer);
-      this.retainedTimer = null;
-    }
-    this.retainedDirty = false;
-    this.relay?.clearRetained?.();
+    if (this.readOnly || !this.relayTopic) return;
+    void clearMqttRetainedTopic(`${this.relayTopic}/state`);
   }
 
   setRoomKey(key: CryptoKey | null, keyB64?: string | null): void {
     if (this.destroyed) return;
     const prevKeyB64 = this.roomKeyB64;
     const nextKeyB64 = key ? (keyB64 ?? this.roomKeyB64) : null;
-    // On key rotation by a non-readOnly peer (Host), clear the old key's retained topic
     if (!this.readOnly && prevKeyB64 && nextKeyB64 && prevKeyB64 !== nextKeyB64 && this.relayTopic) {
       this.clearRetainedSnapshot();
     }
@@ -728,7 +680,6 @@ export class CollabSession {
     this.relay = createRelayTransport({
       mode: this.syncMode,
       topic: nextTopic,
-      retainedTopic: `${nextTopic}/state`,
       senderId: this.doc.clientID,
       onConnected: () => {
         if (this.destroyed) return;
@@ -736,10 +687,6 @@ export class CollabSession {
         this.updateSyncState();
         if (this.canTransmit()) {
           this.initiateHandshake();
-          // Seed/refresh the broker's encrypted retained snapshot shortly after connecting
-          if (!this.readOnly && (this.retainedDirty || this.yText.length > 0)) {
-            this.scheduleRetainedSnapshot();
-          }
           if (this.retrySyncTimer) clearTimeout(this.retrySyncTimer);
           this.retrySyncTimer = setTimeout(() => {
             if (
@@ -768,10 +715,6 @@ export class CollabSession {
         this.updateSyncState();
       },
       onMessage: (payload) => {
-        if (this.destroyed) return;
-        void this.handleIncomingWire(payload, 'relay');
-      },
-      onRetainedMessage: (payload) => {
         if (this.destroyed) return;
         void this.handleIncomingWire(payload, 'relay');
       },
@@ -1231,10 +1174,6 @@ export class CollabSession {
       clearTimeout(timer);
     }
     this.retryUpdateTimers.clear();
-    if (this.retainedTimer) {
-      clearTimeout(this.retainedTimer);
-      this.retainedTimer = null;
-    }
 
     awarenessProtocol.removeAwarenessStates(this.awareness, [this.doc.clientID], 'session-destroy');
     for (const unsub of this.unsubscribers) {

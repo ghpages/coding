@@ -297,7 +297,7 @@ export function RoomAccessTab({
                     ? 'MQTT fallback'
                     : activeSyncTransport === 'p2p+mqtt'
                       ? 'P2P + MQTT'
-                      : 'Trystero · Nostr'}
+                      : 'P2P · Worker sig'}
               </Badge>
             </div>
             <div
@@ -321,8 +321,9 @@ export function RoomAccessTab({
                   <span>P2P WebRTC</span>
                 </span>
                 <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Default. Live content syncs peer-to-peer (Trystero Nostr → MQTT-signaled P2P →
-                  MQTT fallback); Host Approval &amp; offline snapshots use reliable MQTT.
+                  Default. Live content syncs peer-to-peer (Cloudflare Worker signaling → MQTT P2P →
+                  MQTT fallback). Snapshots stay in browser; MQTT RETAIN carries control commands
+                  only.
                 </span>
               </button>
 
@@ -384,7 +385,7 @@ export function RoomAccessTab({
                   <p className="m-0 text-[11.5px] leading-relaxed text-[var(--fg-muted)]">
                     Zero-relay 1-on-1 WebRTC handshake via compressed{' '}
                     <code className="font-mono">#p2p=...</code> URL hash. Works even on offline LANs
-                    when public MQTT &amp; Nostr relays are unreachable.
+                    when signaling Workers &amp; public MQTT brokers are unreachable.
                   </p>
 
                   {manualP2pStatus === 'connected' ? (

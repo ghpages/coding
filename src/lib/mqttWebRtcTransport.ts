@@ -267,14 +267,25 @@ export class MqttWebRtcTransport implements RelayTransport {
     return false;
   }
 
+  private hasFailedPeer(): boolean {
+    for (const peer of this.peers.values()) {
+      if (peer.failed) return true;
+    }
+    return false;
+  }
+
   private updateTransportMode(): void {
     const openCount = this.openP2pCount();
     const needsMqttData = this.mqttOnlySenders.size > 0 || this.hasFailedOrPendingPeer();
+    const webrtcSupported = typeof RTCPeerConnection !== 'undefined';
     let next: ActiveSyncTransport;
     if (openCount > 0 && !needsMqttData) {
       next = 'p2p';
     } else if (openCount > 0 && needsMqttData) {
       next = 'p2p+mqtt';
+    } else if (webrtcSupported && this.mqttOnlySenders.size === 0 && !this.hasFailedPeer()) {
+      // Waiting for peers or negotiating WebRTC via MQTT signaling — not an MQTT data fallback yet
+      next = 'p2p';
     } else {
       next = 'mqtt';
     }

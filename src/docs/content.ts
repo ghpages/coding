@@ -178,20 +178,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       ],
       conclaveTitle: 'How Conclave (WebRTC + PeerJS) compares to coding-pages (3-Tier P2P → MQTT Cascade)',
       conclaveBody:
-        'Projects like Conclave rely on a single PeerJS signaling server (+ STUN) to broker WebRTC DataChannels—meaning they depend on one signaling host and stall behind symmetric NATs or corporate VPNs unless you also run a paid TURN server. coding-pages combines the best of both worlds with zero self-hosted servers in a 3-tier automatic cascade: (1) P2P WebRTC via Trystero (decentralized Nostr relays) by default; (2) if Nostr is unreachable or you choose MQTT → P2P, public MQTT-over-WSS brokers (emqx.io / mosquitto.org failover) exchange only lightweight WebRTC Offer/Answer/ICE signaling and upgrade straight to direct peer-to-peer DataChannels; (3) if corporate NAT blocks WebRTC UDP entirely, traffic seamlessly falls back to AES-256-GCM encrypted MQTT relay. For air-gapped or offline LANs, a 1-on-1 #p2p= compressed URL hash Offer/Answer fallback works with zero relays at all.',
+        'Projects like Conclave rely on a single PeerJS signaling server (+ STUN) to broker WebRTC DataChannels—meaning they depend on one signaling host and stall behind symmetric NATs or corporate VPNs unless you also run a paid TURN server. coding-pages combines the best of both worlds in a 3-tier automatic cascade: (1) ephemeral WebRTC signaling via a dedicated Cloudflare Worker Durable Object (WebSocket Hibernation, zero document storage) by default; (2) if the signaling Worker is unreachable or you choose MQTT → P2P, public MQTT-over-WSS brokers (emqx.io / mosquitto.org failover) exchange only lightweight WebRTC Offer/Answer/ICE signaling and upgrade straight to direct peer-to-peer DataChannels; (3) if corporate NAT blocks WebRTC UDP entirely, traffic seamlessly falls back to AES-256-GCM encrypted MQTT relay. Document snapshots stay strictly in the browser (IndexedDB & #s= URLs), while MQTT RETAIN carries signed control directives (such as room deletion) only. For air-gapped or offline LANs, a 1-on-1 #p2p= compressed URL hash Offer/Answer fallback works with zero relays at all.',
       tableHeaders: ['Capability', 'GitHub Pages Alone', 'WebRTC + PeerJS (Conclave)', '3-Tier P2P → MQTT (coding-pages)'],
       rows: [
         {
           aspect: 'Signaling & rendezvous layer',
           ghPages: 'Cannot exchange messages at all',
           conclaveWebRtc: 'Single PeerJS Signaling Server + STUN',
-          codingPagesMqtt: 'Decentralized Nostr relays (Trystero) → MQTT signaling failover',
+          codingPagesMqtt: 'Cloudflare Worker Durable Object (ephemeral) → MQTT signaling failover',
         },
         {
           aspect: 'Direct P2P DataChannels',
           ghPages: 'N/A',
           conclaveWebRtc: 'Yes (breaks behind symmetric NAT without TURN)',
-          codingPagesMqtt: 'Yes — P2P first via Nostr or MQTT signaling; auto-falls back to MQTT data if UDP is blocked',
+          codingPagesMqtt: 'Yes — P2P first via Worker or MQTT signaling; auto-falls back to MQTT data if UDP is blocked',
         },
         {
           aspect: 'What third-party relays see',
@@ -230,13 +230,13 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
     DocB --> IdbB
   end
 
-  Nostr["Tier 1: Decentralized Nostr Relays (Trystero)\nWebRTC SDP/ICE Signaling"]
-  Mqtt["Tier 2 & 3: Public MQTT-over-WSS (emqx.io <-> mosquitto.org)\nOffer/Answer Signaling -> Encrypted Data Fallback"]
+  CfSig["Tier 1: Cloudflare Worker Signaling (Durable Object)\nEphemeral WebRTC SDP/ICE Only (Zero Storage)"]
+  Mqtt["Tier 2 & 3: Public MQTT-over-WSS (emqx.io <-> mosquitto.org)\nOffer/Answer Signaling + Signed Control Directives -> Encrypted Fallback"]
 
   BcA -. "Zero-network local tab sync" .- BcB
   CryptoA <==>|"Direct WebRTC DataChannel (E2EE Ciphertext)\nAlso reachable offline via #p2p= URL Hash"| CryptoB
-  CryptoA -. "Tier 1 Signaling" .- Nostr
-  CryptoB -. "Tier 1 Signaling" .- Nostr
+  CryptoA -. "Tier 1 Signaling" .- CfSig
+  CryptoB -. "Tier 1 Signaling" .- CfSig
   CryptoA <-->|"Tier 2 Signaling / Tier 3 Ciphertext Fallback"| Mqtt
   CryptoB <-->|"Tier 2 Signaling / Tier 3 Ciphertext Fallback"| Mqtt`,
       callout:
@@ -473,20 +473,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       ],
       conclaveTitle: 'Conclave（WebRTC + PeerJS）與 coding-pages（三階 P2P → MQTT 自動降級）的比較',
       conclaveBody:
-        '像 Conclave 使用單一 PeerJS Signaling Server 搭配 STUN 交換 SDP 與 ICE：雖然建立後可 P2P 直連，但除了單一信令伺服器風險外，在公司防火牆、VPN 或對稱 NAT 下沒有付費 TURN 中繼就容易卡在 ice=checking。coding-pages 在零自建後端的前提下結合了雙方優勢，採用「三階自動降級」架構：(1) 預設優先透過 Trystero（多節點分散式 Nostr Relays）交換信令並建立直連 WebRTC DataChannel；(2) 若 Nostr 不通（或手動切換 MQTT → P2P），改以公開 MQTT-over-WSS（emqx.io / mosquitto.org 備援）只交換輕量 WebRTC Offer/Answer/ICE 信令並直接升級為瀏覽器點對點直連；(3) 若防火牆連 WebRTC UDP 打洞也封鎖，自動退回 AES-256-GCM 端對端加密的 MQTT 中繼兜底。若是完全離線的區網環境，還提供 #p2p= 壓縮網址 Hash 手動交換 Offer/Answer 的 1 對 1 零中繼備援模式。',
+        '像 Conclave 使用單一 PeerJS Signaling Server 搭配 STUN 交換 SDP 與 ICE：雖然建立後可 P2P 直連，但除了單一信令伺服器風險外，在公司防火牆、VPN 或對稱 NAT 下沒有付費 TURN 中繼就容易卡在 ice=checking。coding-pages 採用「三階自動降級」架構：(1) 預設優先透過獨立的 Cloudflare Worker Durable Object（WebSocket Hibernation，純信令不存內容）交換 WebRTC SDP/ICE 並建立直連 DataChannel；(2) 若 Signaling Worker 不通（或手動切換 MQTT → P2P），改以公開 MQTT-over-WSS（emqx.io / mosquitto.org 備援）只交換輕量 WebRTC Offer/Answer/ICE 信令並直接升級為瀏覽器點對點直連；(3) 若防火牆連 WebRTC UDP 打洞也封鎖，自動退回 AES-256-GCM 端對端加密的 MQTT 中繼兜底。內容快照只保留在瀏覽器端（IndexedDB 與 #s= 快照連結），MQTT RETAIN 僅保留簽章控制指令（例如房主刪房通知）。若是完全離線的區網環境，還提供 #p2p= 壓縮網址 Hash 手動交換 Offer/Answer 的 1 對 1 零中繼備援模式。',
       tableHeaders: ['比較項目', '單靠 GitHub Pages', 'WebRTC + PeerJS（如 Conclave）', '三階 P2P → MQTT（coding-pages）'],
       rows: [
         {
           aspect: '信令與會合層（Signaling）',
           ghPages: '無法交換任何即時資訊',
           conclaveWebRtc: '單一 PeerJS Signaling Server + STUN',
-          codingPagesMqtt: '分散式 Nostr Relays（Trystero）優先 → MQTT 信令自動備援',
+          codingPagesMqtt: 'Cloudflare Worker Durable Object（純信令）優先 → MQTT 信令自動備援',
         },
         {
           aspect: '瀏覽器點對點直連與防火牆穿透',
           ghPages: '不適用',
           conclaveWebRtc: '支援 P2P，但嚴格 NAT 無 TURN 時容易失敗',
-          codingPagesMqtt: 'Nostr / MQTT 信令皆優先升級 WebRTC P2P；UDP 被擋時自動走加密 MQTT 兜底',
+          codingPagesMqtt: 'Worker / MQTT 信令皆優先升級 WebRTC P2P；UDP 被擋時自動走加密 MQTT 兜底',
         },
         {
           aspect: '第三方節點看得到什麼？',
@@ -525,13 +525,13 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
     DocB --> IdbB
   end
 
-  Nostr["第一階：分散式 Nostr Relays（Trystero）\n交換 WebRTC SDP/ICE 信令"]
-  Mqtt["第二／三階：公開 MQTT-over-WSS（emqx.io ⇄ mosquitto.org）\n先交換 Offer/Answer 升級 P2P → UDP 被擋則加密中繼兜底"]
+  CfSig["第一階：Cloudflare Worker Signaling（Durable Object）\n僅交換 WebRTC SDP/ICE 信令（零內容儲存）"]
+  Mqtt["第二／三階：公開 MQTT-over-WSS（emqx.io ⇄ mosquitto.org）\n先交換 Offer/Answer 升級 P2P + 簽章控制指令 RETAIN → UDP 被擋則加密中繼兜底"]
 
   BcA -. "同瀏覽器零延遲直連" .- BcB
   CryptoA <==>|"直連 WebRTC DataChannel（端對端密文）\n離線區網亦可用 #p2p= 壓縮網址手動建立"| CryptoB
-  CryptoA -. "第一階信令" .- Nostr
-  CryptoB -. "第一階信令" .- Nostr
+  CryptoA -. "第一階信令" .- CfSig
+  CryptoB -. "第一階信令" .- CfSig
   CryptoA <-->|"第二階信令 / 第三階加密中繼兜底"| Mqtt
   CryptoB <-->|"第二階信令 / 第三階加密中繼兜底"| Mqtt`,
       callout:
