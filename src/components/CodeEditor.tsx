@@ -66,6 +66,7 @@ interface CodeEditorProps {
   onRun: () => void;
   onClear: () => void;
   onCopyCode: () => Promise<boolean>;
+  onSwitchToMarkdownDoc?: () => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
 }
@@ -250,6 +251,8 @@ function getLanguageExtension(lang: Language): Extension {
       return StreamLanguage.define(kotlin);
     case 'dart':
       return StreamLanguage.define(dart);
+    case 'markdown':
+      return [];
   }
 }
 
@@ -287,6 +290,7 @@ export function CodeEditor({
   onRun,
   onClear,
   onCopyCode,
+  onSwitchToMarkdownDoc,
   onVimModeChange,
   onCursorChange,
 }: CodeEditorProps) {
@@ -634,6 +638,29 @@ export function CodeEditor({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
+          {language === 'markdown' && onSwitchToMarkdownDoc && (
+            <div
+              className="inline-flex h-[24px] items-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] p-0.5 text-[11px]"
+              role="group"
+              aria-label="Markdown editor mode"
+            >
+              <button
+                type="button"
+                aria-pressed="false"
+                onClick={onSwitchToMarkdownDoc}
+                className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+              >
+                Doc
+              </button>
+              <button
+                type="button"
+                aria-pressed="true"
+                className="rounded-[4px] bg-[var(--accent-subtle)] px-2 py-0.5 font-semibold text-[var(--accent-fg)] cursor-default"
+              >
+                Source
+              </button>
+            </div>
+          )}
           {!readOnly && (
             <>
               <Tooltip>

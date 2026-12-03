@@ -300,22 +300,23 @@ export function HeaderToolbar({
               </SelectContent>
             </Select>
 
-            {isRunning ? (
-              <Button variant="destructive" onClick={onStop} aria-label="Stop running code">
-                <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                <span>Stop</span>
-              </Button>
-            ) : (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button variant="primary" onClick={onRun}>
-                    <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                    <span>Run</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
-              </Tooltip>
-            )}
+            {language !== 'markdown' &&
+              (isRunning ? (
+                <Button variant="destructive" onClick={onStop} aria-label="Stop running code">
+                  <Square className="h-3 w-3 fill-current" aria-hidden="true" />
+                  <span>Stop</span>
+                </Button>
+              ) : (
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button variant="primary" onClick={onRun}>
+                      <Play className="h-3 w-3 fill-current" aria-hidden="true" />
+                      <span>Run</span>
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
+                </Tooltip>
+              ))}
           </div>
         )}
 

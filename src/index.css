@@ -423,3 +423,201 @@
     transition-duration: 0.01ms !important;
   }
 }
+
+/* Medium-inspired Collaborative Markdown WYSIWYG Typography (GitHub Primer Light & Dark) */
+.markdown-prose {
+  color: var(--fg-default);
+  font-size: 15.5px;
+  line-height: 1.75;
+  min-height: 60vh;
+  padding-bottom: 120px;
+}
+
+.markdown-prose > * + * {
+  margin-top: 0.85em;
+}
+
+.markdown-prose h1 {
+  font-size: 1.9em;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  color: var(--fg-default);
+  margin-top: 0.4em;
+  margin-bottom: 0.5em;
+}
+
+.markdown-prose h2 {
+  font-size: 1.42em;
+  font-weight: 650;
+  line-height: 1.32;
+  letter-spacing: -0.018em;
+  color: var(--fg-default);
+  margin-top: 1.4em;
+  margin-bottom: 0.45em;
+  padding-bottom: 0.25em;
+  border-bottom: 1px solid var(--border-muted);
+}
+
+.markdown-prose h3 {
+  font-size: 1.18em;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--fg-default);
+  margin-top: 1.2em;
+  margin-bottom: 0.35em;
+}
+
+.markdown-prose p {
+  margin: 0.65em 0;
+}
+
+.markdown-prose p.is-editor-empty:first-child::before,
+.markdown-prose .is-empty::before {
+  content: attr(data-placeholder);
+  float: left;
+  height: 0;
+  pointer-events: none;
+  color: var(--fg-subtle);
+  opacity: 0.72;
+}
+
+.markdown-prose a {
+  color: var(--accent-fg);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.markdown-prose blockquote {
+  margin: 1em 0;
+  padding: 0.2em 0 0.2em 1em;
+  border-left: 3px solid var(--accent-emphasis);
+  color: var(--fg-muted);
+  font-style: italic;
+}
+
+.markdown-prose ul {
+  list-style-type: disc;
+  padding-left: 1.5em;
+  margin: 0.65em 0;
+}
+
+.markdown-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.5em;
+  margin: 0.65em 0;
+}
+
+.markdown-prose li > p {
+  margin: 0.25em 0;
+}
+
+.markdown-prose ul[data-type="taskList"] {
+  list-style: none;
+  padding-left: 0.15em;
+}
+
+.markdown-prose ul[data-type="taskList"] li {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.6em;
+  margin: 0.45em 0;
+}
+
+.markdown-prose ul[data-type="taskList"] li > label {
+  display: inline-flex;
+  align-items: center;
+  margin-top: 0.36em;
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.markdown-prose ul[data-type="taskList"] li > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.markdown-prose ul[data-type="taskList"] li > div > p {
+  margin: 0;
+}
+
+.markdown-prose ul[data-type="taskList"] li > label input[type="checkbox"] {
+  accent-color: var(--accent-emphasis);
+  width: 15px;
+  height: 15px;
+  cursor: pointer;
+}
+
+.markdown-prose ul[data-type="taskList"] li[data-checked="true"] > div {
+  color: var(--fg-muted);
+  text-decoration: line-through;
+}
+
+.markdown-prose code {
+  border: 1px solid var(--border-muted);
+  background: var(--bg-canvas-inset);
+  border-radius: 4px;
+  padding: 0.1em 0.35em;
+  font-family: var(--font-mono);
+  font-size: 0.85em;
+}
+
+.markdown-prose pre {
+  margin: 1em 0;
+  padding: 0.9em 1.1em;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  background: var(--bg-canvas-subtle);
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.6;
+}
+
+.markdown-prose pre code {
+  border: 0;
+  background: transparent;
+  padding: 0;
+  font-size: inherit;
+}
+
+.markdown-prose hr {
+  border: 0;
+  border-top: 1px solid var(--border-default);
+  margin: 1.6em 0;
+}
+
+.markdown-prose img {
+  max-width: 100%;
+  height: auto;
+  border-radius: 8px;
+  border: 1px solid var(--border-default);
+  margin: 1em 0;
+}
+
+/* Yjs Collaborative Remote Carets inside Tiptap Markdown Editor */
+.collaboration-carets__caret {
+  position: relative;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid var(--accent-fg);
+  border-right: 0;
+  word-break: normal;
+  pointer-events: none;
+}
+
+.collaboration-carets__label {
+  position: absolute;
+  top: -1.45em;
+  left: -1px;
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ffffff;
+  padding: 1px 6px;
+  border-radius: 4px 4px 4px 0;
+  white-space: nowrap;
+  user-select: none;
+  pointer-events: none;
+}

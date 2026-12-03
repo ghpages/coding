@@ -52,7 +52,7 @@ const QUICK_PROMPTS = [
   { label: 'Add tests', prompt: 'Add thorough test assertions / example test cases to verify this code and return the complete runnable file.' },
 ];
 
-function resolveBlockLanguage(fenceLang: string): Language | undefined {
+function resolveBlockLanguage(fenceLang: string, activeLanguage?: Language): Language | undefined {
   const norm = fenceLang.trim().toLowerCase();
   if (norm === 'js' || norm === 'jsx' || norm === 'mjs' || norm === 'cjs' || norm === 'javascript') {
     return 'javascript';
@@ -61,17 +61,20 @@ function resolveBlockLanguage(fenceLang: string): Language | undefined {
   if (norm === 'py' || norm === 'python' || norm === 'python3') return 'python';
   if (norm === 'kt' || norm === 'kts' || norm === 'kotlin') return 'kotlin';
   if (norm === 'dart') return 'dart';
-  return isSupportedLanguage(norm) ? norm : undefined;
+  if ((norm === 'md' || norm === 'markdown') && activeLanguage === 'markdown') return 'markdown';
+  return isSupportedLanguage(norm) && norm !== 'markdown' ? norm : undefined;
 }
 
 function AiCodeBlockCard({
   lang,
+  activeLanguage,
   code,
   currentCode,
   readOnly,
   onApply,
 }: {
   lang: string;
+  activeLanguage: Language;
   code: string;
   currentCode: string;
   readOnly: boolean;
@@ -81,7 +84,7 @@ function AiCodeBlockCard({
   const [copied, setCopied] = useState(false);
   const [applied, setApplied] = useState(false);
 
-  const detectedLang = resolveBlockLanguage(lang);
+  const detectedLang = resolveBlockLanguage(lang, activeLanguage);
   const canApplyToEditor = detectedLang !== undefined;
 
   const diff = useMemo(
@@ -639,6 +642,7 @@ export function AiTab({
                       <AiCodeBlockCard
                         key={`${msg.id}-c-${i}`}
                         lang={seg.lang}
+                        activeLanguage={language}
                         code={seg.code}
                         currentCode={currentCode}
                         readOnly={readOnly}

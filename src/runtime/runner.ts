@@ -61,6 +61,23 @@ export class RuntimeRunner {
 
     const runId = ++this.runSeq;
 
+    if (language === 'markdown') {
+      const start = performance.now();
+      callbacks.onClear();
+      callbacks.onRuntimeState('running', 'Analyzing Markdown...');
+      const lines = code ? code.split('\n') : [];
+      const words = code.trim() ? code.trim().split(/\s+/).length : 0;
+      const headings = lines.filter((l) => /^#{1,6}\s+/.test(l)).length;
+      const gists = lines.filter((l) => /^https:\/\/gist\.github\.com\//.test(l.trim())).length;
+      callbacks.onLog(
+        'info',
+        `README.md — ${words} words · ${lines.length} lines · ${headings} headings${gists > 0 ? ` · ${gists} GitHub Gist${gists === 1 ? '' : 's'}` : ''}`,
+      );
+      callbacks.onRuntimeState('ready');
+      callbacks.onComplete({ ok: true, durationMs: Math.max(1, Math.round(performance.now() - start)) });
+      return;
+    }
+
     if (language === 'javascript' || language === 'typescript') {
       this.activeRun = { runId, kind: 'js', callbacks };
       callbacks.onRuntimeState(

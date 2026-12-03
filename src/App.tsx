@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Code2,
   History,
+  Loader2,
   Lock,
   ShieldCheck,
   Sparkles,
@@ -14,6 +15,10 @@ import { ConsolePanel } from '@/components/ConsolePanel';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { StatusBar } from '@/components/StatusBar';
 import { WaitingRoom } from '@/components/WaitingRoom';
+
+const MarkdownEditor = lazy(() =>
+  import('@/components/MarkdownEditor').then((m) => ({ default: m.MarkdownEditor })),
+);
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
@@ -41,6 +46,7 @@ export function App() {
   const [statusMessage, setStatusMessage] = useState('');
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('output');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
+  const [markdownRawSource, setMarkdownRawSource] = useState(false);
 
   const statusTimerRef = useRef<number | null>(null);
   const showStatus = useCallback((msg: string) => {
@@ -118,6 +124,9 @@ export function App() {
 
   const handleChangeLanguage = useCallback(
     (nextLang: Parameters<typeof room.handleChangeLanguage>[0]) => {
+      if (nextLang === 'markdown') {
+        setMarkdownRawSource(false);
+      }
       room.handleChangeLanguage(nextLang);
       runtime.setRuntimeState('idle');
       runtime.setRuntimeDetail('');
@@ -422,22 +431,47 @@ export function App() {
               style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
             >
               <section className="workspace-editor-pane" aria-label="Code editor pane">
-                {room.session && (
-                  <CodeEditor
-                    session={room.session}
-                    language={room.language}
-                    settings={settings}
-                    drawings={room.drawings}
-                    userName={localUser.name}
-                    userColor={localUser.color}
-                    readOnly={room.role === 'viewer'}
-                    onRun={handleRun}
-                    onClear={runtime.handleClear}
-                    onCopyCode={room.handleCopyCode}
-                    onVimModeChange={setVimMode}
-                    onCursorChange={setCursor}
-                  />
-                )}
+                {room.session &&
+                  (room.language === 'markdown' && !markdownRawSource ? (
+                    <Suspense
+                      fallback={
+                        <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--fg-muted)]">
+                          <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" />
+                          <span>Loading Markdown editor…</span>
+                        </div>
+                      }
+                    >
+                      <MarkdownEditor
+                        session={room.session}
+                        drawings={room.drawings}
+                        userName={localUser.name}
+                        userColor={localUser.color}
+                        readOnly={room.role === 'viewer'}
+                        onCopyCode={room.handleCopyCode}
+                        onSwitchToSource={() => setMarkdownRawSource(true)}
+                      />
+                    </Suspense>
+                  ) : (
+                    <CodeEditor
+                      session={room.session}
+                      language={room.language}
+                      settings={settings}
+                      drawings={room.drawings}
+                      userName={localUser.name}
+                      userColor={localUser.color}
+                      readOnly={room.role === 'viewer'}
+                      onRun={handleRun}
+                      onClear={runtime.handleClear}
+                      onCopyCode={room.handleCopyCode}
+                      onSwitchToMarkdownDoc={
+                        room.language === 'markdown'
+                          ? () => setMarkdownRawSource(false)
+                          : undefined
+                      }
+                      onVimModeChange={setVimMode}
+                      onCursorChange={setCursor}
+                    />
+                  ))}
               </section>
 
             <div

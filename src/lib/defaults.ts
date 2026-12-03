@@ -7,6 +7,7 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
   'python',
   'kotlin',
   'dart',
+  'markdown',
 ] as const;
 
 const SUPPORTED_LANGUAGE_SET: ReadonlySet<string> = new Set(SUPPORTED_LANGUAGES);
@@ -94,6 +95,16 @@ export const LANGUAGE_META: Record<
     localityLabel: 'External API',
     privacySummary:
       'Clicking Run sends your Dart code over HTTPS to Compiler Explorer (godbolt.org, Dart 3.9.4) with automatic failover to Judge0 CE.',
+  },
+  markdown: {
+    label: 'Markdown',
+    short: 'MD',
+    filename: 'README.md',
+    runtimeLabel: 'Collaborative Doc · WYSIWYG',
+    locality: 'local',
+    localityLabel: 'WYSIWYG Doc',
+    privacySummary:
+      'Real-time E2EE collaborative Markdown pad (Medium-style WYSIWYG). Embedded GitHub Gists fetch public gist content via api.github.com.',
   },
 };
 
@@ -196,6 +207,23 @@ void main() {
   final squares = [for (var n = 1; n <= 5; n++) n * n];
   print('Squares: \$squares');
 }
+`,
+  markdown: `# Collaborative Markdown Pad
+
+Write together in real time with **end-to-end encryption** — Medium-style, distraction-free.
+
+> Select any text to format inline, or hover/click the **+** button on the left side to insert headings, checklists, code blocks, images, or live **GitHub Gists**.
+
+## Quick Tips
+
+- [x] Real-time Yjs CRDT co-editing & colored live cursors
+- [x] Paste any \`https://gist.github.com/user/gist-id\` URL to embed a live GitHub Gist
+- [ ] Click **Source** anytime to inspect or edit raw Markdown
+
+\`\`\`ts
+const note = 'Markdown co-editing works with AI, History & Draw Over Code!';
+console.log(note);
+\`\`\`
 `,
 };
 

@@ -218,6 +218,15 @@
         engine: 'Compiler Explorer (godbolt.org, Dart 3.9.4 AOT) with automatic Judge0 CE failover',
         leavesBrowser: true,
         offlineCapable: false
+      },
+      {
+        id: 'markdown',
+        label: 'Markdown',
+        filename: 'README.md',
+        locality: 'local',
+        engine: 'Medium-style collaborative WYSIWYG editor (Tiptap + Yjs CRDT + GitHub Gist embeds)',
+        leavesBrowser: false,
+        offlineCapable: true
       }
     ];
 
@@ -541,7 +550,7 @@
             },
             language: {
               type: 'string',
-              enum: ['javascript', 'typescript', 'python', 'kotlin', 'dart'],
+              enum: ['javascript', 'typescript', 'python', 'kotlin', 'dart', 'markdown'],
               description: 'Optional language to switch the room to.'
             },
             roomId: {
