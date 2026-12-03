@@ -37,7 +37,19 @@ import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
 import * as Y from 'yjs';
-import { Check, Copy, Eye, EyeOff, FileCode2, PenTool, Redo2, Trash2, Undo2 } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  EyeOff,
+  FileCode2,
+  PenTool,
+  Redo2,
+  Trash2,
+  Undo2,
+  Upload,
+} from 'lucide-react';
 import { DrawingOverlay } from '@/components/DrawingOverlay';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -63,6 +75,8 @@ interface CodeEditorProps {
   userName: string;
   userColor: string;
   readOnly?: boolean;
+  displayFilename?: string | null;
+  onUploadFile?: () => void;
   onRun: () => void;
   onClear: () => void;
   onCopyCode: () => Promise<boolean>;
@@ -287,6 +301,8 @@ export function CodeEditor({
   userName,
   userColor,
   readOnly = false,
+  displayFilename,
+  onUploadFile,
   onRun,
   onClear,
   onCopyCode,
@@ -601,6 +617,19 @@ export function CodeEditor({
     viewRef.current?.focus();
   };
 
+  const activeFilename = displayFilename || LANGUAGE_META[language].filename;
+
+  const handleDownloadCode = () => {
+    const content = session.getCode();
+    const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = activeFilename;
+    a.click();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
   const formattedSize =
     byteCount < 1024 ? `${byteCount} B` : `${(byteCount / 1024).toFixed(1)} KB`;
 
@@ -615,7 +644,7 @@ export function CodeEditor({
             aria-hidden="true"
           />
           <span className="font-mono font-semibold text-[var(--fg-default)] truncate">
-            {LANGUAGE_META[language].filename}
+            {activeFilename}
           </span>
           <span className="hidden @[360px]:inline text-[var(--fg-subtle)]" aria-hidden="true">
             ·
@@ -786,6 +815,36 @@ export function CodeEditor({
               </TooltipContent>
             </Tooltip>
           )}
+
+          {!readOnly && onUploadFile && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onUploadFile}
+                  aria-label="Upload file to edit"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Upload file to edit (or drag &amp; drop)</TooltipContent>
+            </Tooltip>
+          )}
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={handleDownloadCode}
+                aria-label={`Download ${activeFilename}`}
+              >
+                <Download className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Download {activeFilename}</TooltipContent>
+          </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>

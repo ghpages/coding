@@ -34,6 +34,7 @@ import {
   Redo2,
   Strikethrough,
   Undo2,
+  Upload,
   X,
 } from 'lucide-react';
 import { DrawingOverlay } from '@/components/DrawingOverlay';
@@ -65,7 +66,9 @@ interface MarkdownEditorProps {
   readOnly?: boolean;
   isHost?: boolean;
   vimEnabled: boolean;
+  displayFilename?: string | null;
   onCopyCode: () => Promise<boolean>;
+  onUploadFile?: () => void;
   onSwitchToSource: () => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
@@ -98,7 +101,9 @@ export function MarkdownEditor({
   readOnly = false,
   isHost = false,
   vimEnabled,
+  displayFilename,
   onCopyCode,
+  onUploadFile,
   onSwitchToSource,
   onVimModeChange,
   onCursorChange,
@@ -594,13 +599,15 @@ export function MarkdownEditor({
     setGutterOpen(false);
   };
 
+  const activeFilename = displayFilename || 'README.md';
+
   const handleDownloadMarkdown = () => {
     const md = editor ? editor.getMarkdown() : session.getCode();
     const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = 'README.md';
+    a.download = activeFilename;
     a.click();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
   };
@@ -627,8 +634,8 @@ export function MarkdownEditor({
       <div className="flex h-[40px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 text-[12px] text-[var(--fg-muted)]">
         <div className="flex items-center gap-2 min-w-0">
           <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
-          <span className="font-mono font-semibold text-[var(--fg-default)] truncate">
-            README.md
+          <span className="font-mono font-semibold text-[var(--fg-default)] truncate" title={activeFilename}>
+            {activeFilename}
           </span>
           <span className="text-[var(--fg-subtle)]" aria-hidden="true">
             ·
@@ -726,19 +733,36 @@ export function MarkdownEditor({
             </>
           )}
 
+          {!readOnly && onUploadFile && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  onClick={onUploadFile}
+                  aria-label="Upload file to edit"
+                  className="h-[24px] w-[24px]"
+                >
+                  <Upload className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Upload local file to edit (or drag &amp; drop)</TooltipContent>
+            </Tooltip>
+          )}
+
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="ghost"
                 size="icon"
                 onClick={handleDownloadMarkdown}
-                aria-label="Download README.md"
+                aria-label={`Download ${activeFilename}`}
                 className="h-[24px] w-[24px]"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Download README.md</TooltipContent>
+            <TooltipContent>Download {activeFilename}</TooltipContent>
           </Tooltip>
 
           <Tooltip>

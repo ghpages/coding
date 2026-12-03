@@ -8,6 +8,7 @@ import {
   ShieldCheck,
   Sparkles,
   Terminal,
+  Upload,
 } from 'lucide-react';
 import { ApprovalActions } from '@/components/ApprovalActions';
 import { CodeEditor } from '@/components/CodeEditor';
@@ -33,6 +34,7 @@ import {
   loadSavedSettings,
   saveSettings,
 } from '@/lib/defaults';
+import { FILE_IMPORT_ACCEPT } from '@/lib/fileImport';
 import { startMcpEditorBridge } from '@/lib/mcpBridge';
 import { registerVimCommands } from '@/lib/vimCommands';
 import type { CursorPosition, EditorSettings, RightPanelTab, VimMode } from '@/types';
@@ -49,6 +51,9 @@ export function App() {
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
   const [gistModalOpen, setGistModalOpen] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const dragCounterRef = useRef(0);
 
   const statusTimerRef = useRef<number | null>(null);
   const showStatus = useCallback((msg: string) => {
@@ -135,6 +140,100 @@ export function App() {
     },
     [room, runtime],
   );
+
+  const handleFileImport = useCallback(
+    async (file: File) => {
+      const result = await room.handleImportFile(file);
+      if (result.ok) {
+        setMarkdownRawSource(result.preferRawSource);
+        runtime.setRuntimeState('idle');
+        runtime.setRuntimeDetail('');
+      }
+    },
+    [room, runtime],
+  );
+
+  const handleTriggerUpload = useCallback(() => {
+    if (room.role === 'viewer') return;
+    fileInputRef.current?.click();
+  }, [room.role]);
+
+  const handleFileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) {
+        void handleFileImport(file);
+      }
+    },
+    [handleFileImport],
+  );
+
+  const hasDraggedFiles = (dt: DataTransfer | null): boolean =>
+    Boolean(dt && Array.from(dt.types).includes('Files'));
+
+  const handleEditorDragEnter = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      if (room.role === 'viewer' || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragCounterRef.current += 1;
+      setIsDraggingFile(true);
+    },
+    [room.role],
+  );
+
+  const handleEditorDragOver = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      if (room.role === 'viewer' || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = 'copy';
+      if (!isDraggingFile) {
+        setIsDraggingFile(true);
+      }
+    },
+    [isDraggingFile, room.role],
+  );
+
+  const handleEditorDragLeave = useCallback((e: React.DragEvent<HTMLElement>) => {
+    if (!hasDraggedFiles(e.dataTransfer)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    dragCounterRef.current = Math.max(0, dragCounterRef.current - 1);
+    if (dragCounterRef.current === 0) {
+      setIsDraggingFile(false);
+    }
+  }, []);
+
+  const handleEditorDrop = useCallback(
+    (e: React.DragEvent<HTMLElement>) => {
+      if (room.role === 'viewer' || !hasDraggedFiles(e.dataTransfer)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      dragCounterRef.current = 0;
+      setIsDraggingFile(false);
+      const file = e.dataTransfer.files?.[0];
+      if (file) {
+        void handleFileImport(file);
+      }
+    },
+    [handleFileImport, room.role],
+  );
+
+  useEffect(() => {
+    if (!isDraggingFile) return;
+    const resetDrag = () => {
+      dragCounterRef.current = 0;
+      setIsDraggingFile(false);
+    };
+    window.addEventListener('dragend', resetDrag);
+    window.addEventListener('blur', resetDrag);
+    return () => {
+      window.removeEventListener('dragend', resetDrag);
+      window.removeEventListener('blur', resetDrag);
+    };
+  }, [isDraggingFile]);
 
   // Sync UI editor mode when Host or another Editor switches the room language remotely
   useEffect(() => {
@@ -451,7 +550,22 @@ export function App() {
               ref={workspaceRef}
               style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
             >
-              <section className="workspace-editor-pane" aria-label="Code editor pane">
+              <section
+                className="workspace-editor-pane relative"
+                aria-label="Code editor pane"
+                onDragEnter={handleEditorDragEnter}
+                onDragOver={handleEditorDragOver}
+                onDragLeave={handleEditorDragLeave}
+                onDrop={handleEditorDrop}
+              >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept={FILE_IMPORT_ACCEPT}
+                  className="hidden"
+                  aria-label="Upload file to edit"
+                  onChange={handleFileInputChange}
+                />
                 {room.session &&
                   (room.language === 'markdown' && !markdownRawSource ? (
                     <Suspense
@@ -470,7 +584,9 @@ export function App() {
                         readOnly={room.role === 'viewer'}
                         isHost={room.role === 'host'}
                         vimEnabled={settings.vimEnabled}
+                        displayFilename={room.uploadedFilename}
                         onCopyCode={room.handleCopyCode}
+                        onUploadFile={handleTriggerUpload}
                         onSwitchToSource={() => setMarkdownRawSource(true)}
                         onVimModeChange={setVimMode}
                         onCursorChange={setCursor}
@@ -499,9 +615,11 @@ export function App() {
                       userName={localUser.name}
                       userColor={localUser.color}
                       readOnly={room.role === 'viewer'}
+                      displayFilename={room.uploadedFilename}
                       onRun={handleRun}
                       onClear={runtime.handleClear}
                       onCopyCode={room.handleCopyCode}
+                      onUploadFile={handleTriggerUpload}
                       onSwitchToMarkdownDoc={
                         room.language === 'markdown'
                           ? () => setMarkdownRawSource(false)
@@ -511,6 +629,26 @@ export function App() {
                       onCursorChange={setCursor}
                     />
                   ))}
+                {isDraggingFile && room.role !== 'viewer' && (
+                  <div
+                    className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[var(--bg-canvas-default)]/88 p-4 backdrop-blur-[2px]"
+                    role="status"
+                    aria-live="polite"
+                  >
+                    <div className="flex max-w-[340px] flex-col items-center gap-2 rounded-[10px] border-2 border-dashed border-[var(--accent-fg)] bg-[var(--bg-canvas-subtle)] px-6 py-5 text-center shadow-lg">
+                      <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[var(--accent-subtle)] text-[var(--accent-fg)]">
+                        <Upload className="h-5 w-5" aria-hidden="true" />
+                      </div>
+                      <p className="text-[14px] font-semibold text-[var(--fg-default)]">
+                        Drop file to edit
+                      </p>
+                      <p className="text-[12px] text-[var(--fg-muted)]">
+                        Auto-detects JS, TS, Python, Kotlin, Dart, Markdown &amp; text files up to
+                        512 KB
+                      </p>
+                    </div>
+                  </div>
+                )}
               </section>
 
             <div

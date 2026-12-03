@@ -972,6 +972,12 @@ export class CollabSession {
       this.yText.delete(0, this.yText.length);
       this.yText.insert(0, code);
       this.yMeta.set('language', lang);
+      if (this.doc.share.has('markdown')) {
+        const xml = this.doc.getXmlFragment('markdown');
+        if (xml.length > 0) {
+          xml.delete(0, xml.length);
+        }
+      }
     }, LANG_TX_ORIGIN);
   }
 

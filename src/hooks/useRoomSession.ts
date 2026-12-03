@@ -25,6 +25,7 @@ import {
   saveLocalUserName,
 } from '@/lib/defaults';
 import { EditHistoryTracker } from '@/lib/editHistory';
+import { formatFileSize, readImportedFile, type FileImportResult } from '@/lib/fileImport';
 import {
   fetchGitHubGist,
   inferLanguageFromGistFile,
@@ -306,6 +307,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     filename?: string;
     owner?: string;
   } | null>(null);
+  const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
 
   const roomKeyB64Ref = useRef(roomKeyB64);
   roomKeyB64Ref.current = roomKeyB64;
@@ -850,6 +852,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       setLanguage(nextLang);
       setRemoteExternalLangFlag(false);
       const activeSession = sessionRef.current;
+      setUploadedFilename(null);
       if (activeSession) {
         const currentCode = activeSession.getCode().trim();
         if (currentCode === '' || STARTER_SET.has(currentCode)) {
@@ -1575,6 +1578,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       }
       const inferredLang = inferLanguageFromGistFile(firstFile.filename, firstFile.language);
       const activeSession = sessionRef.current;
+      setUploadedFilename(null);
       if (activeSession) {
         if (historyTrackerRef.current) {
           await historyTrackerRef.current.recordNow('checkpoint', {
@@ -1607,6 +1611,63 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       return gistData;
     },
     [handleSetLinkedGist, persistCurrentSessionMeta, showStatus],
+  );
+
+  const handleImportFile = useCallback(
+    async (file: File): Promise<FileImportResult> => {
+      if (roleRef.current === 'viewer') {
+        const error = 'View-only guests cannot upload files.';
+        showStatus(error);
+        return { ok: false, error };
+      }
+      const parsed = await readImportedFile(file, languageRef.current);
+      if (!parsed.ok) {
+        showStatus(parsed.error);
+        return parsed;
+      }
+
+      const activeSession = sessionRef.current;
+      if (activeSession) {
+        const prevCode = activeSession.getCode();
+        if (historyTrackerRef.current && prevCode !== parsed.content) {
+          await historyTrackerRef.current.recordNow(
+            'checkpoint',
+            {
+              code: prevCode,
+              language: languageRef.current,
+              authorName: localUserRef.current.name,
+              authorColor: localUserRef.current.color,
+            },
+            `Before upload ${parsed.filename}`,
+          );
+        }
+        activeSession.undoManager.stopCapturing();
+        activeSession.replaceContent(parsed.content, parsed.language);
+        activeSession.undoManager.stopCapturing();
+        setLanguage(parsed.language);
+        setUploadedFilename(parsed.filename);
+        setRemoteExternalLangFlag(false);
+        await persistCurrentSessionMeta({ code: parsed.content, lang: parsed.language });
+        if (historyTrackerRef.current && prevCode !== parsed.content) {
+          await historyTrackerRef.current.recordNow(
+            'checkpoint',
+            {
+              code: parsed.content,
+              language: parsed.language,
+              authorName: localUserRef.current.name,
+              authorColor: localUserRef.current.color,
+            },
+            `Upload ${parsed.filename}`,
+          );
+        }
+      }
+
+      showStatus(
+        `Uploaded ${parsed.filename} (${LANGUAGE_META[parsed.language].label}, ${formatFileSize(parsed.sizeBytes)})`,
+      );
+      return parsed;
+    },
+    [persistCurrentSessionMeta, showStatus],
   );
 
   const buildGistShareUrl = useCallback(
@@ -1643,6 +1704,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     language,
     languageRef,
     linkedGist,
+    uploadedFilename,
     remoteExternalLangFlag,
     clearRemoteExternalLangFlag: () => setRemoteExternalLangFlag(false),
     syncState,
@@ -1687,6 +1749,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleGuestRequestAccess,
     handleLoadGistUrl,
     handleSetLinkedGist,
+    handleImportFile,
     buildGistShareUrl,
   };
 }
