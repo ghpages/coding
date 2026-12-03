@@ -10,18 +10,22 @@ import type { ActiveSyncTransport, SyncTransportMode } from '@/types';
 export interface RelayTransport {
   readonly isConnected: boolean;
   publish(payload: Uint8Array): void;
+  publishRetained?(payload: Uint8Array): void;
+  clearRetained?(): void;
   destroy(): void;
 }
 
 export interface RelayTransportOptions {
   mode: SyncTransportMode;
   topic: string;
+  retainedTopic?: string;
   senderId: number;
   onConnected?: (endpoint: string) => void;
   onDisconnected?: () => void;
   onPeerConnected?: (peerId: string) => void;
   onTransportChange?: (active: ActiveSyncTransport) => void;
   onMessage: (payload: Uint8Array, senderId: number) => void;
+  onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
 }
 
 const TRYSTERO_APP_ID = 'coding-pages-v1';
@@ -225,10 +229,12 @@ export interface HybridP2pFirstOptions extends Omit<RelayTransportOptions, 'mode
   createP2p?: (opts: TrysteroInternalOptions) => RelayTransport;
   createMqtt?: (opts: {
     topic: string;
+    retainedTopic?: string;
     senderId: number;
     onConnected?: (endpoint: string) => void;
     onDisconnected?: () => void;
     onMessage: (payload: Uint8Array, senderId: number) => void;
+    onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
   }) => RelayTransport;
 }
 
@@ -245,6 +251,7 @@ export interface HybridP2pFirstOptions extends Omit<RelayTransportOptions, 'mode
  */
 export class HybridP2pFirstTransport implements RelayTransport {
   private readonly topic: string;
+  private readonly retainedTopic?: string;
   private readonly senderId: number;
   private readonly fallbackTimeoutMs: number;
   private readonly onConnected?: (endpoint: string) => void;
@@ -252,6 +259,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
   private readonly onPeerConnected?: (peerId: string) => void;
   private readonly onTransportChange?: (active: ActiveSyncTransport) => void;
   private readonly onMessage: (payload: Uint8Array, senderId: number) => void;
+  private readonly onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
   private readonly createMqttFactory: NonNullable<HybridP2pFirstOptions['createMqtt']>;
 
   private p2p: RelayTransport | null = null;
@@ -268,6 +276,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
 
   constructor(options: HybridP2pFirstOptions) {
     this.topic = options.topic;
+    this.retainedTopic = options.retainedTopic;
     this.senderId = options.senderId >>> 0;
     this.fallbackTimeoutMs = options.fallbackTimeoutMs ?? DEFAULT_P2P_FALLBACK_TIMEOUT_MS;
     this.onConnected = options.onConnected;
@@ -275,6 +284,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
     this.onPeerConnected = options.onPeerConnected;
     this.onTransportChange = options.onTransportChange;
     this.onMessage = options.onMessage;
+    this.onRetainedMessage = options.onRetainedMessage;
     this.createMqttFactory =
       options.createMqtt ??
       ((mqttOpts) =>
@@ -332,6 +342,12 @@ export class HybridP2pFirstTransport implements RelayTransport {
       },
     });
 
+    // If a retained snapshot topic is configured, quietly attach the standby MQTT listener
+    // (publish remains P2P-only unless P2P fails) so offline RETAIN=1 snapshots restore fast.
+    if (this.retainedTopic) {
+      this.activateMqttFallback(false);
+    }
+
     // After fallbackTimeoutMs:
     //  - If P2P failed to become ready -> immediately switch active publishing to MQTT fallback.
     //  - If P2P is ready but no P2P peer has joined yet -> open quiet MQTT standby listener so
@@ -384,6 +400,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
 
     this.mqtt = this.createMqttFactory({
       topic: this.topic,
+      retainedTopic: this.retainedTopic,
       senderId: this.senderId,
       onConnected: (brokerUrl) => {
         if (this.destroyed) return;
@@ -415,6 +432,10 @@ export class HybridP2pFirstTransport implements RelayTransport {
         }
         this.onMessage(payload, senderId);
       },
+      onRetainedMessage: (payload, senderId) => {
+        if (this.destroyed) return;
+        this.onRetainedMessage?.(payload, senderId);
+      },
     });
   }
 
@@ -442,6 +463,22 @@ export class HybridP2pFirstTransport implements RelayTransport {
     }
   }
 
+  publishRetained(payload: Uint8Array): void {
+    if (this.destroyed || !this.retainedTopic) return;
+    if (!this.mqtt) {
+      this.activateMqttFallback(false);
+    }
+    this.mqtt?.publishRetained?.(payload);
+  }
+
+  clearRetained(): void {
+    if (this.destroyed || !this.retainedTopic) return;
+    if (!this.mqtt) {
+      this.activateMqttFallback(false);
+    }
+    this.mqtt?.clearRetained?.();
+  }
+
   destroy(): void {
     if (this.destroyed) return;
     this.destroyed = true;
@@ -461,12 +498,14 @@ export function createRelayTransport(options: RelayTransportOptions): RelayTrans
   if (options.mode === 'mqtt') {
     return new MqttWebRtcTransport({
       topic: options.topic,
+      retainedTopic: options.retainedTopic,
       senderId: options.senderId,
       onConnected: options.onConnected,
       onDisconnected: options.onDisconnected,
       onPeerConnected: options.onPeerConnected,
       onTransportChange: options.onTransportChange,
       onMessage: options.onMessage,
+      onRetainedMessage: options.onRetainedMessage,
     });
   }
   return new HybridP2pFirstTransport(options);

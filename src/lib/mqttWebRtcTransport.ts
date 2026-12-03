@@ -129,6 +129,7 @@ interface PeerLinkState {
 
 export interface MqttWebRtcOptions {
   topic: string;
+  retainedTopic?: string;
   senderId: number;
   iceServers?: RTCIceServer[];
   webrtcTimeoutMs?: number;
@@ -137,12 +138,15 @@ export interface MqttWebRtcOptions {
   onPeerConnected?: (peerId: string) => void;
   onTransportChange?: (active: ActiveSyncTransport) => void;
   onMessage: (payload: Uint8Array, senderId: number) => void;
+  onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
   createMqtt?: (opts: {
     topic: string;
+    retainedTopic?: string;
     senderId: number;
     onConnected?: (endpoint: string) => void;
     onDisconnected?: () => void;
     onMessage: (payload: Uint8Array, senderId: number) => void;
+    onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
   }) => RelayTransport;
 }
 
@@ -191,6 +195,7 @@ export class MqttWebRtcTransport implements RelayTransport {
 
     this.mqtt = createMqtt({
       topic: this.topic,
+      retainedTopic: options.retainedTopic,
       senderId: this.senderId,
       onConnected: (brokerUrl) => {
         if (this.destroyed) return;
@@ -227,6 +232,10 @@ export class MqttWebRtcTransport implements RelayTransport {
           }
           this.onMessage(decoded.payload, senderId);
         }
+      },
+      onRetainedMessage: (payload, senderId) => {
+        if (this.destroyed) return;
+        options.onRetainedMessage?.(payload, senderId);
       },
     });
   }
@@ -530,6 +539,16 @@ export class MqttWebRtcTransport implements RelayTransport {
     if (!allPeersOnP2p) {
       this.mqtt.publish(encodeMqttDataPacket(payload));
     }
+  }
+
+  publishRetained(payload: Uint8Array): void {
+    if (this.destroyed) return;
+    this.mqtt.publishRetained?.(payload);
+  }
+
+  clearRetained(): void {
+    if (this.destroyed) return;
+    this.mqtt.clearRetained?.();
   }
 
   destroy(): void {

@@ -7,7 +7,11 @@ import {
 } from '@/lib/accessControl';
 import { clearAiChatSession, clearAllAiChatSessions } from '@/lib/aiProxyClient';
 import { copyText } from '@/lib/clipboard';
-import { CollabSession, EMPTY_OUTPUT_META } from '@/lib/collab';
+import {
+  CollabSession,
+  EMPTY_OUTPUT_META,
+  clearRetainedSnapshotForSavedRoom,
+} from '@/lib/collab';
 import {
   generateRoomKeyBase64Url,
   importHostSigningKeyPair,
@@ -1006,6 +1010,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     [roomId, showStatus],
   );
 
+  // Keep CollabSession readOnly flag synced with participant role (viewers never overwrite MQTT retained snapshots)
+  useEffect(() => {
+    session?.setReadOnly(role === 'viewer');
+  }, [role, session]);
+
   // Sync room state when user navigates Back/Forward across rooms
   useEffect(() => {
     const handlePopState = () => {
@@ -1034,16 +1043,22 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     async (targetRoomId: string) => {
       let resetBroadcasted = false;
       if (targetRoomId === roomId) {
-        if (roleRef.current === 'host' && accessCtrlRef.current) {
-          await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
-          resetBroadcasted = true;
+        if (roleRef.current === 'host') {
+          sessionRef.current?.clearRetainedSnapshot();
+          if (accessCtrlRef.current) {
+            await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
+            resetBroadcasted = true;
+          }
           await new Promise((r) => setTimeout(r, 180));
         }
         await sessionRef.current?.purgeLocalData();
       } else {
         const savedHost = loadHostRoomRecord(targetRoomId);
         if (savedHost) {
-          await broadcastRoomClosedForSavedRoom(targetRoomId, savedHost);
+          await Promise.allSettled([
+            broadcastRoomClosedForSavedRoom(targetRoomId, savedHost),
+            clearRetainedSnapshotForSavedRoom(targetRoomId, savedHost.roomKeyB64),
+          ]);
           resetBroadcasted = true;
         }
       }
@@ -1068,8 +1083,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   );
 
   const handleClearAllLocalSessions = useCallback(async () => {
-    if (roleRef.current === 'host' && accessCtrlRef.current) {
-      await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
+    if (roleRef.current === 'host') {
+      sessionRef.current?.clearRetainedSnapshot();
+      if (accessCtrlRef.current) {
+        await accessCtrlRef.current.broadcastRoomClosed(roomKeyB64Ref.current);
+      }
       await new Promise((r) => setTimeout(r, 150));
     }
     const existing = await listSessions();
@@ -1081,9 +1099,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       );
     if (otherHostRooms.length > 0) {
       await Promise.allSettled(
-        otherHostRooms.map((item) =>
+        otherHostRooms.flatMap((item) => [
           broadcastRoomClosedForSavedRoom(item.id, item.rec, { timeoutMs: 800 }),
-        ),
+          clearRetainedSnapshotForSavedRoom(item.id, item.rec.roomKeyB64),
+        ]),
       );
     }
 

@@ -53,12 +53,39 @@ describe('MQTT 3.1.1 binary framing & packet codec', () => {
       type: 'publish',
       topic: 'coding-pages/v1/room-1',
       payload: payloadA,
+      retain: false,
     });
     expect(parsed[3]).toEqual({
       type: 'publish',
       topic: 'coding-pages/v1/room-1',
       payload: payloadB,
+      retain: false,
     });
+
+    // RETAIN=1 encrypted snapshot and 0-byte retained clear packet
+    const retained = buildPublishPacket('coding-pages/v1/room-1/state', payloadA, { retain: true });
+    expect(retained[0]).toBe(0x31);
+    expect(parseMqttPackets(retained)).toEqual([
+      {
+        type: 'publish',
+        topic: 'coding-pages/v1/room-1/state',
+        payload: payloadA,
+        retain: true,
+      },
+    ]);
+
+    const clearRetained = buildPublishPacket('coding-pages/v1/room-1/state', new Uint8Array(0), {
+      retain: true,
+    });
+    expect(clearRetained[0]).toBe(0x31);
+    expect(parseMqttPackets(clearRetained)).toEqual([
+      {
+        type: 'publish',
+        topic: 'coding-pages/v1/room-1/state',
+        payload: new Uint8Array(0),
+        retain: true,
+      },
+    ]);
   });
 
   it('frames and unframes sender clientID cleanly', () => {

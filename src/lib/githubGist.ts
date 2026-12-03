@@ -69,6 +69,7 @@ const GITHUB_AUTH_STORAGE_KEY = 'coding-pages:github-auth';
 const GITHUB_DEVICE_CONFIG_KEY = 'coding-pages:github-device-config';
 
 export const DEFAULT_GITHUB_DEVICE_CLIENT_ID = 'Ov23li87FFRMcfmK5WHM';
+export const DEFAULT_GITHUB_DEVICE_PROXY_URL = 'https://coding.ghpages.workers.dev';
 export const DEFAULT_GITHUB_OAUTH_REDIRECT_URI = 'https://ghpages.github.io/coding/auth';
 export const FINE_GRAINED_PAT_URL =
   'https://github.com/settings/personal-access-tokens/new?name=coding-pages&description=Publish+and+update+Gists+from+coding-pages&gist=write';
@@ -561,14 +562,15 @@ export function loadDeviceFlowConfig(): GitHubDeviceFlowConfig {
     (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_DEVICE_PROXY_URL ??
     '';
   const fallbackClientId = (envClientId || DEFAULT_GITHUB_DEVICE_CLIENT_ID).trim();
+  const fallbackProxyUrl = (envProxyUrl || DEFAULT_GITHUB_DEVICE_PROXY_URL).trim();
 
   try {
     const raw = localStorage.getItem(GITHUB_DEVICE_CONFIG_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<GitHubDeviceFlowConfig>;
       return {
-        clientId: (parsed.clientId?.trim() || fallbackClientId),
-        proxyUrl: (parsed.proxyUrl ?? envProxyUrl).trim(),
+        clientId: parsed.clientId?.trim() || fallbackClientId,
+        proxyUrl: parsed.proxyUrl?.trim() || fallbackProxyUrl,
       };
     }
   } catch {
@@ -577,7 +579,7 @@ export function loadDeviceFlowConfig(): GitHubDeviceFlowConfig {
 
   return {
     clientId: fallbackClientId,
-    proxyUrl: envProxyUrl.trim(),
+    proxyUrl: fallbackProxyUrl,
   };
 }
 

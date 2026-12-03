@@ -308,6 +308,27 @@ export function RoomAccessTab({
               <button
                 type="button"
                 role="radio"
+                aria-checked={syncMode === 'p2p'}
+                onClick={() => onChangeSyncMode('p2p')}
+                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  syncMode === 'p2p'
+                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
+                  <span>P2P WebRTC</span>
+                </span>
+                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                  Default. Live content syncs peer-to-peer (Trystero Nostr → MQTT-signaled P2P →
+                  MQTT fallback); Host Approval &amp; offline snapshots use reliable MQTT.
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
                 aria-checked={syncMode === 'mqtt'}
                 onClick={() => onChangeSyncMode('mqtt')}
                 className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
@@ -321,29 +342,8 @@ export function RoomAccessTab({
                   <span>MQTT → P2P</span>
                 </span>
                 <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Default. Reliable MQTT signaling for Host Approval &amp; room join, then upgrades
-                  to direct WebRTC P2P (auto MQTT E2EE fallback).
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="radio"
-                aria-checked={syncMode === 'p2p'}
-                onClick={() => onChangeSyncMode('p2p')}
-                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                  syncMode === 'p2p'
-                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
-                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
-                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
-                  <span>P2P WebRTC (Nostr)</span>
-                </span>
-                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Decentralized Trystero (Nostr) WebRTC mesh; auto-falls back to MQTT signaling →
-                  P2P / relay if blocked.
+                  Exchanges Offer/Answer via MQTT then upgrades to direct WebRTC P2P (auto MQTT E2EE
+                  fallback).
                 </span>
               </button>
             </div>

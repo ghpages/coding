@@ -76,7 +76,7 @@ export function parseAccessModeFromSearch(search: string): AccessMode {
 
 export function parseSyncModeFromSearch(search: string): SyncTransportMode {
   const params = new URLSearchParams(search);
-  return params.get('sync') === 'p2p' ? 'p2p' : 'mqtt';
+  return params.get('sync') === 'mqtt' ? 'mqtt' : 'p2p';
 }
 
 export function parseGistUrlFromSearch(search: string): string | null {
@@ -113,8 +113,8 @@ export function buildRoomUrl(
   const url = new URL(baseHref);
   url.searchParams.set('room', roomId);
 
-  if (options?.syncMode === 'p2p') {
-    url.searchParams.set('sync', 'p2p');
+  if (options?.syncMode === 'mqtt') {
+    url.searchParams.set('sync', 'mqtt');
   } else {
     url.searchParams.delete('sync');
   }

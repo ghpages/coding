@@ -107,14 +107,18 @@ export function buildSubscribePacket(packetId: number, topic: string): Uint8Arra
   return packet;
 }
 
-export function buildPublishPacket(topic: string, payload: Uint8Array): Uint8Array {
+export function buildPublishPacket(
+  topic: string,
+  payload: Uint8Array,
+  options?: { retain?: boolean },
+): Uint8Array {
   const topicBytes = encodeUtf8String(topic);
   const bodyLen = topicBytes.length + payload.length;
   const remaining = encodeRemainingLength(bodyLen);
 
   const packet = new Uint8Array(1 + remaining.length + bodyLen);
   let i = 0;
-  packet[i++] = PACKET_PUBLISH << 4; // QoS 0, retain=0, dup=0
+  packet[i++] = (PACKET_PUBLISH << 4) | (options?.retain ? 0x01 : 0x00); // QoS 0, dup=0
   packet.set(remaining, i);
   i += remaining.length;
   packet.set(topicBytes, i);
@@ -134,7 +138,7 @@ export function buildDisconnectPacket(): Uint8Array {
 export type ParsedMqttPacket =
   | { type: 'connack'; returnCode: number }
   | { type: 'suback'; packetId: number }
-  | { type: 'publish'; topic: string; payload: Uint8Array }
+  | { type: 'publish'; topic: string; payload: Uint8Array; retain: boolean }
   | { type: 'pingresp' }
   | { type: 'other'; packetType: number };
 
@@ -162,6 +166,7 @@ export function parseMqttPackets(buffer: Uint8Array): ParsedMqttPacket[] {
       packets.push({ type: 'suback', packetId });
     } else if (packetType === PACKET_PUBLISH && rem.length >= 2) {
       const qos = (header >> 1) & 0x03;
+      const retain = Boolean(header & 0x01);
       const topicLen = (buffer[bodyStart] << 8) | buffer[bodyStart + 1];
       const topicStart = bodyStart + 2;
       const topicEnd = topicStart + topicLen;
@@ -173,6 +178,7 @@ export function parseMqttPackets(buffer: Uint8Array): ParsedMqttPacket[] {
             type: 'publish',
             topic,
             payload: buffer.slice(payloadStart, packetEnd),
+            retain,
           });
         }
       }
@@ -211,20 +217,24 @@ export function unframeWithSender(
 
 export interface MqttRelayOptions {
   topic: string;
+  retainedTopic?: string;
   senderId: number;
   brokers?: readonly string[];
   onConnected?: (brokerUrl: string) => void;
   onDisconnected?: () => void;
   onMessage: (payload: Uint8Array, senderId: number) => void;
+  onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
 }
 
 export class MqttRelayTransport {
   private readonly topic: string;
+  private readonly retainedTopic?: string;
   private readonly senderId: number;
   private readonly brokers: readonly string[];
   private readonly onConnected?: (brokerUrl: string) => void;
   private readonly onDisconnected?: () => void;
   private readonly onMessage: (payload: Uint8Array, senderId: number) => void;
+  private readonly onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
 
   private ws: WebSocket | null = null;
   private brokerIndex = 0;
@@ -235,14 +245,17 @@ export class MqttRelayTransport {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private pingTimer: ReturnType<typeof setInterval> | null = null;
   private pendingQueue: Uint8Array[] = [];
+  private pendingRetainedPayload: Uint8Array | null = null;
 
   constructor(options: MqttRelayOptions) {
     this.topic = options.topic;
+    this.retainedTopic = options.retainedTopic;
     this.senderId = options.senderId >>> 0;
     this.brokers = options.brokers ?? DEFAULT_MQTT_BROKERS;
     this.onConnected = options.onConnected;
     this.onDisconnected = options.onDisconnected;
     this.onMessage = options.onMessage;
+    this.onRetainedMessage = options.onRetainedMessage;
     this.connect();
   }
 
@@ -264,6 +277,30 @@ export class MqttRelayTransport {
     } catch {
       // Reconnect handler will recover
     }
+  }
+
+  /**
+   * Publishes an MQTT RETAIN=1 encrypted state snapshot on `retainedTopic`.
+   * Pass a 0-byte Uint8Array (or call `clearRetained()`) to delete the broker's retained copy.
+   */
+  publishRetained(payload: Uint8Array): void {
+    if (this.destroyed || !this.retainedTopic || payload.byteLength > MAX_MQTT_PAYLOAD_BYTES) {
+      return;
+    }
+    const wire = payload.byteLength === 0 ? payload : frameWithSender(this.senderId, payload);
+    if (!this.isConnected) {
+      this.pendingRetainedPayload = wire;
+      return;
+    }
+    try {
+      this.ws!.send(buildPublishPacket(this.retainedTopic, wire, { retain: true }));
+    } catch {
+      this.pendingRetainedPayload = wire;
+    }
+  }
+
+  clearRetained(): void {
+    this.publishRetained(new Uint8Array(0));
   }
 
   private connect(): void {
@@ -315,10 +352,14 @@ export class MqttRelayTransport {
         if (pkt.type === 'connack') {
           if (pkt.returnCode === 0) {
             ws.send(buildSubscribePacket(1, this.topic));
+            if (this.retainedTopic) {
+              ws.send(buildSubscribePacket(2, this.retainedTopic));
+            }
           } else {
             ws.close();
           }
         } else if (pkt.type === 'suback') {
+          if (pkt.packetId !== 1) continue;
           if (this.connectTimer) {
             clearTimeout(this.connectTimer);
             this.connectTimer = null;
@@ -326,14 +367,22 @@ export class MqttRelayTransport {
           this.subscribed = true;
           this.reconnectAttempt = 0;
 
-          // Flush queued messages
+          // Flush queued live messages
           const queued = this.pendingQueue;
           this.pendingQueue = [];
           for (const framed of queued) {
             ws.send(buildPublishPacket(this.topic, framed));
           }
 
+          // Flush any pending retained snapshot / clear
+          if (this.retainedTopic && this.pendingRetainedPayload !== null) {
+            const retainedWire = this.pendingRetainedPayload;
+            this.pendingRetainedPayload = null;
+            ws.send(buildPublishPacket(this.retainedTopic, retainedWire, { retain: true }));
+          }
+
           // Start keepalive heartbeat
+          if (this.pingTimer) clearInterval(this.pingTimer);
           this.pingTimer = setInterval(() => {
             if (this.ws === ws && ws.readyState === WebSocket.OPEN) {
               ws.send(buildPingReqPacket());
@@ -345,6 +394,16 @@ export class MqttRelayTransport {
           const decoded = unframeWithSender(pkt.payload);
           if (decoded && decoded.senderId !== this.senderId) {
             this.onMessage(decoded.payload, decoded.senderId);
+          }
+        } else if (
+          pkt.type === 'publish' &&
+          this.retainedTopic &&
+          pkt.topic === this.retainedTopic
+        ) {
+          if (pkt.payload.byteLength === 0) continue;
+          const decoded = unframeWithSender(pkt.payload);
+          if (decoded && decoded.senderId !== this.senderId) {
+            this.onRetainedMessage?.(decoded.payload, decoded.senderId);
           }
         }
       }
@@ -398,6 +457,7 @@ export class MqttRelayTransport {
     this.destroyed = true;
     this.clearTimers();
     this.pendingQueue = [];
+    this.pendingRetainedPayload = null;
     if (this.ws) {
       try {
         if (this.ws.readyState === WebSocket.OPEN) {
@@ -411,4 +471,72 @@ export class MqttRelayTransport {
     }
     this.subscribed = false;
   }
+}
+
+/**
+ * One-shot helper that publishes an empty (0-byte) RETAIN=1 packet to wipe a retained
+ * encrypted room snapshot from MQTT brokers (e.g. when a Host deletes a saved room or rotates keys).
+ */
+export async function clearMqttRetainedTopic(
+  retainedTopic: string,
+  options?: { brokers?: readonly string[]; timeoutMs?: number },
+): Promise<void> {
+  if (typeof WebSocket === 'undefined') return;
+  const brokers = options?.brokers ?? DEFAULT_MQTT_BROKERS;
+  const timeoutMs = options?.timeoutMs ?? 1500;
+
+  await Promise.allSettled(
+    brokers.map(
+      (brokerUrl) =>
+        new Promise<void>((resolve) => {
+          let settled = false;
+          let ws: WebSocket | null = null;
+          const finish = () => {
+            if (settled) return;
+            settled = true;
+            clearTimeout(timer);
+            try {
+              if (ws?.readyState === WebSocket.OPEN) {
+                ws.send(buildDisconnectPacket());
+              }
+              ws?.close();
+            } catch {
+              // ignore
+            }
+            resolve();
+          };
+          const timer = setTimeout(finish, timeoutMs);
+          try {
+            ws = new WebSocket(brokerUrl, ['mqtt']);
+            ws.binaryType = 'arraybuffer';
+            ws.onopen = () => {
+              try {
+                ws?.send(buildConnectPacket(`cp-clr-${randomId(6)}`, 15));
+              } catch {
+                finish();
+              }
+            };
+            ws.onmessage = (event: MessageEvent) => {
+              if (!(event.data instanceof ArrayBuffer)) return;
+              const packets = parseMqttPackets(new Uint8Array(event.data));
+              for (const pkt of packets) {
+                if (pkt.type === 'connack' && pkt.returnCode === 0) {
+                  try {
+                    ws?.send(buildPublishPacket(retainedTopic, new Uint8Array(0), { retain: true }));
+                  } catch {
+                    // ignore
+                  }
+                  setTimeout(finish, 120);
+                  return;
+                }
+              }
+            };
+            ws.onerror = finish;
+            ws.onclose = finish;
+          } catch {
+            finish();
+          }
+        }),
+    ),
+  );
 }

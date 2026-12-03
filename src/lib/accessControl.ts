@@ -21,7 +21,7 @@ import {
 } from './crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import { MqttRelayTransport } from './mqttTransport';
-import { createRelayTransport, type RelayTransport } from './relayTransport';
+import type { RelayTransport } from './relayTransport';
 import type {
   AccessMode,
   ApprovedMember,
@@ -636,35 +636,13 @@ export class AccessController {
       this.relay.destroy();
       this.relay = null;
     }
-    if (this.syncMode === 'mqtt') {
-      // Use direct lightweight MQTT WSS for signed knock/approve/revoke control envelopes
-      // (~200ms connect, no redundant WebRTC mesh overhead on the control channel).
-      this.relay = new MqttRelayTransport({
-        topic,
-        senderId: this.senderId,
-        onConnected: () => {
-          if (!this.destroyed && !this.isHost && this.isWaiting) {
-            void this.publishKnock();
-          }
-        },
-        onMessage: (payload) => {
-          if (this.destroyed) return;
-          const msg = decodeControlMessage(payload);
-          if (msg) void this.handleControlMessage(msg);
-        },
-      });
-      return;
-    }
-    this.relay = createRelayTransport({
-      mode: this.syncMode,
+    // Critical room-admission & security control envelopes (knock, approve, deny, role-update,
+    // revoke, room-closed) ALWAYS use reliable MQTT WSS so Host Approval never drops packets,
+    // even while live document collaboration flows P2P over WebRTC.
+    this.relay = new MqttRelayTransport({
       topic,
       senderId: this.senderId,
       onConnected: () => {
-        if (!this.destroyed && !this.isHost && this.isWaiting) {
-          void this.publishKnock();
-        }
-      },
-      onPeerConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
           void this.publishKnock();
         }
@@ -1156,7 +1134,6 @@ export async function broadcastRoomClosedForSavedRoom(
 
   const topic = await deriveOpaqueTopic('ctrl', roomId, 'v1-ctrl');
   const senderId = (randomUint32() % 0x7ffffffe) + 1;
-  const mode = options?.syncMode ?? 'mqtt';
   await new Promise<void>((resolve) => {
     let settled = false;
     let relay: RelayTransport | null = null;
@@ -1168,33 +1145,16 @@ export async function broadcastRoomClosedForSavedRoom(
       resolve();
     };
     const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
-    relay =
-      mode === 'mqtt'
-        ? new MqttRelayTransport({
-            topic,
-            senderId,
-            onConnected: () => {
-              relay?.publish(encoded);
-              setTimeout(finish, 120);
-            },
-            onMessage: () => {
-              // write-only one-shot broadcast
-            },
-          })
-        : createRelayTransport({
-            mode,
-            topic,
-            senderId,
-            onConnected: () => {
-              relay?.publish(encoded);
-            },
-            onPeerConnected: () => {
-              relay?.publish(encoded);
-              setTimeout(finish, 120);
-            },
-            onMessage: () => {
-              // write-only one-shot broadcast
-            },
-          });
+    relay = new MqttRelayTransport({
+      topic,
+      senderId,
+      onConnected: () => {
+        relay?.publish(encoded);
+        setTimeout(finish, 120);
+      },
+      onMessage: () => {
+        // write-only one-shot broadcast
+      },
+    });
   });
 }

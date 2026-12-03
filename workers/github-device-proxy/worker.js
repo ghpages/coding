@@ -20,8 +20,11 @@ function corsHeaders(request, env) {
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+  const isLocalDev = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin);
   const allowOrigin =
-    allowedList.length === 0 || allowedList.includes(origin) ? origin : allowedList[0];
+    allowedList.length === 0 || allowedList.includes(origin) || isLocalDev
+      ? origin
+      : allowedList[0];
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,

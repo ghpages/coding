@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   DEFAULT_GITHUB_DEVICE_CLIENT_ID,
+  DEFAULT_GITHUB_DEVICE_PROXY_URL,
   clearGistCache,
   createGitHubGist,
   fetchGitHubGist,
@@ -184,6 +185,10 @@ describe('githubGist', () => {
     });
     expect(granted).toEqual({ status: 'ok', accessToken: 'gho_device_token' });
     expect(DEFAULT_GITHUB_DEVICE_CLIENT_ID).toBe('Ov23li87FFRMcfmK5WHM');
-    expect(loadDeviceFlowConfig().clientId).toBe('Ov23li87FFRMcfmK5WHM');
+    expect(DEFAULT_GITHUB_DEVICE_PROXY_URL).toBe('https://coding.ghpages.workers.dev');
+    expect(loadDeviceFlowConfig()).toEqual({
+      clientId: 'Ov23li87FFRMcfmK5WHM',
+      proxyUrl: 'https://coding.ghpages.workers.dev',
+    });
   });
 });
