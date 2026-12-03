@@ -151,19 +151,33 @@ function resolveInitialRoute(): InitialRoute {
     const savedHost = loadHostRoomRecord(existingRoom);
 
     if (savedHost) {
-      const mode = urlAccessMode === 'approval' ? 'approval' : savedHost.accessMode;
-      if (mode !== savedHost.accessMode) {
-        saveHostRoomRecord(existingRoom, { ...savedHost, accessMode: mode });
-      }
       return {
         roomId: existingRoom,
         isNewRoom: false,
         snapshot: null,
         roomKeyB64: savedHost.roomKeyB64,
         hostFingerprint: savedHost.hostFingerprint ?? null,
-        accessMode: mode,
+        accessMode: savedHost.accessMode,
         syncMode: urlSyncMode,
         role: 'host',
+        gateState: 'granted',
+        pendingManualOffer: null,
+        initialGistUrl,
+      };
+    }
+
+    // Anyone holding a valid #k=<roomKey> link enters immediately without waiting for approval
+    if (hashKey) {
+      const linkMode: AccessMode = urlAccessMode === 'e2ee-view' ? 'e2ee-view' : 'e2ee-link';
+      return {
+        roomId: existingRoom,
+        isNewRoom: false,
+        snapshot: null,
+        roomKeyB64: hashKey,
+        hostFingerprint: null,
+        accessMode: linkMode,
+        syncMode: urlSyncMode,
+        role: linkMode === 'e2ee-view' ? 'viewer' : 'editor',
         gateState: 'granted',
         pendingManualOffer: null,
         initialGistUrl,
@@ -181,23 +195,6 @@ function resolveInitialRoute(): InitialRoute {
         syncMode: urlSyncMode,
         role: 'viewer',
         gateState: 'waiting',
-        pendingManualOffer: null,
-        initialGistUrl,
-      };
-    }
-
-    if (hashKey) {
-      const linkMode: AccessMode = urlAccessMode === 'e2ee-view' ? 'e2ee-view' : 'e2ee-link';
-      return {
-        roomId: existingRoom,
-        isNewRoom: false,
-        snapshot: null,
-        roomKeyB64: hashKey,
-        hostFingerprint: null,
-        accessMode: linkMode,
-        syncMode: urlSyncMode,
-        role: linkMode === 'e2ee-view' ? 'viewer' : 'editor',
-        gateState: 'granted',
         pendingManualOffer: null,
         initialGistUrl,
       };
@@ -567,6 +564,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         hostSigningKeyPair: restoredSigningPair,
         pinnedHostFingerprint: initialHostFp,
         initialApprovedMembers: isHost ? savedHostRecord?.approvedMembers : undefined,
+        initialAutoApproveRole: isHost
+          ? accessModeRef.current === 'e2ee-link'
+            ? 'editor'
+            : accessModeRef.current === 'e2ee-view'
+              ? 'viewer'
+              : null
+          : null,
         onHostReady: (keyPair) => {
           if (!active) return;
           hostSigningPairRef.current = keyPair;
@@ -698,7 +702,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       });
       accessCtrlRef.current = ctrl;
 
-      if (!isHost && gateStateRef.current === 'waiting') {
+      if (!isHost && (gateStateRef.current === 'waiting' || gateStateRef.current === 'missing-key')) {
         void ctrl.startKnocking(localUserRef.current.name);
       }
     };
@@ -1245,6 +1249,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       let activeKeyB64 = roomKeyB64Ref.current ?? generateRoomKeyBase64Url();
 
       if (nextMode === 'approval') {
+        accessCtrlRef.current?.setAutoApprove(null);
         activeKeyB64 = generateRoomKeyBase64Url();
         roomKeyB64Ref.current = activeKeyB64;
         setRoomKeyB64(activeKeyB64);
@@ -1255,7 +1260,15 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         });
         void accessCtrlRef.current?.distributeNewKeyToApproved(activeKeyB64);
       } else {
+        const guestRole: GuestRole = nextMode === 'e2ee-view' ? 'viewer' : 'editor';
         sessionRef.current?.setLinkAccessMode(nextMode);
+        accessCtrlRef.current?.setAutoApprove(guestRole, activeKeyB64);
+        // Also align any previously approved guests with the new link permission
+        for (const m of accessCtrlRef.current?.getApprovedMembers() ?? []) {
+          if (m.role !== guestRole) {
+            accessCtrlRef.current?.updateMemberRole(m.guestId, guestRole);
+          }
+        }
       }
 
       accessModeRef.current = nextMode;

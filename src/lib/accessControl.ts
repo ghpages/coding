@@ -480,6 +480,7 @@ export interface AccessControllerOptions {
   hostSigningKeyPair?: HostSigningKeyPair | null;
   pinnedHostFingerprint?: string | null;
   initialApprovedMembers?: ApprovedMember[];
+  initialAutoApproveRole?: GuestRole | null;
   enableNetwork?: boolean;
   syncMode?: SyncTransportMode;
   onHostReady?: (keyPair: HostSigningKeyPair) => void;
@@ -516,6 +517,7 @@ export class AccessController {
   private hostSeq = 0;
   private pendingMap = new Map<string, JoinRequest>();
   private approvedMap = new Map<string, ApprovedMember>();
+  private autoApproveRole: GuestRole | null = null;
   private lastApproveEnvelopes = new Map<string, { requestId: string; envelope: ControlMessage }>();
   private approveRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 
@@ -550,6 +552,7 @@ export class AccessController {
     this.senderId = (randomUint32() % 0x7ffffffe) + 1;
     this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
     this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
+    this.autoApproveRole = options.initialAutoApproveRole ?? null;
 
     if (options.initialApprovedMembers) {
       for (const m of options.initialApprovedMembers) {
@@ -781,6 +784,18 @@ export class AccessController {
         sasCode,
         requestedAt: Date.now(),
       });
+
+      // When Host has opened the room to Anyone (e2ee-link / e2ee-view), automatically
+      // approve incoming knockers (e.g. guests arriving via an older approval link or a
+      // #k=-stripped link) without requiring manual Host approval!
+      if (this.autoApproveRole) {
+        const keyB64 = this.getRoomKeyB64?.();
+        if (keyB64) {
+          void this.approveRequest(msg.guestId, this.autoApproveRole, keyB64);
+          return;
+        }
+      }
+
       this.emitPending();
       return;
     }
@@ -910,6 +925,22 @@ export class AccessController {
   }
 
   // --- Host actions ---
+
+  /**
+   * Configures automatic approval for incoming & currently pending knockers when Host
+   * switches the room to an Anyone-with-link mode (`e2ee-link` -> 'editor', `e2ee-view` -> 'viewer').
+   * Pass `null` when returning to manual `approval` mode.
+   */
+  setAutoApprove(role: GuestRole | null, roomKeyB64?: string | null): void {
+    if (!this.isHost) return;
+    this.autoApproveRole = role;
+    if (!role) return;
+    const keyB64 = roomKeyB64 ?? this.getRoomKeyB64?.();
+    if (!keyB64) return;
+    for (const guestId of Array.from(this.pendingMap.keys())) {
+      void this.approveRequest(guestId, role, keyB64);
+    }
+  }
 
   async approveRequest(
     guestId: string,

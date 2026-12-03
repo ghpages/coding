@@ -363,4 +363,67 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     e2eeGuest.destroy();
     host.destroy();
   });
+
+  it('auto-approves pending and newly knocking guests when Host switches to Anyone Edit / View', async () => {
+    const roomId = `auto-approve-${Math.random().toString(36).slice(2, 8)}`;
+    const roomKey = generateRoomKeyBase64Url();
+    let hostFp = '';
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: false,
+      getRoomKeyB64: () => roomKey,
+      onHostReady: (kp) => {
+        hostFp = kp.fingerprint;
+      },
+    });
+    await host.ready;
+
+    let guest1Granted: { roomKeyB64: string; role: string } | null = null;
+    const guest1 = new AccessController({
+      roomId,
+      isHost: false,
+      userName: 'WaitingGuest',
+      userColor: '#3fb950',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        guest1Granted = payload;
+      },
+    });
+    await guest1.ready;
+    await guest1.startKnocking('WaitingGuest');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(guest1Granted).toBeNull();
+
+    // Host switches to Anyone · Edit -> waiting guest1 is immediately auto-approved!
+    host.setAutoApprove('editor', roomKey);
+    await new Promise((r) => setTimeout(r, 120));
+    expect(guest1Granted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+
+    // A second guest arriving later on an old approval link is also auto-approved immediately!
+    let guest2Granted: { roomKeyB64: string; role: string } | null = null;
+    const guest2 = new AccessController({
+      roomId,
+      isHost: false,
+      userName: 'LateGuest',
+      userColor: '#a371f7',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        guest2Granted = payload;
+      },
+    });
+    await guest2.ready;
+    await guest2.startKnocking('LateGuest');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(guest2Granted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+
+    guest1.destroy();
+    guest2.destroy();
+    host.destroy();
+  });
 });
