@@ -579,6 +579,18 @@ export class CollabSession {
     }
   }
 
+  reconnectRelay(): void {
+    if (this.destroyed || !this.networkEnabled || !this.canTransmit()) return;
+    if (this.relay) {
+      this.relay.destroy();
+      this.relay = null;
+      this.relayTopic = null;
+      this.relayMode = null;
+      this.relayConnected = false;
+    }
+    void this.ensureMqttRelay();
+  }
+
   attachDirectTransport(transport: RelayTransport | null): void {
     if (this.destroyed) {
       transport?.destroy();

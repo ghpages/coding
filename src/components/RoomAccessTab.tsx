@@ -4,6 +4,7 @@ import {
   Copy,
   Eye,
   FolderClock,
+  Globe,
   KeyRound,
   Link2,
   Loader2,
@@ -56,6 +57,7 @@ interface RoomAccessTabProps {
   peers: PeerUser[];
   accessMode: AccessMode;
   syncMode: SyncTransportMode;
+  signalingWsUrl: string;
   activeSyncTransport: ActiveSyncTransport;
   manualP2pStatus: ManualP2pStatus;
   manualP2pOfferUrl: string | null;
@@ -71,6 +73,7 @@ interface RoomAccessTabProps {
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
+  onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
   onAcceptManualP2pOffer: (rawOffer: string) => Promise<void>;
   onAcceptManualP2pAnswer: (rawAnswer: string) => Promise<void>;
@@ -100,6 +103,7 @@ export function RoomAccessTab({
   peers,
   accessMode,
   syncMode,
+  signalingWsUrl,
   activeSyncTransport,
   manualP2pStatus,
   manualP2pOfferUrl,
@@ -115,6 +119,7 @@ export function RoomAccessTab({
   onRenameUser,
   onChangeAccessMode,
   onChangeSyncMode,
+  onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
   onAcceptManualP2pOffer,
   onAcceptManualP2pAnswer,
@@ -132,6 +137,8 @@ export function RoomAccessTab({
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
   const [confirmClearAll, setConfirmClearAll] = useState(false);
+  const [showWorkerConfig, setShowWorkerConfig] = useState(false);
+  const [workerUrlDraft, setWorkerUrlDraft] = useState(signalingWsUrl);
   const [showManualP2p, setShowManualP2p] = useState(false);
   const [remoteSignalInput, setRemoteSignalInput] = useState('');
   const [copiedManualField, setCopiedManualField] = useState<'url' | 'offer' | 'answer' | null>(null);
@@ -153,6 +160,10 @@ export function RoomAccessTab({
   useEffect(() => {
     setNameInput(userName);
   }, [userName]);
+
+  useEffect(() => {
+    setWorkerUrlDraft(signalingWsUrl);
+  }, [signalingWsUrl]);
 
   const handleRenameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -279,7 +290,7 @@ export function RoomAccessTab({
               </p>
               <Badge
                 variant={
-                  syncMode === 'p2p' && activeSyncTransport === 'mqtt'
+                  (syncMode === 'p2p' || syncMode === 'nostr') && activeSyncTransport === 'mqtt'
                     ? 'attention'
                     : activeSyncTransport === 'p2p' || activeSyncTransport === 'p2p+mqtt'
                       ? 'done'
@@ -289,21 +300,27 @@ export function RoomAccessTab({
               >
                 {syncMode === 'mqtt'
                   ? activeSyncTransport === 'p2p'
-                    ? 'P2P (MQTT sig)'
+                    ? 'P2P · MQTT sig'
                     : activeSyncTransport === 'p2p+mqtt'
                       ? 'P2P + MQTT'
                       : 'MQTT · WSS'
-                  : activeSyncTransport === 'mqtt'
-                    ? 'MQTT fallback'
-                    : activeSyncTransport === 'p2p+mqtt'
-                      ? 'P2P + MQTT'
-                      : 'P2P · Worker sig'}
+                  : syncMode === 'nostr'
+                    ? activeSyncTransport === 'mqtt'
+                      ? 'MQTT fallback'
+                      : activeSyncTransport === 'p2p+mqtt'
+                        ? 'P2P + MQTT'
+                        : 'P2P · Nostr sig'
+                    : activeSyncTransport === 'mqtt'
+                      ? 'MQTT fallback'
+                      : activeSyncTransport === 'p2p+mqtt'
+                        ? 'P2P + MQTT'
+                        : 'P2P · Worker sig'}
               </Badge>
             </div>
             <div
-              className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+              className="grid grid-cols-1 sm:grid-cols-3 gap-2"
               role="radiogroup"
-              aria-label="Sync transport mode"
+              aria-label="WebRTC signaling transport option"
             >
               <button
                 type="button"
@@ -316,14 +333,12 @@ export function RoomAccessTab({
                     : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
-                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
-                  <span>P2P WebRTC</span>
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
+                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)] shrink-0" aria-hidden="true" />
+                  <span>CF Worker</span>
                 </span>
-                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Default. Live content syncs peer-to-peer (Cloudflare Worker signaling → MQTT P2P →
-                  MQTT fallback). Snapshots stay in browser; MQTT RETAIN carries control commands
-                  only.
+                <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                  Dedicated Cloudflare Worker signaling → P2P WebRTC (auto MQTT fallback).
                 </span>
               </button>
 
@@ -338,16 +353,92 @@ export function RoomAccessTab({
                     : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
                 }`}
               >
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
-                  <Wifi className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
+                  <Wifi className="h-3.5 w-3.5 text-[var(--success-fg)] shrink-0" aria-hidden="true" />
                   <span>MQTT → P2P</span>
                 </span>
-                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Exchanges Offer/Answer via MQTT then upgrades to direct WebRTC P2P (auto MQTT E2EE
-                  fallback).
+                <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                  Zero-Worker. Public MQTT WSS signaling → P2P WebRTC (auto MQTT fallback).
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={syncMode === 'nostr'}
+                onClick={() => onChangeSyncMode('nostr')}
+                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  syncMode === 'nostr'
+                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
+                  <Globe className="h-3.5 w-3.5 text-[var(--accent-fg)] shrink-0" aria-hidden="true" />
+                  <span>Nostr → P2P</span>
+                </span>
+                <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                  Zero-Worker. Curated decentralized Nostr relays → P2P WebRTC.
                 </span>
               </button>
             </div>
+
+            {syncMode === 'p2p' && (
+              <div className="rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-canvas-subtle)] px-2.5 py-2 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11.5px] text-[var(--fg-muted)] truncate">
+                    Worker:{' '}
+                    <code className="font-mono text-[11px] text-[var(--fg-default)]">
+                      {signalingWsUrl}
+                    </code>
+                  </span>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-[22px] px-2 text-[11px] shrink-0"
+                    onClick={() => setShowWorkerConfig((v) => !v)}
+                  >
+                    {showWorkerConfig ? 'Hide' : 'Custom URL'}
+                  </Button>
+                </div>
+                {showWorkerConfig && (
+                  <form
+                    className="flex flex-wrap items-center gap-1.5"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      onChangeSignalingWsUrl(workerUrlDraft);
+                    }}
+                  >
+                    <Input
+                      value={workerUrlDraft}
+                      onChange={(e) => setWorkerUrlDraft(e.target.value)}
+                      placeholder="wss://coding-pages-signaling.example.workers.dev"
+                      aria-label="Custom Cloudflare Worker signaling URL"
+                      className="h-[28px] flex-1 min-w-[180px] font-mono text-[11.5px]"
+                    />
+                    <Button type="submit" variant="default" size="sm" className="h-[28px] text-[11.5px]">
+                      Save
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-[28px] text-[11.5px]"
+                      onClick={() => onChangeSignalingWsUrl('')}
+                    >
+                      Reset
+                    </Button>
+                  </form>
+                )}
+              </div>
+            )}
+
+            <p className="m-0 text-[11px] text-[var(--fg-muted)] leading-relaxed">
+              All signaling options upgrade to direct E2EE WebRTC DataChannels. Document snapshots
+              stay in the browser; MQTT RETAIN carries signed control commands (e.g. room deletion)
+              only.
+            </p>
 
             {/* 1-on-1 Direct P2P via Compressed URL Hash Fallback (zero relay) */}
             <div className="rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-canvas-subtle)] p-2.5 space-y-2">

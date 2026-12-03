@@ -7,6 +7,31 @@ import {
 import type { RelayTransport } from './relayTransport';
 
 export const DEFAULT_SIGNALING_WS_URL = 'wss://coding-signaling.ghpages.workers.dev';
+const SIGNALING_WS_STORAGE_KEY = 'coding-pages:signaling-ws-url';
+
+export function getSavedSignalingWsUrl(): string | null {
+  if (typeof localStorage === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(SIGNALING_WS_STORAGE_KEY)?.trim();
+    return raw ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveSignalingWsUrl(url: string | null): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    const trimmed = url?.trim() ?? '';
+    if (!trimmed || trimmed === DEFAULT_SIGNALING_WS_URL) {
+      localStorage.removeItem(SIGNALING_WS_STORAGE_KEY);
+    } else {
+      localStorage.setItem(SIGNALING_WS_STORAGE_KEY, trimmed);
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
 
 const MAX_RTC_PEERS = 12;
 const MAX_SDP_CHARS = 65_536;
@@ -65,6 +90,7 @@ interface PeerLinkState {
 export function resolveSignalingWsBaseUrl(override?: string): string {
   const raw =
     override ??
+    getSavedSignalingWsUrl() ??
     ((import.meta as { env?: Record<string, string | undefined> }).env?.VITE_SIGNALING_WS_URL ??
       DEFAULT_SIGNALING_WS_URL);
   const trimmed = raw.trim().replace(/\/+$/, '');

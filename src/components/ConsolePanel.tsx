@@ -53,6 +53,7 @@ interface ConsolePanelProps {
   peers: PeerUser[];
   accessMode: AccessMode;
   syncMode: SyncTransportMode;
+  signalingWsUrl: string;
   activeSyncTransport: ActiveSyncTransport;
   manualP2pStatus: ManualP2pStatus;
   manualP2pOfferUrl: string | null;
@@ -72,6 +73,7 @@ interface ConsolePanelProps {
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
+  onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
   onAcceptManualP2pOffer: (rawOffer: string) => Promise<void>;
   onAcceptManualP2pAnswer: (rawAnswer: string) => Promise<void>;
@@ -104,6 +106,7 @@ export function ConsolePanel({
   peers,
   accessMode,
   syncMode,
+  signalingWsUrl,
   activeSyncTransport,
   manualP2pStatus,
   manualP2pOfferUrl,
@@ -123,6 +126,7 @@ export function ConsolePanel({
   onRenameUser,
   onChangeAccessMode,
   onChangeSyncMode,
+  onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
   onAcceptManualP2pOffer,
   onAcceptManualP2pAnswer,
@@ -355,6 +359,7 @@ export function ConsolePanel({
             peers={peers}
             accessMode={accessMode}
             syncMode={syncMode}
+            signalingWsUrl={signalingWsUrl}
             activeSyncTransport={activeSyncTransport}
             manualP2pStatus={manualP2pStatus}
             manualP2pOfferUrl={manualP2pOfferUrl}
@@ -370,6 +375,7 @@ export function ConsolePanel({
             onRenameUser={onRenameUser}
             onChangeAccessMode={onChangeAccessMode}
             onChangeSyncMode={onChangeSyncMode}
+            onChangeSignalingWsUrl={onChangeSignalingWsUrl}
             onCreateManualP2pOffer={onCreateManualP2pOffer}
             onAcceptManualP2pOffer={onAcceptManualP2pOffer}
             onAcceptManualP2pAnswer={onAcceptManualP2pAnswer}

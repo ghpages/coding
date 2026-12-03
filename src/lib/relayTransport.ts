@@ -1,4 +1,9 @@
-import { MAX_MQTT_PAYLOAD_BYTES } from './mqttTransport';
+import type { MessageAction, Room, Unsubscribe } from 'trystero';
+import {
+  MAX_MQTT_PAYLOAD_BYTES,
+  frameWithSender,
+  unframeWithSender,
+} from './mqttTransport';
 import { MqttWebRtcTransport } from './mqttWebRtcTransport';
 import { WorkerWebRtcTransport } from './workerWebRtcTransport';
 import type { ActiveSyncTransport, SyncTransportMode } from '@/types';
@@ -25,9 +30,200 @@ export interface RelayTransportOptions {
 }
 
 const DEFAULT_P2P_FALLBACK_TIMEOUT_MS = 4500;
+const TRYSTERO_APP_ID = 'coding-pages-v1';
+
+// Curated healthy public Nostr relays (explicitly excludes broken relays like soloco.nl & relay.snort.social).
+export const CURATED_NOSTR_RELAYS = [
+  'wss://relay.damus.io',
+  'wss://nos.lol',
+  'wss://relay.primal.net',
+  'wss://relay.nostr.net',
+  'wss://yabu.me',
+];
 
 export interface PrimaryP2pOptions extends Omit<RelayTransportOptions, 'mode' | 'onTransportChange'> {
   onFallbackHint?: (reason: string) => void;
+}
+
+/**
+ * Optional decentralized Nostr-signaled WebRTC P2P transport (powered by Trystero).
+ * Dynamically imported ONLY when the user selects `Nostr → P2P` (`?sync=nostr`).
+ */
+export class TrysteroNostrTransport implements RelayTransport {
+  private readonly topic: string;
+  private readonly senderId: number;
+  private readonly onConnected?: (endpoint: string) => void;
+  private readonly onDisconnected?: () => void;
+  private readonly onPeerConnected?: (peerId: string) => void;
+  private readonly onFallbackHint?: (reason: string) => void;
+  private readonly onMessage: (payload: Uint8Array, senderId: number) => void;
+
+  private room: Room | null = null;
+  private action: MessageAction<Uint8Array> | null = null;
+  private unsubs: Unsubscribe[] = [];
+  private connectedPeers = new Set<string>();
+  private pendingQueue: Uint8Array[] = [];
+  private readyFlag = false;
+  private destroyed = false;
+
+  constructor(options: PrimaryP2pOptions) {
+    this.topic = options.topic;
+    this.senderId = options.senderId >>> 0;
+    this.onConnected = options.onConnected;
+    this.onDisconnected = options.onDisconnected;
+    this.onPeerConnected = options.onPeerConnected;
+    this.onFallbackHint = options.onFallbackHint;
+    this.onMessage = options.onMessage;
+    void this.init();
+  }
+
+  get isConnected(): boolean {
+    return !this.destroyed && this.readyFlag;
+  }
+
+  private async init(): Promise<void> {
+    if (this.destroyed || typeof RTCPeerConnection === 'undefined') {
+      this.onFallbackHint?.('webrtc-unavailable');
+      this.onDisconnected?.();
+      return;
+    }
+
+    try {
+      const { joinRoom } = await import('trystero');
+      if (this.destroyed) return;
+
+      const room = joinRoom(
+        {
+          appId: TRYSTERO_APP_ID,
+          identity: 'none',
+          maxReceiveBytes: MAX_MQTT_PAYLOAD_BYTES,
+          relayConfig: {
+            urls: CURATED_NOSTR_RELAYS,
+            redundancy: 3,
+            warnOnRelayFailure: false,
+          },
+        },
+        this.topic,
+      );
+      this.room = room;
+
+      const action = room.makeAction<Uint8Array>('pkt');
+      this.action = action;
+
+      this.unsubs.push(
+        action.onMessage((raw) => {
+          if (this.destroyed) return;
+          const unknownRaw: unknown = raw;
+          const bytes =
+            unknownRaw instanceof Uint8Array
+              ? unknownRaw
+              : ArrayBuffer.isView(unknownRaw)
+                ? new Uint8Array(unknownRaw.buffer, unknownRaw.byteOffset, unknownRaw.byteLength)
+                : unknownRaw instanceof ArrayBuffer
+                  ? new Uint8Array(unknownRaw)
+                  : null;
+          if (!bytes || bytes.byteLength > MAX_MQTT_PAYLOAD_BYTES) return;
+          const unframed = unframeWithSender(bytes);
+          if (!unframed || unframed.senderId === this.senderId) return;
+          this.onMessage(unframed.payload, unframed.senderId);
+        }),
+      );
+
+      this.unsubs.push(
+        room.onPeerJoin(({ peerId }) => {
+          if (this.destroyed) return;
+          this.connectedPeers.add(peerId);
+          this.flushPendingTo(peerId);
+          this.onPeerConnected?.(peerId);
+        }),
+      );
+
+      this.unsubs.push(
+        room.onPeerLeave(({ peerId }) => {
+          if (this.destroyed) return;
+          this.connectedPeers.delete(peerId);
+        }),
+      );
+
+      this.unsubs.push(
+        room.onError((err) => {
+          if (this.destroyed) return;
+          // Only trigger fallback on peer WebRTC failure — do NOT abandon Nostr just because 1 of 5 relays blinked
+          if (err.code === 'peer-connect-failed' || err.code === 'handshake-failed') {
+            this.onFallbackHint?.(err.code);
+          }
+        }),
+      );
+
+      await room.ready;
+      if (this.destroyed) {
+        void room.leave().catch(() => {});
+        return;
+      }
+
+      this.readyFlag = true;
+      this.onConnected?.('trystero:nostr');
+      if (this.connectedPeers.size > 0) {
+        this.flushPending();
+      }
+    } catch {
+      if (!this.destroyed) {
+        this.readyFlag = false;
+        this.onFallbackHint?.('init-error');
+        this.onDisconnected?.();
+      }
+    }
+  }
+
+  private flushPending(): void {
+    if (!this.action || this.pendingQueue.length === 0 || this.connectedPeers.size === 0) return;
+    const queued = this.pendingQueue.splice(0, this.pendingQueue.length);
+    for (const framed of queued) {
+      void this.action.send(framed).catch(() => {});
+    }
+  }
+
+  private flushPendingTo(peerId: string): void {
+    if (!this.action || this.pendingQueue.length === 0) return;
+    const queued = this.pendingQueue.splice(0, this.pendingQueue.length);
+    for (const framed of queued) {
+      void this.action.send(framed, { target: peerId }).catch(() => {});
+    }
+  }
+
+  publish(payload: Uint8Array): void {
+    if (this.destroyed || payload.byteLength > MAX_MQTT_PAYLOAD_BYTES) return;
+    const framed = frameWithSender(this.senderId, payload);
+    if (!this.action || this.connectedPeers.size === 0) {
+      if (this.pendingQueue.length < 32) {
+        this.pendingQueue.push(framed);
+      }
+      return;
+    }
+    void this.action.send(framed).catch(() => {});
+  }
+
+  destroy(): void {
+    if (this.destroyed) return;
+    this.destroyed = true;
+    this.readyFlag = false;
+    this.pendingQueue = [];
+    this.connectedPeers.clear();
+    for (const unsub of this.unsubs) {
+      try {
+        unsub();
+      } catch {
+        // ignore
+      }
+    }
+    this.unsubs = [];
+    const room = this.room;
+    this.room = null;
+    this.action = null;
+    if (room) {
+      void room.leave().catch(() => {});
+    }
+  }
 }
 
 export interface HybridP2pFirstOptions extends Omit<RelayTransportOptions, 'mode'> {
@@ -310,6 +506,12 @@ export function createRelayTransport(options: RelayTransportOptions): RelayTrans
       onTransportChange: options.onTransportChange,
       onMessage: options.onMessage,
       onRetainedMessage: options.onRetainedMessage,
+    });
+  }
+  if (options.mode === 'nostr') {
+    return new HybridP2pFirstTransport({
+      ...options,
+      createP2p: (p2pOpts) => new TrysteroNostrTransport(p2pOpts),
     });
   }
   return new HybridP2pFirstTransport(options);

@@ -109,6 +109,7 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseSyncModeFromSearch('?room=demo-room')).toBe('p2p');
     expect(parseSyncModeFromSearch('?room=demo-room&sync=p2p')).toBe('p2p');
     expect(parseSyncModeFromSearch('?room=demo-room&sync=mqtt')).toBe('mqtt');
+    expect(parseSyncModeFromSearch('?room=demo-room&sync=nostr')).toBe('nostr');
 
     const gist = 'https://gist.github.com/octocat/6cad326836d38bd3a7ae';
     const withGist = buildRoomUrl('https://ghpages.github.io/coding/', 'demo-room', {
@@ -124,5 +125,10 @@ describe('snapshot encoding & URL helpers', () => {
       syncMode: 'mqtt',
     });
     expect(new URL(withMqtt).searchParams.get('sync')).toBe('mqtt');
+
+    const withNostr = buildRoomUrl('https://ghpages.github.io/coding/', 'demo-room', {
+      syncMode: 'nostr',
+    });
+    expect(new URL(withNostr).searchParams.get('sync')).toBe('nostr');
   });
 });

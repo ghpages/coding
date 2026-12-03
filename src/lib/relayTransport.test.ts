@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { HybridP2pFirstTransport, type RelayTransport } from './relayTransport';
+import {
+  CURATED_NOSTR_RELAYS,
+  HybridP2pFirstTransport,
+  type RelayTransport,
+} from './relayTransport';
 import type { ActiveSyncTransport } from '@/types';
 
 describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () => {
@@ -158,5 +162,11 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
 
     expect(transitions[transitions.length - 1]).toBe('p2p');
     transport.destroy();
+  });
+
+  it('excludes known broken public Nostr relays from CURATED_NOSTR_RELAYS', () => {
+    expect(CURATED_NOSTR_RELAYS.length).toBeGreaterThanOrEqual(3);
+    expect(CURATED_NOSTR_RELAYS.some((url) => url.includes('soloco.nl'))).toBe(false);
+    expect(CURATED_NOSTR_RELAYS.some((url) => url.includes('snort.social'))).toBe(false);
   });
 });

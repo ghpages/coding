@@ -69,11 +69,17 @@ export function StatusBar({
           : activeSyncTransport === 'p2p+mqtt'
             ? 'P2P + MQTT'
             : 'MQTT'
-        : activeSyncTransport === 'mqtt'
-          ? 'MQTT (fallback)'
-          : activeSyncTransport === 'p2p+mqtt'
-            ? 'P2P + MQTT'
-            : 'P2P';
+        : syncMode === 'nostr'
+          ? activeSyncTransport === 'mqtt'
+            ? 'MQTT (fallback)'
+            : activeSyncTransport === 'p2p+mqtt'
+              ? 'P2P + MQTT'
+              : 'P2P (Nostr)'
+          : activeSyncTransport === 'mqtt'
+            ? 'MQTT (fallback)'
+            : activeSyncTransport === 'p2p+mqtt'
+              ? 'P2P + MQTT'
+              : 'P2P';
 
   const syncLabel =
     manualP2pStatus === 'connected'

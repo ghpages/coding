@@ -45,7 +45,7 @@ export interface PeerUser {
 
 export type SyncState = 'connecting' | 'local' | 'connected' | 'offline';
 
-export type SyncTransportMode = 'p2p' | 'mqtt';
+export type SyncTransportMode = 'p2p' | 'mqtt' | 'nostr';
 
 export type ActiveSyncTransport = 'p2p' | 'mqtt' | 'p2p+mqtt';
 

@@ -679,6 +679,7 @@ export function App() {
               peers={room.peers}
               accessMode={room.accessMode}
               syncMode={room.syncMode}
+              signalingWsUrl={room.signalingWsUrl}
               activeSyncTransport={room.activeSyncTransport}
               manualP2pStatus={room.manualP2pStatus}
               manualP2pOfferUrl={room.manualP2pOfferUrl}
@@ -698,6 +699,7 @@ export function App() {
               onRenameUser={room.handleRenameUser}
               onChangeAccessMode={room.handleChangeAccessMode}
               onChangeSyncMode={room.handleChangeSyncMode}
+              onChangeSignalingWsUrl={room.handleChangeSignalingWsUrl}
               onCreateManualP2pOffer={room.handleCreateManualP2pOffer}
               onAcceptManualP2pOffer={room.handleAcceptManualP2pOffer}
               onAcceptManualP2pAnswer={room.handleAcceptManualP2pAnswer}

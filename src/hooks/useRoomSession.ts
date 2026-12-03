@@ -6,6 +6,12 @@ import {
   saveHostRoomRecord,
 } from '@/lib/accessControl';
 import { clearAiChatSession, clearAllAiChatSessions } from '@/lib/aiProxyClient';
+import {
+  DEFAULT_SIGNALING_WS_URL,
+  getSavedSignalingWsUrl,
+  resolveSignalingWsBaseUrl,
+  saveSignalingWsUrl,
+} from '@/lib/workerWebRtcTransport';
 import { copyText } from '@/lib/clipboard';
 import {
   CollabSession,
@@ -268,6 +274,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   );
   const [syncMode, setSyncMode] = useState<SyncTransportMode>(
     () => initialRouteRef.current!.syncMode,
+  );
+  const [signalingWsUrl, setSignalingWsUrl] = useState<string>(
+    () => getSavedSignalingWsUrl() ?? resolveSignalingWsBaseUrl(),
   );
   const [activeSyncTransport, setActiveSyncTransport] = useState<ActiveSyncTransport>(() =>
     initialRouteRef.current!.syncMode === 'mqtt' ? 'mqtt' : 'p2p',
@@ -877,7 +886,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     window.history.replaceState(null, '', url);
     setSnapshotBanner(false);
     const ok = await copyText(url);
-    const transportLabel = syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT → P2P';
+    const transportLabel =
+      syncModeRef.current === 'mqtt'
+        ? 'MQTT → P2P'
+        : syncModeRef.current === 'nostr'
+          ? 'Nostr → P2P'
+          : 'CF Worker → P2P';
     showStatus(
       ok
         ? accessModeRef.current === 'approval'
@@ -1315,12 +1329,41 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       window.history.replaceState(null, '', nextUrl);
       void persistCurrentSessionMeta();
       showStatus(
-        nextMode === 'p2p'
-          ? 'Switched to P2P WebRTC (auto MQTT fallback)'
-          : 'Switched to MQTT Relay (WSS)',
+        nextMode === 'mqtt'
+          ? 'Switched to MQTT → P2P (zero-Worker)'
+          : nextMode === 'nostr'
+            ? 'Switched to Nostr → P2P (decentralized relays)'
+            : 'Switched to CF Worker → P2P (auto MQTT fallback)',
       );
     },
     [persistCurrentSessionMeta, roomId, showStatus],
+  );
+
+  const handleChangeSignalingWsUrl = useCallback(
+    (rawUrl: string) => {
+      const trimmed = rawUrl.trim();
+      if (!trimmed) {
+        saveSignalingWsUrl(null);
+        setSignalingWsUrl(DEFAULT_SIGNALING_WS_URL);
+        if (syncModeRef.current === 'p2p') {
+          sessionRef.current?.reconnectRelay();
+        }
+        showStatus('Reset signaling Worker URL to default');
+        return;
+      }
+      const normalized = resolveSignalingWsBaseUrl(trimmed);
+      if (!/^wss?:\/\/[^\s/]+/.test(normalized)) {
+        showStatus('Enter a valid wss:// or https:// signaling Worker URL');
+        return;
+      }
+      saveSignalingWsUrl(normalized);
+      setSignalingWsUrl(normalized);
+      if (syncModeRef.current === 'p2p') {
+        sessionRef.current?.reconnectRelay();
+      }
+      showStatus(`Updated signaling Worker URL (${normalized})`);
+    },
+    [showStatus],
   );
 
   // --- 1-on-1 Direct WebRTC via URL Hash Fallback (zero relay) ---
@@ -1688,6 +1731,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     sessionRef,
     accessMode,
     syncMode,
+    signalingWsUrl,
     activeSyncTransport,
     manualP2pStatus,
     manualP2pOfferUrl,
@@ -1738,6 +1782,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleApplyAiCode,
     handleChangeAccessMode,
     handleChangeSyncMode,
+    handleChangeSignalingWsUrl,
     handleCreateManualP2pOffer,
     handleAcceptManualP2pOffer,
     handleAcceptManualP2pAnswer,
