@@ -5,10 +5,12 @@ import {
   decodeSnapshot,
   encodeSnapshot,
   parseAccessModeFromSearch,
+  parseGistUrlFromSearch,
   parseHostFingerprintFromHash,
   parseKeyFromHash,
   parseRoomFromSearch,
   parseSnapshotFromHash,
+  parseSyncModeFromSearch,
   sanitizeRoomId,
 } from './snapshot';
 
@@ -92,5 +94,35 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseHostFingerprintFromHash(`#h=${sampleHostFp}`)).toBe(sampleHostFp);
     expect(parseHostFingerprintFromHash('#h=bad')).toBeNull();
     expect(parseAccessModeFromSearch('?room=demo-room&access=approval')).toBe('approval');
+
+    const viewOnly = buildRoomUrl(e2ee, 'demo-room', {
+      keyB64: sampleKey,
+      accessMode: 'e2ee-view',
+    });
+    expect(viewOnly).toBe(
+      `https://ghpages.github.io/coding/?room=demo-room&access=view#k=${sampleKey}`,
+    );
+    expect(parseAccessModeFromSearch('?room=demo-room&access=view')).toBe('e2ee-view');
+  });
+
+  it('defaults sync mode to mqtt, supports ?sync=p2p, and round-trips ?gist-url= query param', () => {
+    expect(parseSyncModeFromSearch('?room=demo-room')).toBe('mqtt');
+    expect(parseSyncModeFromSearch('?room=demo-room&sync=mqtt')).toBe('mqtt');
+    expect(parseSyncModeFromSearch('?room=demo-room&sync=p2p')).toBe('p2p');
+
+    const gist = 'https://gist.github.com/octocat/6cad326836d38bd3a7ae';
+    const withGist = buildRoomUrl('https://ghpages.github.io/coding/', 'demo-room', {
+      syncMode: 'mqtt',
+      gistUrl: gist,
+    });
+    const parsed = new URL(withGist);
+    expect(parsed.searchParams.get('sync')).toBeNull();
+    expect(parseGistUrlFromSearch(parsed.search)).toBe(gist);
+    expect(parseGistUrlFromSearch('?gist=6cad326836d38bd3a7ae')).toBe('6cad326836d38bd3a7ae');
+
+    const withP2p = buildRoomUrl('https://ghpages.github.io/coding/', 'demo-room', {
+      syncMode: 'p2p',
+    });
+    expect(new URL(withP2p).searchParams.get('sync')).toBe('p2p');
   });
 });

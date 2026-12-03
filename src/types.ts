@@ -73,7 +73,7 @@ export interface SnapshotPayload {
   code: string;
 }
 
-export type AccessMode = 'e2ee-link' | 'approval';
+export type AccessMode = 'e2ee-link' | 'e2ee-view' | 'approval';
 
 export type ParticipantRole = 'host' | 'editor' | 'viewer';
 

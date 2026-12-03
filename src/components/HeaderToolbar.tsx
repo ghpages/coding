@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BookOpen,
   Check,
+  CloudUpload,
   Code2,
   Crown,
   Eye,
@@ -54,12 +55,14 @@ interface HeaderToolbarProps {
   role: ParticipantRole;
   pendingCount: number;
   isLockedOut: boolean;
+  hasLinkedGist?: boolean;
   activeRightTab: RightPanelTab;
   onChangeLanguage: (lang: Language) => void;
   onRun: () => void;
   onStop: () => void;
   onCopyRoomLink: () => Promise<boolean>;
   onCopySnapshotLink: () => Promise<boolean>;
+  onOpenGistModal: () => void;
   onNewRoom: () => void;
   onSwitchSession: (session: SessionRecord) => void;
   onDeleteSession: (roomId: string) => Promise<void>;
@@ -82,12 +85,14 @@ export function HeaderToolbar({
   role,
   pendingCount,
   isLockedOut,
+  hasLinkedGist = false,
   activeRightTab,
   onChangeLanguage,
   onRun,
   onStop,
   onCopyRoomLink,
   onCopySnapshotLink,
+  onOpenGistModal,
   onNewRoom,
   onSwitchSession,
   onDeleteSession,
@@ -330,6 +335,27 @@ export function HeaderToolbar({
                   <Button
                     variant="default"
                     size="sm"
+                    onClick={onOpenGistModal}
+                    aria-label="Sync or publish GitHub Gist"
+                    className="px-2"
+                  >
+                    <CloudUpload
+                      className={`h-3.5 w-3.5 ${
+                        hasLinkedGist ? 'text-[var(--success-fg)]' : 'text-[var(--fg-muted)]'
+                      }`}
+                      aria-hidden="true"
+                    />
+                    <span className="hidden lg:inline">Gist</span>
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Load (?gist-url=...) or publish to GitHub Gist</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="default"
+                    size="sm"
                     onClick={() => void handleCopySnapshot()}
                     aria-label="Copy offline snapshot link"
                     className="px-2"
@@ -416,11 +442,17 @@ export function HeaderToolbar({
                 >
                   {accessMode === 'approval' ? (
                     <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                  ) : accessMode === 'e2ee-view' ? (
+                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
                   ) : (
                     <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
                   )}
                   <span className="hidden lg:inline">
-                    {accessMode === 'approval' ? 'Approval' : 'E2EE'}
+                    {accessMode === 'approval'
+                      ? 'Approval'
+                      : accessMode === 'e2ee-view'
+                        ? 'View link'
+                        : 'Edit link'}
                   </span>
                   {pendingCount > 0 && (
                     <Badge variant="attention" className="px-1.5 py-0 text-[11px] tabular-nums">

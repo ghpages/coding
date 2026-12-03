@@ -1,5 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearGistCache, fetchGitHubGist, parseGistUrl } from './githubGist';
+import {
+  clearGistCache,
+  createGitHubGist,
+  fetchGitHubGist,
+  inferLanguageFromGistFile,
+  parseGistInput,
+  parseGistUrl,
+  pollGitHubDeviceToken,
+  requestGitHubDeviceCode,
+  updateGitHubGist,
+} from './githubGist';
 
 describe('githubGist', () => {
   afterEach(() => {
@@ -60,5 +70,116 @@ describe('githubGist', () => {
     expect(first.files).toHaveLength(1);
     expect(first.files[0].filename).toBe('hello.ts');
     expect(second).toBe(first);
+  });
+
+  it('infers room language from Gist filename / API language and parses bare IDs', () => {
+    expect(parseGistInput('6cad326836d38bd3a7ae')).toEqual({
+      gistId: '6cad326836d38bd3a7ae',
+      canonicalUrl: 'https://gist.github.com/6cad326836d38bd3a7ae',
+    });
+    expect(inferLanguageFromGistFile('Main.kt', 'Kotlin')).toBe('kotlin');
+    expect(inferLanguageFromGistFile('app.dart', 'Dart')).toBe('dart');
+    expect(inferLanguageFromGistFile('script.py', 'Python')).toBe('python');
+    expect(inferLanguageFromGistFile('index.tsx', 'TypeScript')).toBe('typescript');
+    expect(inferLanguageFromGistFile('index.js', 'JavaScript')).toBe('javascript');
+    expect(inferLanguageFromGistFile('notes.md', 'Markdown')).toBe('markdown');
+  });
+
+  it('creates and updates Gists via api.github.com/gists with Bearer auth', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({
+          id: 'abcdef123456',
+          html_url: 'https://gist.github.com/octocat/abcdef123456',
+          description: 'Created',
+          public: false,
+          owner: { login: 'octocat' },
+          files: {
+            'README.md': { filename: 'README.md', language: 'Markdown', content: '# Hi', size: 4 },
+          },
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          id: 'abcdef123456',
+          html_url: 'https://gist.github.com/octocat/abcdef123456',
+          description: 'Updated',
+          public: false,
+          owner: { login: 'octocat' },
+          files: {
+            'README.md': { filename: 'README.md', language: 'Markdown', content: '# Hi v2', size: 7 },
+          },
+        }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const created = await createGitHubGist('ghp_testtoken', {
+      filename: 'README.md',
+      content: '# Hi',
+      description: 'Created',
+      isPublic: false,
+    });
+    expect(created.id).toBe('abcdef123456');
+    expect(fetchMock.mock.calls[0][1].method).toBe('POST');
+
+    const updated = await updateGitHubGist('ghp_testtoken', 'abcdef123456', {
+      filename: 'README.md',
+      content: '# Hi v2',
+      description: 'Updated',
+    });
+    expect(updated.files[0].content).toBe('# Hi v2');
+    expect(fetchMock.mock.calls[1][1].method).toBe('PATCH');
+  });
+
+  it('runs GitHub Device Flow code request and token polling cleanly', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          device_code: 'dev_123',
+          user_code: 'WDJB-MJHT',
+          verification_uri: 'https://github.com/login/device',
+          expires_in: 900,
+          interval: 5,
+        }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ error: 'authorization_pending' }),
+      })
+      .mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({ access_token: 'gho_device_token' }),
+      });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const code = await requestGitHubDeviceCode({
+      proxyUrl: 'https://proxy.example.workers.dev/',
+      clientId: 'Ov23liTestClient',
+    });
+    expect(code.userCode).toBe('WDJB-MJHT');
+
+    const pending = await pollGitHubDeviceToken({
+      proxyUrl: 'https://proxy.example.workers.dev',
+      clientId: 'Ov23liTestClient',
+      deviceCode: code.deviceCode,
+    });
+    expect(pending).toEqual({ status: 'pending' });
+
+    const granted = await pollGitHubDeviceToken({
+      proxyUrl: 'https://proxy.example.workers.dev',
+      clientId: 'Ov23liTestClient',
+      deviceCode: code.deviceCode,
+    });
+    expect(granted).toEqual({ status: 'ok', accessToken: 'gho_device_token' });
   });
 });

@@ -22,6 +22,13 @@ import {
 } from '@/lib/defaults';
 import { EditHistoryTracker } from '@/lib/editHistory';
 import {
+  fetchGitHubGist,
+  inferLanguageFromGistFile,
+  loadGitHubAuth,
+  parseGistInput,
+  type GitHubGistData,
+} from '@/lib/githubGist';
+import {
   clearAllLocalData,
   deleteSessionAndRoomData,
   extractCodePreview,
@@ -38,6 +45,7 @@ import {
   buildRoomUrl,
   buildSnapshotUrl,
   parseAccessModeFromSearch,
+  parseGistUrlFromSearch,
   parseHostFingerprintFromHash,
   parseKeyFromHash,
   parseManualP2pFromHash,
@@ -79,10 +87,12 @@ interface InitialRoute {
   role: ParticipantRole;
   gateState: AccessGateState;
   pendingManualOffer: string | null;
+  initialGistUrl: string | null;
 }
 
 function resolveInitialRoute(): InitialRoute {
   const urlSyncMode = parseSyncModeFromSearch(window.location.search);
+  const initialGistUrl = parseGistUrlFromSearch(window.location.search);
 
   // 0. 1-on-1 Direct P2P Offer link (#p2p=...)
   const rawManualOffer = parseManualP2pFromHash(window.location.hash);
@@ -102,6 +112,7 @@ function resolveInitialRoute(): InitialRoute {
         role: savedHost ? 'host' : 'editor',
         gateState: roomKeyB64 ? 'granted' : 'missing-key',
         pendingManualOffer: rawManualOffer,
+        initialGistUrl,
       };
     }
   }
@@ -123,6 +134,7 @@ function resolveInitialRoute(): InitialRoute {
       role: 'host',
       gateState: 'granted',
       pendingManualOffer: null,
+      initialGistUrl: null,
     };
   }
 
@@ -150,6 +162,7 @@ function resolveInitialRoute(): InitialRoute {
         role: 'host',
         gateState: 'granted',
         pendingManualOffer: null,
+        initialGistUrl,
       };
     }
 
@@ -165,21 +178,24 @@ function resolveInitialRoute(): InitialRoute {
         role: 'viewer',
         gateState: 'waiting',
         pendingManualOffer: null,
+        initialGistUrl,
       };
     }
 
     if (hashKey) {
+      const linkMode: AccessMode = urlAccessMode === 'e2ee-view' ? 'e2ee-view' : 'e2ee-link';
       return {
         roomId: existingRoom,
         isNewRoom: false,
         snapshot: null,
         roomKeyB64: hashKey,
         hostFingerprint: null,
-        accessMode: 'e2ee-link',
+        accessMode: linkMode,
         syncMode: urlSyncMode,
-        role: 'editor',
+        role: linkMode === 'e2ee-view' ? 'viewer' : 'editor',
         gateState: 'granted',
         pendingManualOffer: null,
+        initialGistUrl,
       };
     }
 
@@ -195,6 +211,7 @@ function resolveInitialRoute(): InitialRoute {
       role: 'viewer',
       gateState: 'missing-key',
       pendingManualOffer: null,
+      initialGistUrl,
     };
   }
 
@@ -206,6 +223,7 @@ function resolveInitialRoute(): InitialRoute {
     keyB64: roomKeyB64,
     accessMode: 'approval',
     syncMode: urlSyncMode,
+    gistUrl: initialGistUrl,
   });
   window.history.replaceState(null, '', nextUrl);
   return {
@@ -219,6 +237,7 @@ function resolveInitialRoute(): InitialRoute {
     role: 'host',
     gateState: 'granted',
     pendingManualOffer: null,
+    initialGistUrl,
   };
 }
 
@@ -281,6 +300,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const [pastSessions, setPastSessions] = useState<SessionRecord[]>([]);
   const [revisions, setRevisions] = useState<EditRevision[]>([]);
   const [drawings, setDrawings] = useState<DrawingStroke[]>([]);
+  const [linkedGist, setLinkedGist] = useState<{
+    url: string;
+    filename?: string;
+    owner?: string;
+  } | null>(null);
 
   const roomKeyB64Ref = useRef(roomKeyB64);
   roomKeyB64Ref.current = roomKeyB64;
@@ -311,9 +335,14 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const localUserRef = useRef(localUser);
   localUserRef.current = localUser;
 
-  const pendingSeedRef = useRef<{ isNewRoom: boolean; snapshot: SnapshotPayload | null }>({
+  const pendingSeedRef = useRef<{
+    isNewRoom: boolean;
+    snapshot: SnapshotPayload | null;
+    gistUrl: string | null;
+  }>({
     isNewRoom: initialRouteRef.current.isNewRoom,
     snapshot: initialRouteRef.current.snapshot,
+    gistUrl: initialRouteRef.current.initialGistUrl,
   });
 
   const [session, setSession] = useState<CollabSession | null>(null);
@@ -427,6 +456,25 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             });
           }
           showStatus(`Runtime synced: ${LANGUAGE_META[nextLang].label}`);
+        }
+      },
+      onLinkedGistChange: (gist) => {
+        if (active) setLinkedGist(gist);
+      },
+      onLinkAccessModeChange: (nextLinkMode, isRemote) => {
+        if (!active || !isRemote) return;
+        if (roleRef.current === 'host' || accessModeRef.current === 'approval') return;
+        accessModeRef.current = nextLinkMode;
+        setAccessMode(nextLinkMode);
+        const nextRole: ParticipantRole = nextLinkMode === 'e2ee-view' ? 'viewer' : 'editor';
+        if (roleRef.current !== nextRole) {
+          roleRef.current = nextRole;
+          setRole(nextRole);
+          showStatus(
+            nextRole === 'viewer'
+              ? 'Room link set to View-only by Host'
+              : 'Room link set to Can edit by Host',
+          );
         }
       },
       onOutputChange: (snapshot) => {
@@ -653,17 +701,81 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
     void initAccessController();
 
-    const { isNewRoom, snapshot } = pendingSeedRef.current;
+    const { isNewRoom, snapshot, gistUrl: initialGistUrl } = pendingSeedRef.current;
 
     void nextSession.indexeddbReady.then(async () => {
       if (!active) return;
-      pendingSeedRef.current = { isNewRoom: false, snapshot: null };
+      pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null };
       let activeLang: Language = languageRef.current;
+      const existingLinkedGist = nextSession.getLinkedGist();
+      if (existingLinkedGist) {
+        setLinkedGist(existingLinkedGist);
+      }
+      if (
+        roleRef.current === 'host' &&
+        (accessModeRef.current === 'e2ee-link' || accessModeRef.current === 'e2ee-view')
+      ) {
+        nextSession.setLinkAccessMode(accessModeRef.current);
+      } else if (roleRef.current !== 'host' && accessModeRef.current !== 'approval') {
+        const syncedLinkMode = nextSession.getLinkAccessMode();
+        if (syncedLinkMode) {
+          accessModeRef.current = syncedLinkMode;
+          setAccessMode(syncedLinkMode);
+          const nextRole: ParticipantRole = syncedLinkMode === 'e2ee-view' ? 'viewer' : 'editor';
+          roleRef.current = nextRole;
+          setRole(nextRole);
+        }
+      }
+
       if (snapshot) {
         nextSession.replaceContent(snapshot.code, snapshot.lang);
         activeLang = snapshot.lang;
         setLanguage(snapshot.lang);
         showStatus(`Loaded ${snapshot.lang} snapshot into room ${roomId}`);
+      } else if (initialGistUrl && gateStateRef.current === 'granted' && roleRef.current !== 'viewer') {
+        const parsedGist = parseGistInput(initialGistUrl);
+        if (parsedGist) {
+          showStatus('Loading GitHub Gist…');
+          try {
+            const auth = loadGitHubAuth();
+            const gistData = await fetchGitHubGist(parsedGist.gistId, undefined, {
+              token: auth?.token,
+            });
+            if (!active) return;
+            const firstFile = gistData.files[0];
+            if (firstFile) {
+              const inferredLang = inferLanguageFromGistFile(
+                firstFile.filename,
+                firstFile.language,
+              );
+              nextSession.replaceContent(firstFile.content, inferredLang);
+              const linked = {
+                url: gistData.htmlUrl,
+                filename: firstFile.filename,
+                owner: gistData.ownerLogin,
+              };
+              nextSession.setLinkedGist(linked);
+              setLinkedGist(linked);
+              activeLang = inferredLang;
+              setLanguage(inferredLang);
+              showStatus(`Synced Gist ${gistData.ownerLogin}/${firstFile.filename}`);
+            }
+          } catch (err) {
+            if (!active) return;
+            if (isNewRoom) {
+              nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
+              activeLang = nextSession.getLanguage() ?? 'javascript';
+              setLanguage(activeLang);
+            }
+            showStatus(
+              err instanceof Error ? `Gist load failed: ${err.message}` : 'Failed to load Gist URL',
+            );
+          }
+        } else if (isNewRoom) {
+          nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
+          activeLang = nextSession.getLanguage() ?? 'javascript';
+          setLanguage(activeLang);
+        }
       } else if (isNewRoom) {
         nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
         activeLang = nextSession.getLanguage() ?? 'javascript';
@@ -754,11 +866,14 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     window.history.replaceState(null, '', url);
     setSnapshotBanner(false);
     const ok = await copyText(url);
+    const transportLabel = syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT → P2P';
     showStatus(
       ok
         ? accessModeRef.current === 'approval'
-          ? `Signed invite link copied (${syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT'})`
-          : `Encrypted room link copied (${syncModeRef.current === 'p2p' ? 'P2P WebRTC' : 'MQTT'})`
+          ? `Signed approval invite copied (${transportLabel})`
+          : accessModeRef.current === 'e2ee-view'
+            ? `View-only link copied (${transportLabel})`
+            : `Editable link copied (${transportLabel})`
         : 'Failed to copy room link',
     );
     return ok;
@@ -789,7 +904,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     const nextKey = generateRoomKeyBase64Url();
     saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'approval' });
 
-    pendingSeedRef.current = { isNewRoom: true, snapshot: null };
+    pendingSeedRef.current = { isNewRoom: true, snapshot: null, gistUrl: null };
     roomKeyB64Ref.current = nextKey;
     hostFingerprintRef.current = null;
     accessModeRef.current = 'approval';
@@ -800,8 +915,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       keyB64: nextKey,
       accessMode: 'approval',
       syncMode: syncModeRef.current,
+      gistUrl: null,
     });
     window.history.pushState(null, '', nextUrl);
+    setLinkedGist(null);
 
     manualP2pRef.current?.destroy();
     manualP2pRef.current = null;
@@ -842,7 +959,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           ? 'waiting'
           : 'missing-key';
 
-      pendingSeedRef.current = { isNewRoom: false, snapshot: null };
+      pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null };
+      setLinkedGist(null);
       roomKeyB64Ref.current = nextKey;
       hostFingerprintRef.current = nextHostFp;
       accessModeRef.current = nextMode;
@@ -1117,6 +1235,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           }
         });
         void accessCtrlRef.current?.distributeNewKeyToApproved(activeKeyB64);
+      } else {
+        sessionRef.current?.setLinkAccessMode(nextMode);
       }
 
       accessModeRef.current = nextMode;
@@ -1135,7 +1255,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       showStatus(
         nextMode === 'approval'
           ? 'Host Approval enabled & room key rotated'
-          : 'Switched to E2EE Link mode (#k= restored)',
+          : nextMode === 'e2ee-view'
+            ? 'Anyone with link can view (read-only)'
+            : 'Anyone with link can edit (#k= link)',
       );
     },
     [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
@@ -1386,6 +1508,87 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     [setLocalUser, showStatus],
   );
 
+  const handleSetLinkedGist = useCallback(
+    (gist: { url: string; filename?: string; owner?: string } | null) => {
+      setLinkedGist(gist);
+      sessionRef.current?.setLinkedGist(gist);
+      const nextUrl = buildRoomUrl(window.location.href, roomId, {
+        keyB64: roomKeyB64Ref.current,
+        hostFingerprint: hostFingerprintRef.current,
+        accessMode: accessModeRef.current,
+        syncMode: syncModeRef.current,
+        gistUrl: gist?.url ?? null,
+      });
+      window.history.replaceState(null, '', nextUrl);
+    },
+    [roomId],
+  );
+
+  const handleLoadGistUrl = useCallback(
+    async (rawUrl: string, token?: string | null): Promise<GitHubGistData> => {
+      if (roleRef.current === 'viewer') {
+        throw new Error('View-only guests cannot overwrite the room with a Gist.');
+      }
+      const parsed = parseGistInput(rawUrl);
+      if (!parsed) {
+        throw new Error('Enter a valid https://gist.github.com/<user>/<id> URL or Gist ID.');
+      }
+      const gistData = await fetchGitHubGist(parsed.gistId, undefined, {
+        token: token ?? loadGitHubAuth()?.token,
+        bypassCache: true,
+      });
+      const firstFile = gistData.files[0];
+      if (!firstFile) {
+        throw new Error('This Gist has no files.');
+      }
+      const inferredLang = inferLanguageFromGistFile(firstFile.filename, firstFile.language);
+      const activeSession = sessionRef.current;
+      if (activeSession) {
+        if (historyTrackerRef.current) {
+          await historyTrackerRef.current.recordNow('checkpoint', {
+            code: activeSession.getCode(),
+            language: languageRef.current,
+            authorName: localUserRef.current.name,
+            authorColor: localUserRef.current.color,
+          });
+        }
+        activeSession.replaceContent(firstFile.content, inferredLang);
+        const linked = {
+          url: gistData.htmlUrl,
+          filename: firstFile.filename,
+          owner: gistData.ownerLogin,
+        };
+        handleSetLinkedGist(linked);
+        setLanguage(inferredLang);
+        setRemoteExternalLangFlag(false);
+        await persistCurrentSessionMeta({ code: firstFile.content, lang: inferredLang });
+        if (historyTrackerRef.current) {
+          await historyTrackerRef.current.recordNow('checkpoint', {
+            code: firstFile.content,
+            language: inferredLang,
+            authorName: localUserRef.current.name,
+            authorColor: localUserRef.current.color,
+          });
+        }
+      }
+      showStatus(`Loaded Gist ${gistData.ownerLogin}/${firstFile.filename}`);
+      return gistData;
+    },
+    [handleSetLinkedGist, persistCurrentSessionMeta, showStatus],
+  );
+
+  const buildGistShareUrl = useCallback(
+    (gistUrl: string) =>
+      buildRoomUrl(window.location.href, roomId, {
+        keyB64: roomKeyB64Ref.current,
+        hostFingerprint: hostFingerprintRef.current,
+        accessMode: accessModeRef.current,
+        syncMode: syncModeRef.current,
+        gistUrl,
+      }),
+    [roomId],
+  );
+
   return {
     roomId,
     session,
@@ -1407,6 +1610,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     approvedMembers,
     language,
     languageRef,
+    linkedGist,
     remoteExternalLangFlag,
     clearRemoteExternalLangFlag: () => setRemoteExternalLangFlag(false),
     syncState,
@@ -1449,5 +1653,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleUpdateMemberRole,
     handleRevokeMember,
     handleGuestRequestAccess,
+    handleLoadGistUrl,
+    handleSetLinkedGist,
+    buildGistShareUrl,
   };
 }

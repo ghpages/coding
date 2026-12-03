@@ -20,6 +20,7 @@ import {
   type WrappedSecret,
 } from './crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import { MqttRelayTransport } from './mqttTransport';
 import { createRelayTransport, type RelayTransport } from './relayTransport';
 import type {
   AccessMode,
@@ -99,7 +100,9 @@ export function loadHostRoomRecord(roomId: string): HostRoomRecord | null {
     const parsed = JSON.parse(raw) as Partial<HostRoomRecord>;
     if (
       typeof parsed.roomKeyB64 === 'string' &&
-      (parsed.accessMode === 'e2ee-link' || parsed.accessMode === 'approval')
+      (parsed.accessMode === 'e2ee-link' ||
+        parsed.accessMode === 'e2ee-view' ||
+        parsed.accessMode === 'approval')
     ) {
       return {
         roomKeyB64: parsed.roomKeyB64,
@@ -513,6 +516,8 @@ export class AccessController {
   private hostSeq = 0;
   private pendingMap = new Map<string, JoinRequest>();
   private approvedMap = new Map<string, ApprovedMember>();
+  private lastApproveEnvelopes = new Map<string, { requestId: string; envelope: ControlMessage }>();
+  private approveRetryTimers = new Set<ReturnType<typeof setTimeout>>();
 
   // Guest state
   private pinnedHostFingerprint: string | null = null;
@@ -541,7 +546,7 @@ export class AccessController {
     this.userName = sanitizeDisplayName(options.userName);
     this.userColor = sanitizeHexColor(options.userColor);
     this.networkEnabled = options.enableNetwork !== false;
-    this.syncMode = options.syncMode ?? 'p2p';
+    this.syncMode = options.syncMode ?? 'mqtt';
     this.senderId = (randomUint32() % 0x7ffffffe) + 1;
     this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
     this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
@@ -631,6 +636,25 @@ export class AccessController {
       this.relay.destroy();
       this.relay = null;
     }
+    if (this.syncMode === 'mqtt') {
+      // Use direct lightweight MQTT WSS for signed knock/approve/revoke control envelopes
+      // (~200ms connect, no redundant WebRTC mesh overhead on the control channel).
+      this.relay = new MqttRelayTransport({
+        topic,
+        senderId: this.senderId,
+        onConnected: () => {
+          if (!this.destroyed && !this.isHost && this.isWaiting) {
+            void this.publishKnock();
+          }
+        },
+        onMessage: (payload) => {
+          if (this.destroyed) return;
+          const msg = decodeControlMessage(payload);
+          if (msg) void this.handleControlMessage(msg);
+        },
+      });
+      return;
+    }
     this.relay = createRelayTransport({
       mode: this.syncMode,
       topic,
@@ -666,17 +690,24 @@ export class AccessController {
     this.relay?.publish(encoded);
   }
 
-  private async signAndSendHostMessage(unsigned: UnsignedHostMessage): Promise<void> {
+  private async signHostMessage(unsigned: UnsignedHostMessage): Promise<ControlMessage | null> {
     await this.ready;
-    if (this.destroyed || !this.hostSigningKeyPair) return;
+    if (this.destroyed || !this.hostSigningKeyPair) return null;
     const canonical = canonicalHostPayload(this.roomId, unsigned);
     const sig = await signCanonicalString(this.hostSigningKeyPair.privateKey, canonical);
-    if (this.destroyed) return;
-    this.send({
+    if (this.destroyed) return null;
+    return {
       ...unsigned,
       hostPubJwk: this.hostSigningKeyPair.publicJwk,
       sig,
-    } as ControlMessage);
+    } as ControlMessage;
+  }
+
+  private async signAndSendHostMessage(unsigned: UnsignedHostMessage): Promise<ControlMessage | null> {
+    const signed = await this.signHostMessage(unsigned);
+    if (!signed) return null;
+    this.send(signed);
+    return signed;
   }
 
   private async verifyHostMessage(
@@ -732,9 +763,16 @@ export class AccessController {
       this.pruneExpiredPending();
 
       // Security [C-2] & Spec bug #3: NEVER mutate approvedMap on an unauthenticated knock.
-      // Ignore duplicate retries from an already-approved guest and reject key-substitution spoofing.
+      // Reject key-substitution spoofing; if the EXACT same approved guest keypair retries its
+      // active knock (e.g. initial approve packet dropped), idempotently re-send the cached signed approve.
       const existingApproved = this.approvedMap.get(msg.guestId);
       if (existingApproved) {
+        if (samePublicKey(existingApproved.guestPubJwk, msg.guestPubJwk)) {
+          const cached = this.lastApproveEnvelopes.get(msg.guestId);
+          if (cached && cached.requestId === msg.requestId) {
+            this.send(cached.envelope);
+          }
+        }
         return;
       }
 
@@ -922,13 +960,29 @@ export class AccessController {
     });
 
     const seq = ++this.hostSeq;
-    await this.signAndSendHostMessage({
+    const signedApprove = await this.signAndSendHostMessage({
       type: 'approve',
       seq,
       requestId: req.requestId,
       targetGuestId: req.guestId,
       wrapped,
     });
+
+    if (signedApprove && !this.destroyed) {
+      this.lastApproveEnvelopes.set(req.guestId, {
+        requestId: req.requestId,
+        envelope: signedApprove,
+      });
+      if (typeof setTimeout !== 'undefined') {
+        const timer = setTimeout(() => {
+          this.approveRetryTimers.delete(timer);
+          if (!this.destroyed && this.approvedMap.has(req.guestId)) {
+            this.send(signedApprove);
+          }
+        }, 600);
+        this.approveRetryTimers.add(timer);
+      }
+    }
 
     this.emitPending();
     this.emitApproved();
@@ -973,6 +1027,7 @@ export class AccessController {
     if (!this.approvedMap.has(guestId)) return false;
 
     this.approvedMap.delete(guestId);
+    this.lastApproveEnvelopes.delete(guestId);
     const seq = ++this.hostSeq;
     await this.signAndSendHostMessage({
       type: 'revoked',
@@ -1038,6 +1093,11 @@ export class AccessController {
     if (this.destroyed) return;
     this.destroyed = true;
     this.stopKnocking();
+    for (const timer of this.approveRetryTimers) {
+      clearTimeout(timer);
+    }
+    this.approveRetryTimers.clear();
+    this.lastApproveEnvelopes.clear();
     if (this.channel) {
       this.channel.close();
       this.channel = null;
@@ -1096,7 +1156,7 @@ export async function broadcastRoomClosedForSavedRoom(
 
   const topic = await deriveOpaqueTopic('ctrl', roomId, 'v1-ctrl');
   const senderId = (randomUint32() % 0x7ffffffe) + 1;
-  const mode = options?.syncMode ?? 'p2p';
+  const mode = options?.syncMode ?? 'mqtt';
   await new Promise<void>((resolve) => {
     let settled = false;
     let relay: RelayTransport | null = null;
@@ -1108,23 +1168,33 @@ export async function broadcastRoomClosedForSavedRoom(
       resolve();
     };
     const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
-    relay = createRelayTransport({
-      mode,
-      topic,
-      senderId,
-      onConnected: () => {
-        relay?.publish(encoded);
-        if (mode === 'mqtt') {
-          setTimeout(finish, 120);
-        }
-      },
-      onPeerConnected: () => {
-        relay?.publish(encoded);
-        setTimeout(finish, 120);
-      },
-      onMessage: () => {
-        // write-only one-shot broadcast
-      },
-    });
+    relay =
+      mode === 'mqtt'
+        ? new MqttRelayTransport({
+            topic,
+            senderId,
+            onConnected: () => {
+              relay?.publish(encoded);
+              setTimeout(finish, 120);
+            },
+            onMessage: () => {
+              // write-only one-shot broadcast
+            },
+          })
+        : createRelayTransport({
+            mode,
+            topic,
+            senderId,
+            onConnected: () => {
+              relay?.publish(encoded);
+            },
+            onPeerConnected: () => {
+              relay?.publish(encoded);
+              setTimeout(finish, 120);
+            },
+            onMessage: () => {
+              // write-only one-shot broadcast
+            },
+          });
   });
 }

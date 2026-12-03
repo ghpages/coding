@@ -12,6 +12,7 @@ import {
 import { ApprovalActions } from '@/components/ApprovalActions';
 import { CodeEditor } from '@/components/CodeEditor';
 import { ConsolePanel } from '@/components/ConsolePanel';
+import { GistPublishModal } from '@/components/GistPublishModal';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
 import { StatusBar } from '@/components/StatusBar';
 import { WaitingRoom } from '@/components/WaitingRoom';
@@ -47,6 +48,7 @@ export function App() {
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('output');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
+  const [gistModalOpen, setGistModalOpen] = useState(false);
 
   const statusTimerRef = useRef<number | null>(null);
   const showStatus = useCallback((msg: string) => {
@@ -241,12 +243,14 @@ export function App() {
           role={room.role}
           pendingCount={room.pendingRequests.length}
           isLockedOut={isLockedOut}
+          hasLinkedGist={Boolean(room.linkedGist)}
           activeRightTab={activeRightTab}
           onChangeLanguage={handleChangeLanguage}
           onRun={handleRun}
           onStop={runtime.handleStop}
           onCopyRoomLink={room.handleCopyRoomLink}
           onCopySnapshotLink={room.handleCopySnapshotLink}
+          onOpenGistModal={() => setGistModalOpen(true)}
           onNewRoom={room.handleNewRoom}
           onSwitchSession={room.handleSwitchSession}
           onDeleteSession={room.handleDeletePastSession}
@@ -598,6 +602,18 @@ export function App() {
           onToggleWrap={() =>
             setSettings((prev) => ({ ...prev, lineWrap: !prev.lineWrap }))
           }
+        />
+        <GistPublishModal
+          open={gistModalOpen}
+          onClose={() => setGistModalOpen(false)}
+          language={room.language}
+          currentCode={room.session?.getCode() ?? ''}
+          role={room.role}
+          linkedGist={room.linkedGist}
+          onLoadGistUrl={room.handleLoadGistUrl}
+          onSetLinkedGist={room.handleSetLinkedGist}
+          buildGistShareUrl={room.buildGistShareUrl}
+          onStatusMessage={showStatus}
         />
       </div>
     </TooltipProvider>

@@ -267,6 +267,8 @@ export interface CollabSessionOptions {
   onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
   onLanguageChange?: (lang: Language, isRemote: boolean) => void;
+  onLinkedGistChange?: (gist: { url: string; filename?: string; owner?: string } | null) => void;
+  onLinkAccessModeChange?: (mode: 'e2ee-link' | 'e2ee-view', isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 }
@@ -308,6 +310,13 @@ export class CollabSession {
   private readonly onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
   private readonly onLanguageChange?: (lang: Language, isRemote: boolean) => void;
+  private readonly onLinkedGistChange?: (
+    gist: { url: string; filename?: string; owner?: string } | null,
+  ) => void;
+  private readonly onLinkAccessModeChange?: (
+    mode: 'e2ee-link' | 'e2ee-view',
+    isRemote: boolean,
+  ) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 
@@ -317,11 +326,13 @@ export class CollabSession {
     this.roomKeyB64 = options.roomKeyB64 ?? null;
     this.requireEncryption = options.requireEncryption ?? true;
     this.networkEnabled = options.enableNetwork !== false;
-    this.syncMode = options.syncMode ?? 'p2p';
+    this.syncMode = options.syncMode ?? 'mqtt';
     this.onSyncStateChange = options.onSyncStateChange;
     this.onActiveTransportChange = options.onActiveTransportChange;
     this.onPeersChange = options.onPeersChange;
     this.onLanguageChange = options.onLanguageChange;
+    this.onLinkedGistChange = options.onLinkedGistChange;
+    this.onLinkAccessModeChange = options.onLinkAccessModeChange;
     this.onOutputChange = options.onOutputChange;
     this.onDrawingsChange = options.onDrawingsChange;
 
@@ -350,12 +361,28 @@ export class CollabSession {
       this.indexeddbReady = Promise.resolve();
     }
 
-    // Observe language metadata synced across peers
+    // Observe language & linked Gist metadata synced across peers
     const handleMetaChange = (event: Y.YMapEvent<string>) => {
-      const lang = this.yMeta.get('language');
-      if (isSupportedLanguage(lang)) {
-        const isRemote = event.transaction.origin === REMOTE_ORIGIN;
-        this.onLanguageChange?.(lang, isRemote);
+      if (event.keysChanged.has('language')) {
+        const lang = this.yMeta.get('language');
+        if (isSupportedLanguage(lang)) {
+          const isRemote = event.transaction.origin === REMOTE_ORIGIN;
+          this.onLanguageChange?.(lang, isRemote);
+        }
+      }
+      if (
+        event.keysChanged.has('gistUrl') ||
+        event.keysChanged.has('gistFilename') ||
+        event.keysChanged.has('gistOwner')
+      ) {
+        this.onLinkedGistChange?.(this.getLinkedGist());
+      }
+      if (event.keysChanged.has('linkAccessMode')) {
+        const mode = this.getLinkAccessMode();
+        if (mode) {
+          const isRemote = event.transaction.origin === REMOTE_ORIGIN;
+          this.onLinkAccessModeChange?.(mode, isRemote);
+        }
       }
     };
     this.yMeta.observe(handleMetaChange);
@@ -808,6 +835,46 @@ export class CollabSession {
     if (isSupportedLanguage(lang)) {
       return lang;
     }
+    return null;
+  }
+
+  setLinkedGist(gist: { url: string; filename?: string; owner?: string } | null): void {
+    this.doc.transact(() => {
+      if (!gist) {
+        this.yMeta.delete('gistUrl');
+        this.yMeta.delete('gistFilename');
+        this.yMeta.delete('gistOwner');
+      } else {
+        this.yMeta.set('gistUrl', gist.url);
+        if (gist.filename) this.yMeta.set('gistFilename', gist.filename);
+        else this.yMeta.delete('gistFilename');
+        if (gist.owner) this.yMeta.set('gistOwner', gist.owner);
+        else this.yMeta.delete('gistOwner');
+      }
+    }, LANG_TX_ORIGIN);
+  }
+
+  getLinkedGist(): { url: string; filename?: string; owner?: string } | null {
+    const url = this.yMeta.get('gistUrl');
+    if (!url) return null;
+    return {
+      url,
+      filename: this.yMeta.get('gistFilename') || undefined,
+      owner: this.yMeta.get('gistOwner') || undefined,
+    };
+  }
+
+  setLinkAccessMode(mode: 'e2ee-link' | 'e2ee-view'): void {
+    if (this.yMeta.get('linkAccessMode') !== mode) {
+      this.doc.transact(() => {
+        this.yMeta.set('linkAccessMode', mode);
+      }, LANG_TX_ORIGIN);
+    }
+  }
+
+  getLinkAccessMode(): 'e2ee-link' | 'e2ee-view' | null {
+    const raw = this.yMeta.get('linkAccessMode');
+    if (raw === 'e2ee-link' || raw === 'e2ee-view') return raw;
     return null;
   }
 

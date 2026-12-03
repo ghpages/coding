@@ -133,7 +133,9 @@ export function RoomSwitcher({
         <TooltipContent>
           {accessMode === 'approval'
             ? 'Copy signed invite link (requires host approval)'
-            : 'Copy encrypted E2EE room link (#k=...)'}
+            : accessMode === 'e2ee-view'
+              ? 'Copy view-only room link (anyone with link can view)'
+              : 'Copy editable room link (anyone with link can edit)'}
         </TooltipContent>
       </Tooltip>
 

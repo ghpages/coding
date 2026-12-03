@@ -68,12 +68,22 @@ export function parseManualP2pFromHash(hash: string): string | null {
 
 export function parseAccessModeFromSearch(search: string): AccessMode {
   const params = new URLSearchParams(search);
-  return params.get('access') === 'approval' ? 'approval' : 'e2ee-link';
+  const raw = params.get('access');
+  if (raw === 'approval') return 'approval';
+  if (raw === 'view') return 'e2ee-view';
+  return 'e2ee-link';
 }
 
 export function parseSyncModeFromSearch(search: string): SyncTransportMode {
   const params = new URLSearchParams(search);
-  return params.get('sync') === 'mqtt' ? 'mqtt' : 'p2p';
+  return params.get('sync') === 'p2p' ? 'p2p' : 'mqtt';
+}
+
+export function parseGistUrlFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get('gist-url') ?? params.get('gist');
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : null;
 }
 
 export function buildSnapshotUrl(baseHref: string, lang: Language, code: string): string {
@@ -81,6 +91,8 @@ export function buildSnapshotUrl(baseHref: string, lang: Language, code: string)
   url.searchParams.delete('room');
   url.searchParams.delete('access');
   url.searchParams.delete('sync');
+  url.searchParams.delete('gist-url');
+  url.searchParams.delete('gist');
   url.hash = `${SNAPSHOT_HASH_PREFIX}${encodeSnapshot(lang, code)}`;
   return url.toString();
 }
@@ -90,6 +102,7 @@ export interface BuildRoomUrlOptions {
   hostFingerprint?: string | null;
   accessMode?: AccessMode;
   syncMode?: SyncTransportMode;
+  gistUrl?: string | null;
 }
 
 export function buildRoomUrl(
@@ -100,15 +113,27 @@ export function buildRoomUrl(
   const url = new URL(baseHref);
   url.searchParams.set('room', roomId);
 
-  if (options?.syncMode === 'mqtt') {
-    url.searchParams.set('sync', 'mqtt');
+  if (options?.syncMode === 'p2p') {
+    url.searchParams.set('sync', 'p2p');
   } else {
     url.searchParams.delete('sync');
+  }
+
+  if (options?.gistUrl !== undefined) {
+    url.searchParams.delete('gist');
+    if (options.gistUrl) {
+      url.searchParams.set('gist-url', options.gistUrl);
+    } else {
+      url.searchParams.delete('gist-url');
+    }
   }
 
   if (options?.accessMode === 'approval') {
     url.searchParams.set('access', 'approval');
     url.hash = options?.hostFingerprint ? `${HOST_HASH_PREFIX}${options.hostFingerprint}` : '';
+  } else if (options?.accessMode === 'e2ee-view') {
+    url.searchParams.set('access', 'view');
+    url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';
   } else {
     url.searchParams.delete('access');
     url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';

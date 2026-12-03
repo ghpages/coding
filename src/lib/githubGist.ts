@@ -1,7 +1,10 @@
+import type { Language } from '@/types';
+
 /**
- * GitHub Gist URL parser & public API client (`https://api.github.com/gists/<id>`).
- * Uses native CORS `*` JSON responses so Gists render cleanly inside static SPAs
- * without legacy `document.write` embed scripts.
+ * GitHub Gist URL parser, public/authenticated REST API client (`https://api.github.com/gists`),
+ * and zero-backend GitHub auth helpers:
+ *   - Scheme A: GitHub OAuth Device Flow (client_id + stateless CORS proxy worker, no client_secret)
+ *   - Scheme B: Fine-grained / Gist-only Personal Access Token (direct browser -> api.github.com, zero proxy)
  */
 
 export interface ParsedGistUrl {
@@ -24,12 +27,57 @@ export interface GitHubGistData {
   description: string;
   ownerLogin: string;
   updatedAt: string;
+  isPublic?: boolean;
   files: GistFileData[];
 }
 
+export interface GitHubUserProfile {
+  login: string;
+  name?: string;
+  avatarUrl?: string;
+}
+
+export interface StoredGitHubAuth {
+  token: string;
+  login: string;
+  avatarUrl?: string;
+  method: 'device-flow' | 'pat';
+}
+
+export interface GitHubDeviceFlowConfig {
+  clientId: string;
+  proxyUrl: string;
+}
+
+export interface GitHubDeviceCodeResponse {
+  deviceCode: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+  interval: number;
+}
+
+export type GitHubDevicePollResult =
+  | { status: 'ok'; accessToken: string }
+  | { status: 'pending' }
+  | { status: 'slow_down'; interval: number }
+  | { status: 'expired' | 'denied' | 'error'; message: string };
+
 const GIST_ID_RE = /^(?:[a-f0-9]{8,40}|\d{1,12})$/i;
 const OWNER_RE = /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})$/;
+const GITHUB_AUTH_STORAGE_KEY = 'coding-pages:github-auth';
+const GITHUB_DEVICE_CONFIG_KEY = 'coding-pages:github-device-config';
+
+export const FINE_GRAINED_PAT_URL =
+  'https://github.com/settings/personal-access-tokens/new?name=coding-pages&description=Publish+and+update+Gists+from+coding-pages&gist=write';
+export const CLASSIC_GIST_PAT_URL =
+  'https://github.com/settings/tokens/new?description=coding-pages+(gist+only)&scopes=gist';
+
 const gistCache = new Map<string, GitHubGistData>();
+
+function normalizeProxyBase(raw: string): string {
+  return raw.trim().replace(/\/+$/, '');
+}
 
 /**
  * Parses a GitHub Gist URL such as:
@@ -80,52 +128,89 @@ export function parseGistUrl(raw: string): ParsedGistUrl | null {
   return null;
 }
 
-export async function fetchGitHubGist(
-  gistId: string,
-  signal?: AbortSignal,
-): Promise<GitHubGistData> {
-  if (!GIST_ID_RE.test(gistId)) {
-    throw new Error('Invalid GitHub Gist ID.');
+/**
+ * Accepts either a full `https://gist.github.com/...` URL or a bare Gist ID (for `?gist=<id>`).
+ */
+export function parseGistInput(raw: string): ParsedGistUrl | null {
+  const fromUrl = parseGistUrl(raw);
+  if (fromUrl) return fromUrl;
+  const trimmed = raw.trim();
+  if (GIST_ID_RE.test(trimmed)) {
+    return {
+      gistId: trimmed,
+      canonicalUrl: `https://gist.github.com/${trimmed}`,
+    };
   }
+  return null;
+}
 
-  const cached = gistCache.get(gistId);
-  if (cached) return cached;
+/**
+ * Maps a Gist filename / GitHub API language to the closest `coding-pages` editor language.
+ */
+export function inferLanguageFromGistFile(
+  filename: string,
+  apiLanguage?: string | null,
+): Language {
+  const lowerFile = filename.trim().toLowerCase();
+  const lowerLang = (apiLanguage ?? '').trim().toLowerCase();
 
-  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
-    headers: {
-      Accept: 'application/vnd.github+json',
-    },
-    signal,
-  });
-
-  if (!res.ok) {
-    if (res.status === 404) {
-      throw new Error('Gist not found (or private).');
-    }
-    if (res.status === 403) {
-      throw new Error('GitHub API rate limit reached. Open the Gist directly on GitHub.');
-    }
-    throw new Error(`Failed to load Gist (HTTP ${res.status}).`);
+  if (
+    lowerFile.endsWith('.md') ||
+    lowerFile.endsWith('.markdown') ||
+    lowerFile.endsWith('.mdx') ||
+    lowerLang === 'markdown'
+  ) {
+    return 'markdown';
   }
+  if (lowerFile.endsWith('.kt') || lowerFile.endsWith('.kts') || lowerLang === 'kotlin') {
+    return 'kotlin';
+  }
+  if (lowerFile.endsWith('.dart') || lowerLang === 'dart') {
+    return 'dart';
+  }
+  if (lowerFile.endsWith('.py') || lowerLang === 'python') {
+    return 'python';
+  }
+  if (
+    lowerFile.endsWith('.ts') ||
+    lowerFile.endsWith('.tsx') ||
+    lowerFile.endsWith('.mts') ||
+    lowerLang === 'typescript'
+  ) {
+    return 'typescript';
+  }
+  if (
+    lowerFile.endsWith('.js') ||
+    lowerFile.endsWith('.jsx') ||
+    lowerFile.endsWith('.mjs') ||
+    lowerFile.endsWith('.cjs') ||
+    lowerLang === 'javascript'
+  ) {
+    return 'javascript';
+  }
+  return 'markdown';
+}
 
-  const raw = (await res.json()) as {
-    id?: string;
-    html_url?: string;
-    description?: string | null;
-    updated_at?: string;
-    owner?: { login?: string } | null;
-    files?: Record<
-      string,
-      {
-        filename?: string;
-        language?: string | null;
-        content?: string;
-        size?: number;
-        raw_url?: string;
-      }
-    >;
-  };
+interface RawGistApiResponse {
+  id?: string;
+  html_url?: string;
+  description?: string | null;
+  updated_at?: string;
+  public?: boolean;
+  owner?: { login?: string } | null;
+  files?: Record<
+    string,
+    {
+      filename?: string;
+      language?: string | null;
+      content?: string;
+      size?: number;
+      raw_url?: string;
+    }
+  >;
+}
 
+function normalizeGistApiResponse(raw: RawGistApiResponse, fallbackId: string): GitHubGistData {
   const files: GistFileData[] = Object.values(raw.files ?? {})
     .filter((f): f is NonNullable<typeof f> => Boolean(f && typeof f.filename === 'string'))
     .map((f) => ({
@@ -136,17 +221,375 @@ export async function fetchGitHubGist(
       rawUrl: typeof f.raw_url === 'string' ? f.raw_url : undefined,
     }));
 
-  const data: GitHubGistData = {
-    id: raw.id || gistId,
-    htmlUrl: raw.html_url || `https://gist.github.com/${gistId}`,
+  return {
+    id: raw.id || fallbackId,
+    htmlUrl: raw.html_url || `https://gist.github.com/${fallbackId}`,
     description: (raw.description || '').trim(),
     ownerLogin: raw.owner?.login || 'gist',
     updatedAt: raw.updated_at || '',
+    isPublic: typeof raw.public === 'boolean' ? raw.public : undefined,
     files,
   };
+}
 
+export async function fetchGitHubGist(
+  gistId: string,
+  signal?: AbortSignal,
+  options?: { token?: string | null; bypassCache?: boolean },
+): Promise<GitHubGistData> {
+  if (!GIST_ID_RE.test(gistId)) {
+    throw new Error('Invalid GitHub Gist ID.');
+  }
+
+  if (!options?.bypassCache) {
+    const cached = gistCache.get(gistId);
+    if (cached) return cached;
+  }
+
+  const headers: Record<string, string> = {
+    Accept: 'application/vnd.github+json',
+  };
+  if (options?.token) {
+    headers.Authorization = `Bearer ${options.token}`;
+  }
+
+  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    headers,
+    signal,
+  });
+
+  if (!res.ok) {
+    if (res.status === 404) {
+      throw new Error('Gist not found (or private).');
+    }
+    if (res.status === 401) {
+      throw new Error('GitHub token is invalid or expired.');
+    }
+    if (res.status === 403) {
+      throw new Error('GitHub API rate limit reached. Sign in with GitHub or open the Gist directly.');
+    }
+    throw new Error(`Failed to load Gist (HTTP ${res.status}).`);
+  }
+
+  const raw = (await res.json()) as RawGistApiResponse;
+  const data = normalizeGistApiResponse(raw, gistId);
   gistCache.set(gistId, data);
   return data;
+}
+
+export async function verifyGitHubToken(
+  token: string,
+  signal?: AbortSignal,
+): Promise<GitHubUserProfile> {
+  const clean = token.trim();
+  if (!clean) {
+    throw new Error('Please paste a GitHub token.');
+  }
+  const res = await fetch('https://api.github.com/user', {
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${clean}`,
+    },
+    signal,
+  });
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('Invalid or expired GitHub token.');
+    }
+    throw new Error(`GitHub authentication failed (HTTP ${res.status}).`);
+  }
+  const data = (await res.json()) as {
+    login?: string;
+    name?: string | null;
+    avatar_url?: string | null;
+  };
+  if (!data.login) {
+    throw new Error('Unexpected GitHub /user response.');
+  }
+  return {
+    login: data.login,
+    name: data.name ?? undefined,
+    avatarUrl: data.avatar_url ?? undefined,
+  };
+}
+
+export async function createGitHubGist(
+  token: string,
+  params: {
+    filename: string;
+    content: string;
+    description?: string;
+    isPublic?: boolean;
+  },
+): Promise<GitHubGistData> {
+  const filename = params.filename.trim() || 'README.md';
+  const content = params.content.length > 0 ? params.content : ' ';
+  const res = await fetch('https://api.github.com/gists', {
+    method: 'POST',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token.trim()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      description: params.description?.trim() ?? '',
+      public: Boolean(params.isPublic),
+      files: {
+        [filename]: { content },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('GitHub token expired or unauthorized. Please sign in again.');
+    }
+    if (res.status === 403 || res.status === 404) {
+      throw new Error('Token lacks Gist write permission (`gist` scope / Gists: Read & write).');
+    }
+    throw new Error(`Failed to publish Gist (HTTP ${res.status}).`);
+  }
+
+  const raw = (await res.json()) as RawGistApiResponse;
+  const data = normalizeGistApiResponse(raw, raw.id || '');
+  if (data.id) {
+    gistCache.set(data.id, data);
+  }
+  return data;
+}
+
+export async function updateGitHubGist(
+  token: string,
+  gistId: string,
+  params: {
+    filename: string;
+    content: string;
+    description?: string;
+  },
+): Promise<GitHubGistData> {
+  if (!GIST_ID_RE.test(gistId)) {
+    throw new Error('Invalid GitHub Gist ID.');
+  }
+  const filename = params.filename.trim() || 'README.md';
+  const content = params.content.length > 0 ? params.content : ' ';
+  const res = await fetch(`https://api.github.com/gists/${encodeURIComponent(gistId)}`, {
+    method: 'PATCH',
+    headers: {
+      Accept: 'application/vnd.github+json',
+      Authorization: `Bearer ${token.trim()}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify({
+      ...(params.description !== undefined ? { description: params.description.trim() } : {}),
+      files: {
+        [filename]: { content },
+      },
+    }),
+  });
+
+  if (!res.ok) {
+    if (res.status === 401) {
+      throw new Error('GitHub token expired or unauthorized. Please sign in again.');
+    }
+    if (res.status === 403 || res.status === 404) {
+      throw new Error('Cannot update this Gist (you may not own it, or token lacks Gist write permission).');
+    }
+    throw new Error(`Failed to update Gist (HTTP ${res.status}).`);
+  }
+
+  const raw = (await res.json()) as RawGistApiResponse;
+  const data = normalizeGistApiResponse(raw, gistId);
+  gistCache.set(gistId, data);
+  return data;
+}
+
+// --- Scheme A: GitHub OAuth Device Flow (no client_secret, via stateless CORS proxy) ---
+
+export async function requestGitHubDeviceCode(params: {
+  proxyUrl: string;
+  clientId: string;
+  scope?: string;
+  signal?: AbortSignal;
+}): Promise<GitHubDeviceCodeResponse> {
+  const base = normalizeProxyBase(params.proxyUrl);
+  const clientId = params.clientId.trim();
+  if (!base || !clientId) {
+    throw new Error('Device Flow requires both a GitHub OAuth Client ID and a CORS proxy URL.');
+  }
+
+  const body = new URLSearchParams({
+    client_id: clientId,
+    scope: params.scope ?? 'gist',
+  });
+
+  const res = await fetch(`${base}/login/device/code`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+    signal: params.signal,
+  });
+
+  if (!res.ok) {
+    throw new Error(`Device Flow init failed (HTTP ${res.status}). Check your CORS proxy & Client ID.`);
+  }
+
+  const json = (await res.json()) as {
+    device_code?: string;
+    user_code?: string;
+    verification_uri?: string;
+    expires_in?: number;
+    interval?: number;
+    error_description?: string;
+    error?: string;
+  };
+
+  if (json.error || !json.device_code || !json.user_code) {
+    throw new Error(json.error_description || json.error || 'GitHub did not return a device code.');
+  }
+
+  return {
+    deviceCode: json.device_code,
+    userCode: json.user_code,
+    verificationUri: json.verification_uri || 'https://github.com/login/device',
+    expiresIn: typeof json.expires_in === 'number' ? json.expires_in : 900,
+    interval: typeof json.interval === 'number' ? Math.max(5, json.interval) : 5,
+  };
+}
+
+export async function pollGitHubDeviceToken(params: {
+  proxyUrl: string;
+  clientId: string;
+  deviceCode: string;
+  signal?: AbortSignal;
+}): Promise<GitHubDevicePollResult> {
+  const base = normalizeProxyBase(params.proxyUrl);
+  const body = new URLSearchParams({
+    client_id: params.clientId.trim(),
+    device_code: params.deviceCode,
+    grant_type: 'urn:ietf:params:oauth:grant-type:device_code',
+  });
+
+  const res = await fetch(`${base}/login/oauth/access_token`, {
+    method: 'POST',
+    headers: {
+      Accept: 'application/json',
+      'Content-Type': 'application/x-www-form-urlencoded',
+    },
+    body: body.toString(),
+    signal: params.signal,
+  });
+
+  if (!res.ok) {
+    return { status: 'error', message: `Polling failed (HTTP ${res.status}).` };
+  }
+
+  const json = (await res.json()) as {
+    access_token?: string;
+    error?: string;
+    error_description?: string;
+    interval?: number;
+  };
+
+  if (json.access_token) {
+    return { status: 'ok', accessToken: json.access_token };
+  }
+  if (json.error === 'authorization_pending') {
+    return { status: 'pending' };
+  }
+  if (json.error === 'slow_down') {
+    return { status: 'slow_down', interval: typeof json.interval === 'number' ? json.interval : 10 };
+  }
+  if (json.error === 'expired_token') {
+    return { status: 'expired', message: 'Device code expired. Please start again.' };
+  }
+  if (json.error === 'access_denied') {
+    return { status: 'denied', message: 'Authorization was cancelled on GitHub.' };
+  }
+  return {
+    status: 'error',
+    message: json.error_description || json.error || 'Unknown Device Flow error.',
+  };
+}
+
+// --- Client-side localStorage persistence ---
+
+export function loadGitHubAuth(): StoredGitHubAuth | null {
+  try {
+    const raw = localStorage.getItem(GITHUB_AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<StoredGitHubAuth>;
+    if (typeof parsed.token === 'string' && parsed.token && typeof parsed.login === 'string') {
+      return {
+        token: parsed.token,
+        login: parsed.login,
+        avatarUrl: typeof parsed.avatarUrl === 'string' ? parsed.avatarUrl : undefined,
+        method: parsed.method === 'device-flow' ? 'device-flow' : 'pat',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return null;
+}
+
+export function saveGitHubAuth(auth: StoredGitHubAuth): void {
+  try {
+    localStorage.setItem(GITHUB_AUTH_STORAGE_KEY, JSON.stringify(auth));
+  } catch {
+    // ignore
+  }
+}
+
+export function clearGitHubAuth(): void {
+  try {
+    localStorage.removeItem(GITHUB_AUTH_STORAGE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+export function loadDeviceFlowConfig(): GitHubDeviceFlowConfig {
+  const envClientId =
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_DEVICE_CLIENT_ID ??
+    '';
+  const envProxyUrl =
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_GITHUB_DEVICE_PROXY_URL ??
+    '';
+
+  try {
+    const raw = localStorage.getItem(GITHUB_DEVICE_CONFIG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<GitHubDeviceFlowConfig>;
+      return {
+        clientId: (parsed.clientId ?? envClientId).trim(),
+        proxyUrl: (parsed.proxyUrl ?? envProxyUrl).trim(),
+      };
+    }
+  } catch {
+    // ignore
+  }
+
+  return {
+    clientId: envClientId.trim(),
+    proxyUrl: envProxyUrl.trim(),
+  };
+}
+
+export function saveDeviceFlowConfig(config: GitHubDeviceFlowConfig): void {
+  try {
+    localStorage.setItem(
+      GITHUB_DEVICE_CONFIG_KEY,
+      JSON.stringify({
+        clientId: config.clientId.trim(),
+        proxyUrl: config.proxyUrl.trim(),
+      }),
+    );
+  } catch {
+    // ignore
+  }
 }
 
 export function clearGistCache(): void {

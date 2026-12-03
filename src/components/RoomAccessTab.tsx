@@ -198,7 +198,7 @@ export function RoomAccessTab({
                 Who can join this room
               </p>
               <div
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                className="grid grid-cols-1 sm:grid-cols-3 gap-2"
                 role="radiogroup"
                 aria-label="Room access mode"
               >
@@ -213,13 +213,33 @@ export function RoomAccessTab({
                       : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
                     <Lock className="h-3.5 w-3.5 text-[var(--attention-fg)]" aria-hidden="true" />
                     <span>Host Approval</span>
                   </span>
-                  <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                    Signed waiting room (<code className="font-mono">#h=...</code>). Guests receive
-                    the key only after you approve.
+                  <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                    Waiting room (<code className="font-mono">#h=...</code>). Approve each guest.
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={accessMode === 'e2ee-view'}
+                  onClick={() => onChangeAccessMode('e2ee-view')}
+                  className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                    accessMode === 'e2ee-view'
+                      ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                      : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                  }`}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
+                    <Eye className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                    <span>Anyone · View</span>
+                  </span>
+                  <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                    Anyone with the <code className="font-mono">#k=...</code> link can view live
+                    (read-only).
                   </span>
                 </button>
 
@@ -234,12 +254,12 @@ export function RoomAccessTab({
                       : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
                   }`}
                 >
-                  <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <span className="inline-flex items-center gap-1.5 text-[12px] font-semibold text-[var(--fg-default)]">
                     <KeyRound className="h-3.5 w-3.5 text-[var(--accent-fg)]" aria-hidden="true" />
-                    <span>E2EE Link</span>
+                    <span>Anyone · Edit</span>
                   </span>
-                  <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                    Anyone with the full <code className="font-mono">#k=...</code> link can edit.
+                  <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
+                    Anyone with the <code className="font-mono">#k=...</code> link can edit.
                   </span>
                 </button>
               </div>
@@ -251,7 +271,7 @@ export function RoomAccessTab({
             </p>
           )}
 
-          {/* Sync Transport Mode (Default: P2P WebRTC with automatic MQTT fallback) */}
+          {/* Sync Transport Mode (Default: MQTT Signaling -> WebRTC P2P with MQTT E2EE fallback) */}
           <div className="space-y-2 pt-2 border-t border-[var(--border-muted)]">
             <div className="flex items-center justify-between gap-2">
               <p className="text-[12px] font-medium text-[var(--fg-muted)] m-0">
@@ -261,7 +281,7 @@ export function RoomAccessTab({
                 variant={
                   syncMode === 'p2p' && activeSyncTransport === 'mqtt'
                     ? 'attention'
-                    : syncMode === 'p2p'
+                    : activeSyncTransport === 'p2p' || activeSyncTransport === 'p2p+mqtt'
                       ? 'done'
                       : 'default'
                 }
@@ -288,27 +308,6 @@ export function RoomAccessTab({
               <button
                 type="button"
                 role="radio"
-                aria-checked={syncMode === 'p2p'}
-                onClick={() => onChangeSyncMode('p2p')}
-                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                  syncMode === 'p2p'
-                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
-                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
-                }`}
-              >
-                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
-                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
-                  <span>P2P WebRTC</span>
-                </span>
-                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Default. Trystero (Nostr) WebRTC mesh; auto-falls back to MQTT signaling → P2P /
-                  relay if blocked.
-                </span>
-              </button>
-
-              <button
-                type="button"
-                role="radio"
                 aria-checked={syncMode === 'mqtt'}
                 onClick={() => onChangeSyncMode('mqtt')}
                 className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
@@ -322,8 +321,29 @@ export function RoomAccessTab({
                   <span>MQTT → P2P</span>
                 </span>
                 <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
-                  Exchanges Offer/Answer via MQTT then upgrades to direct WebRTC P2P (auto MQTT data
-                  fallback).
+                  Default. Reliable MQTT signaling for Host Approval &amp; room join, then upgrades
+                  to direct WebRTC P2P (auto MQTT E2EE fallback).
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="radio"
+                aria-checked={syncMode === 'p2p'}
+                onClick={() => onChangeSyncMode('p2p')}
+                className={`flex flex-col items-start gap-1 rounded-[6px] border p-2.5 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                  syncMode === 'p2p'
+                    ? 'border-[var(--accent-emphasis)] bg-[var(--accent-subtle)]'
+                    : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] hover:border-[var(--fg-subtle)]'
+                }`}
+              >
+                <span className="inline-flex items-center gap-1.5 text-[12.5px] font-semibold text-[var(--fg-default)]">
+                  <Network className="h-3.5 w-3.5 text-[var(--done-fg)]" aria-hidden="true" />
+                  <span>P2P WebRTC (Nostr)</span>
+                </span>
+                <span className="text-[11.5px] text-[var(--fg-muted)] leading-snug">
+                  Decentralized Trystero (Nostr) WebRTC mesh; auto-falls back to MQTT signaling →
+                  P2P / relay if blocked.
                 </span>
               </button>
             </div>
@@ -801,7 +821,9 @@ export function RoomAccessTab({
               <span>
                 {accessMode === 'approval'
                   ? `Copy Signed Invite (?room=${roomId})`
-                  : `Copy E2EE Room (?room=${roomId})`}
+                  : accessMode === 'e2ee-view'
+                    ? `Copy View-Only Link (?room=${roomId})`
+                    : `Copy Editable Link (?room=${roomId})`}
               </span>
             </Button>
             <Button variant="default" size="sm" onClick={() => void onCopySnapshotLink()}>
