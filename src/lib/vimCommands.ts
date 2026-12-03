@@ -11,6 +11,7 @@ export interface VimCommandHandlers {
   onOpenHelp: () => void;
   onUpdateSettings: (updater: (prev: EditorSettings) => EditorSettings) => void;
   onStatusMessage: (message: string) => void;
+  onToggleMarkdownMode?: (mode: 'doc' | 'source') => void;
 }
 
 export function parseLanguageAlias(input: string): Language | null {
@@ -224,8 +225,16 @@ export function registerVimCommands(handlers: VimCommandHandlers): () => void {
         activeHandlers?.onChangeLanguage(parsed);
         activeHandlers?.onStatusMessage(`Switched runtime to ${parsed}`);
       } else {
-        activeHandlers?.onStatusMessage('Usage: :lang js | ts | py | kt | dart');
+        activeHandlers?.onStatusMessage('Usage: :lang js | ts | py | kt | dart | md');
       }
+    });
+
+    Vim.defineEx('doc', 'doc', () => {
+      activeHandlers?.onToggleMarkdownMode?.('doc');
+    });
+
+    Vim.defineEx('source', 'so', () => {
+      activeHandlers?.onToggleMarkdownMode?.('source');
     });
 
     Vim.defineEx('share', 'share', () => {
@@ -267,4 +276,110 @@ export function registerVimCommands(handlers: VimCommandHandlers): () => void {
       activeHandlers = null;
     }
   };
+}
+
+export interface MarkdownExCommandHandlers extends VimCommandHandlers {
+  onUndo?: () => void;
+  onRedo?: () => void;
+  onJumpToLine?: (lineNumber: number) => void;
+}
+
+/**
+ * Executes a Vim Ex command line (without the leading `:`) for editors that
+ * implement their own Ex command bar (e.g., Markdown WYSIWYG Doc mode).
+ */
+export function executeExCommandLine(
+  rawInput: string,
+  handlers: MarkdownExCommandHandlers,
+): boolean {
+  const trimmed = rawInput.trim();
+  if (!trimmed) return false;
+
+  // Numeric line jump: `:12`
+  if (/^\d+$/.test(trimmed)) {
+    const lineNum = Number.parseInt(trimmed, 10);
+    handlers.onJumpToLine?.(lineNum);
+    handlers.onStatusMessage(`Line ${lineNum}`);
+    return true;
+  }
+
+  const parts = trimmed.split(/\s+/);
+  const cmd = parts[0].toLowerCase();
+  const args = parts.slice(1);
+
+  switch (cmd) {
+    case 'w':
+    case 'write':
+    case 'wq':
+    case 'run':
+      handlers.onStatusMessage(`:${cmd} — Updating Markdown stats...`);
+      handlers.onRun();
+      return true;
+    case 'cl':
+    case 'clear':
+      handlers.onClear();
+      handlers.onStatusMessage(':clear — Console cleared');
+      return true;
+    case 'u':
+    case 'undo':
+      handlers.onUndo?.();
+      return true;
+    case 'red':
+    case 'redo':
+      handlers.onRedo?.();
+      return true;
+    case 'src':
+    case 'source':
+    case 'raw':
+      handlers.onToggleMarkdownMode?.('source');
+      handlers.onStatusMessage('Switched to raw Markdown source');
+      return true;
+    case 'doc':
+    case 'preview':
+      handlers.onToggleMarkdownMode?.('doc');
+      handlers.onStatusMessage('Switched to Markdown Doc preview');
+      return true;
+    case 'lang': {
+      const parsed = parseLanguageAlias(args[0] ?? '');
+      if (parsed) {
+        handlers.onChangeLanguage(parsed);
+        handlers.onStatusMessage(`Switched runtime to ${parsed}`);
+      } else {
+        handlers.onStatusMessage('Usage: :lang js | ts | py | kt | dart | md');
+      }
+      return true;
+    }
+    case 'share':
+      handlers.onShareSnapshot();
+      return true;
+    case 'h':
+    case 'help':
+      handlers.onOpenHelp();
+      return true;
+    case 'se':
+    case 'set': {
+      if (args.length === 0) {
+        handlers.onUpdateSettings((prev) => {
+          const res = applySetDirective('', prev);
+          handlers.onStatusMessage(res.message);
+          return prev;
+        });
+        return true;
+      }
+      for (const arg of args) {
+        handlers.onUpdateSettings((prev) => {
+          const res = applySetDirective(arg, prev);
+          handlers.onStatusMessage(res.message);
+          if (res.language) {
+            queueMicrotask(() => handlers.onChangeLanguage(res.language!));
+          }
+          return res.patch ? { ...prev, ...res.patch } : prev;
+        });
+      }
+      return true;
+    }
+    default:
+      handlers.onStatusMessage(`Not an editor command: :${trimmed}`);
+      return false;
+  }
 }

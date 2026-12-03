@@ -37,6 +37,7 @@ export const MSG_QUERY_AWARENESS = 2;
 
 const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
+const LANG_TX_ORIGIN = 'collab-lang';
 const DRAWING_RETRY_DELAY_MS = 350;
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
@@ -385,10 +386,14 @@ export class CollabSession {
       if (origin === REMOTE_ORIGIN || this.destroyed) return;
       const msg = encodeDocUpdateMessage(update);
       this.broadcast(msg);
-      // Drawing commits occur right after a stream of live awareness frames, which can
-      // momentarily trip public MQTT QoS-0 rate limits. Re-broadcast the idempotent Yjs
-      // update once after 350ms (fresh AES-GCM IV) so peers never lose a finished stroke.
-      if (origin === DRAWING_TX_ORIGIN && this.networkEnabled && typeof setTimeout !== 'undefined') {
+      // Drawing & language commits can momentarily trip public MQTT QoS-0 rate limits.
+      // Re-broadcast the idempotent Yjs update once after 350ms (fresh AES-GCM IV) so peers
+      // never lose a finished stroke or language switch.
+      if (
+        (origin === DRAWING_TX_ORIGIN || origin === LANG_TX_ORIGIN) &&
+        this.networkEnabled &&
+        typeof setTimeout !== 'undefined'
+      ) {
         const timer = setTimeout(() => {
           this.retryUpdateTimers.delete(timer);
           if (!this.destroyed && this.canTransmit()) {
@@ -794,7 +799,7 @@ export class CollabSession {
     if (this.yMeta.get('language') !== lang) {
       this.doc.transact(() => {
         this.yMeta.set('language', lang);
-      });
+      }, LANG_TX_ORIGIN);
     }
   }
 
@@ -822,7 +827,7 @@ export class CollabSession {
       this.yText.delete(0, this.yText.length);
       this.yText.insert(0, code);
       this.yMeta.set('language', lang);
-    });
+    }, LANG_TX_ORIGIN);
   }
 
   getCode(): string {

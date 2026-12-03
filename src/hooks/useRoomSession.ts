@@ -412,11 +412,21 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       },
       onLanguageChange: (nextLang, isRemote) => {
         if (!active) return;
+        const prevLang = languageRef.current;
         setLanguage(nextLang);
         if (isRemote && LANGUAGE_META[nextLang].locality === 'external') {
           setRemoteExternalLangFlag(true);
         } else if (!isRemote) {
           setRemoteExternalLangFlag(false);
+        }
+        if (isRemote && prevLang !== nextLang) {
+          if (gateStateRef.current === 'granted') {
+            void persistCurrentSessionMeta({
+              code: sessionRef.current?.getCode() ?? '',
+              lang: nextLang,
+            });
+          }
+          showStatus(`Runtime synced: ${LANGUAGE_META[nextLang].label}`);
         }
       },
       onOutputChange: (snapshot) => {

@@ -574,11 +574,125 @@
   line-height: 1.6;
 }
 
+.markdown-prose .markdown-code-block pre,
+.markdown-prose [data-gist-id] pre {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
 .markdown-prose pre code {
   border: 0;
   background: transparent;
   padding: 0;
   font-size: inherit;
+}
+
+/* GitHub Primer Light & Dark Syntax Highlighting (highlight.js / lowlight) */
+:root {
+  --hljs-comment: #57606a;
+  --hljs-keyword: #cf222e;
+  --hljs-entity: #8250df;
+  --hljs-constant: #0550ae;
+  --hljs-string: #0a3069;
+  --hljs-variable: #953800;
+  --hljs-tag: #116329;
+  --hljs-added-fg: #116329;
+  --hljs-added-bg: #dafbe1;
+  --hljs-deleted-fg: #82071e;
+  --hljs-deleted-bg: #ffebe9;
+}
+
+.dark {
+  --hljs-comment: #8b949e;
+  --hljs-keyword: #ff7b72;
+  --hljs-entity: #d2a8ff;
+  --hljs-constant: #79c0ff;
+  --hljs-string: #a5d6ff;
+  --hljs-variable: #ffa657;
+  --hljs-tag: #7ee787;
+  --hljs-added-fg: #aff5b4;
+  --hljs-added-bg: #033a16;
+  --hljs-deleted-fg: #ffdcd7;
+  --hljs-deleted-bg: #67060c;
+}
+
+.hljs-comment,
+.hljs-quote,
+.hljs-code {
+  color: var(--hljs-comment);
+  font-style: italic;
+}
+
+.hljs-doctag,
+.hljs-keyword,
+.hljs-meta .hljs-keyword,
+.hljs-template-tag,
+.hljs-template-variable,
+.hljs-type,
+.hljs-variable.language_ {
+  color: var(--hljs-keyword);
+}
+
+.hljs-title,
+.hljs-title.class_,
+.hljs-title.class_.inherited__,
+.hljs-title.function_ {
+  color: var(--hljs-entity);
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-literal,
+.hljs-meta,
+.hljs-number,
+.hljs-operator,
+.hljs-selector-attr,
+.hljs-selector-class,
+.hljs-selector-id,
+.hljs-variable {
+  color: var(--hljs-constant);
+}
+
+.hljs-meta .hljs-string,
+.hljs-regexp,
+.hljs-string {
+  color: var(--hljs-string);
+}
+
+.hljs-built_in,
+.hljs-symbol {
+  color: var(--hljs-variable);
+}
+
+.hljs-name,
+.hljs-selector-tag,
+.hljs-selector-pseudo {
+  color: var(--hljs-tag);
+}
+
+.hljs-section {
+  color: var(--hljs-constant);
+  font-weight: 600;
+}
+
+.hljs-emphasis {
+  font-style: italic;
+}
+
+.hljs-strong {
+  font-weight: 600;
+}
+
+.hljs-addition {
+  color: var(--hljs-added-fg);
+  background-color: var(--hljs-added-bg);
+}
+
+.hljs-deletion {
+  color: var(--hljs-deleted-fg);
+  background-color: var(--hljs-deleted-bg);
 }
 
 .markdown-prose hr {
@@ -620,4 +734,41 @@
   white-space: nowrap;
   user-select: none;
   pointer-events: none;
+}
+
+/* ProseMirror / Tiptap Vim Normal-Mode Block Caret */
+[data-vim-mode="NORMAL"] .markdown-prose {
+  caret-color: transparent;
+}
+
+[data-vim-mode="VISUAL"] .markdown-prose,
+[data-vim-mode="V-LINE"] .markdown-prose {
+  caret-color: transparent;
+}
+
+.markdown-prose:focus .pm-vim-cursor,
+.markdown-prose:focus-within .pm-vim-cursor {
+  background-color: var(--accent-emphasis);
+  color: var(--fg-on-emphasis);
+  border-radius: 2px;
+}
+
+.pm-vim-cursor {
+  outline: 1px solid var(--accent-fg);
+  border-radius: 2px;
+}
+
+.pm-vim-cursor-eol {
+  display: inline-block;
+  width: 0.55em;
+  vertical-align: baseline;
+  border-radius: 2px;
+  outline: 1px solid var(--accent-fg);
+  pointer-events: none;
+}
+
+.markdown-prose:focus .pm-vim-cursor-eol,
+.markdown-prose:focus-within .pm-vim-cursor-eol {
+  background-color: var(--accent-emphasis);
+  outline: none;
 }

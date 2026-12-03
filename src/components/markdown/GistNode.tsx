@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { Node, mergeAttributes } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { NodeViewWrapper, ReactNodeViewRenderer, type NodeViewProps } from '@tiptap/react';
@@ -7,8 +7,24 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { copyText } from '@/lib/clipboard';
 import { fetchGitHubGist, parseGistUrl, type GitHubGistData } from '@/lib/githubGist';
+import { highlightCodeTokens, type HastChildNode } from '@/lib/syntaxHighlight';
 
 const GIST_LINE_RE = /^(https?:\/\/gist\.github\.com\/[^\s]+)[ \t]*(?:\n|$)/;
+
+function renderHastNodes(nodes: HastChildNode[], keyPrefix = 'h'): ReactNode[] {
+  return nodes.map((node, i) => {
+    const key = `${keyPrefix}-${i}`;
+    if (node.type === 'text') {
+      return <Fragment key={key}>{node.value}</Fragment>;
+    }
+    const cls = node.properties?.className?.join(' ');
+    return (
+      <span key={key} className={cls}>
+        {renderHastNodes(node.children, key)}
+      </span>
+    );
+  });
+}
 
 function GistNodeView({ node, editor, deleteNode, selected }: NodeViewProps) {
   const url = String(node.attrs.url || '');
@@ -46,6 +62,11 @@ function GistNodeView({ node, editor, deleteNode, selected }: NodeViewProps) {
   }, [gistId]);
 
   const activeFile = data?.files[activeFileIdx] ?? data?.files[0] ?? null;
+
+  const highlightedGist = useMemo(() => {
+    if (!activeFile) return null;
+    return highlightCodeTokens(activeFile.content, activeFile.language, activeFile.filename);
+  }, [activeFile]);
 
   const handleCopy = async () => {
     if (!activeFile) return;
@@ -164,7 +185,15 @@ function GistNodeView({ node, editor, deleteNode, selected }: NodeViewProps) {
               </div>
             )}
             <pre className="m-0 max-h-[340px] overflow-auto bg-[var(--bg-canvas-default)] px-3 py-2.5 font-mono text-[12px] leading-[1.6] text-[var(--fg-default)] select-text">
-              <code>{activeFile.content}</code>
+              <code
+                className={
+                  highlightedGist?.language
+                    ? `hljs language-${highlightedGist.language}`
+                    : 'hljs'
+                }
+              >
+                {highlightedGist ? renderHastNodes(highlightedGist.children) : activeFile.content}
+              </code>
             </pre>
           </>
         ) : (

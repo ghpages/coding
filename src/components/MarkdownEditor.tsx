@@ -37,15 +37,23 @@ import {
   X,
 } from 'lucide-react';
 import { DrawingOverlay } from '@/components/DrawingOverlay';
+import { HighlightedCodeBlock } from '@/components/markdown/CodeBlockNode';
 import { GitHubGistNode } from '@/components/markdown/GistNode';
+import {
+  createMarkdownVimController,
+  MarkdownVimExtension,
+} from '@/components/markdown/VimExtension';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { copyText } from '@/lib/clipboard';
 import type { CollabSession } from '@/lib/collab';
 import { parseGistUrl } from '@/lib/githubGist';
-import type { DrawingStroke } from '@/types';
+import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
+import { executeExCommandLine } from '@/lib/vimCommands';
+import type { CursorPosition, DrawingStroke, EditorSettings, Language, VimMode } from '@/types';
 
 const MARKDOWN_SYNC_ORIGIN = 'markdown-wysiwyg-sync';
 
@@ -55,8 +63,19 @@ interface MarkdownEditorProps {
   userName: string;
   userColor: string;
   readOnly?: boolean;
+  isHost?: boolean;
+  vimEnabled: boolean;
   onCopyCode: () => Promise<boolean>;
   onSwitchToSource: () => void;
+  onVimModeChange: (mode: VimMode) => void;
+  onCursorChange: (pos: CursorPosition) => void;
+  onRun: () => void;
+  onClear: () => void;
+  onChangeLanguage: (lang: Language) => void;
+  onShareSnapshot: () => void;
+  onOpenHelp: () => void;
+  onUpdateSettings: (updater: (prev: EditorSettings) => EditorSettings) => void;
+  onStatusMessage: (message: string) => void;
 }
 
 type GutterPromptMode = null | 'gist' | 'image';
@@ -77,11 +96,25 @@ export function MarkdownEditor({
   userName,
   userColor,
   readOnly = false,
+  isHost = false,
+  vimEnabled,
   onCopyCode,
   onSwitchToSource,
+  onVimModeChange,
+  onCursorChange,
+  onRun,
+  onClear,
+  onChangeLanguage,
+  onShareSnapshot,
+  onOpenHelp,
+  onUpdateSettings,
+  onStatusMessage,
 }: MarkdownEditorProps) {
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
+  const [localVimMode, setLocalVimMode] = useState<VimMode>(vimEnabled ? 'NORMAL' : 'OFF');
+  const [vimBarPrefix, setVimBarPrefix] = useState<null | ':' | '/' | '?'>(null);
+  const [vimBarValue, setVimBarValue] = useState('');
 
   // Collaborative Draw Over Doc / Whiteboard state
   const [drawEnabled, setDrawEnabled] = useState(false);
@@ -104,6 +137,7 @@ export function MarkdownEditor({
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const articleWrapRef = useRef<HTMLDivElement | null>(null);
   const gutterMenuRef = useRef<HTMLDivElement | null>(null);
+  const vimBarInputRef = useRef<HTMLInputElement | null>(null);
   const syncTimerRef = useRef<number | null>(null);
   const lastSerializedMdRef = useRef<string>('');
   const applyingExternalRef = useRef(false);
@@ -111,12 +145,20 @@ export function MarkdownEditor({
   const awarenessProvider = useMemo(() => ({ awareness: session.awareness }), [session.awareness]);
   const xmlFragment = useMemo(() => session.doc.getXmlFragment('markdown'), [session.doc]);
 
+  const vimCallbacksRef = useRef<MarkdownVimCallbacks>({ readOnly });
+  const vimController = useMemo(
+    () => createMarkdownVimController(vimEnabled, () => vimCallbacksRef.current),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [session],
+  );
+
   const editor = useEditor(
     {
       editable: !readOnly,
       extensions: [
         StarterKit.configure({
           undoRedo: false,
+          codeBlock: false,
           link: {
             openOnClick: true,
             autolink: true,
@@ -126,6 +168,7 @@ export function MarkdownEditor({
             },
           },
         }),
+        HighlightedCodeBlock,
         TaskList,
         TaskItem.configure({ nested: true }),
         Image.configure({
@@ -151,12 +194,18 @@ export function MarkdownEditor({
             color: userColor,
           },
         }),
+        MarkdownVimExtension.configure({
+          controller: vimController,
+        }),
       ],
       editorProps: {
         attributes: {
           class: 'markdown-prose focus:outline-none',
           'aria-label': 'Collaborative Markdown document',
         },
+      },
+      onSelectionUpdate: ({ editor: ed }) => {
+        onCursorChange(getCursorLineCol(ed.state.doc, ed.state.selection.head));
       },
       onUpdate: ({ editor: ed }) => {
         const plain = ed.getText().trim();
@@ -184,7 +233,138 @@ export function MarkdownEditor({
         }, 220);
       },
     },
-    [session, xmlFragment, awarenessProvider],
+    [session, xmlFragment, awarenessProvider, vimController],
+  );
+
+  // Keep Vim callbacks fresh without recreating the Tiptap editor instance
+  vimCallbacksRef.current = {
+    readOnly,
+    onModeChange: (nextMode) => {
+      setLocalVimMode(nextMode);
+      onVimModeChange(nextMode);
+    },
+    onStatusMessage,
+    onOpenCommandBar: (prefix) => {
+      setVimBarPrefix(prefix);
+      setVimBarValue('');
+      window.requestAnimationFrame(() => {
+        vimBarInputRef.current?.focus();
+      });
+    },
+    onUndo: () => {
+      if (editor && !editor.isDestroyed) {
+        editor.chain().focus().undo().run();
+      }
+    },
+    onRedo: () => {
+      if (editor && !editor.isDestroyed) {
+        editor.chain().focus().redo().run();
+      }
+    },
+    onIndentList: () => {
+      if (!editor || editor.isDestroyed) return false;
+      if (editor.can().sinkListItem('taskItem')) {
+        return editor.chain().focus().sinkListItem('taskItem').run();
+      }
+      if (editor.can().sinkListItem('listItem')) {
+        return editor.chain().focus().sinkListItem('listItem').run();
+      }
+      return false;
+    },
+    onOutdentList: () => {
+      if (!editor || editor.isDestroyed) return false;
+      if (editor.can().liftListItem('taskItem')) {
+        return editor.chain().focus().liftListItem('taskItem').run();
+      }
+      if (editor.can().liftListItem('listItem')) {
+        return editor.chain().focus().liftListItem('listItem').run();
+      }
+      return false;
+    },
+    onCopyRegister: (text) => {
+      if (text) {
+        void copyText(text);
+      }
+    },
+  };
+
+  // Sync Vim enabled state into ProseMirror plugin & global StatusBar
+  useEffect(() => {
+    const view = editor && !editor.isDestroyed ? editor.view : null;
+    vimController.syncEnabled(view, vimEnabled);
+    const nextMode = vimController.getPublicMode();
+    setLocalVimMode(nextMode);
+    onVimModeChange(nextMode);
+    if (!vimEnabled) {
+      setVimBarPrefix(null);
+      setVimBarValue('');
+    }
+  }, [editor, onVimModeChange, vimController, vimEnabled]);
+
+  const handleCloseVimBar = useCallback(() => {
+    setVimBarPrefix(null);
+    setVimBarValue('');
+    if (editor && !editor.isDestroyed) {
+      editor.view.focus();
+    }
+  }, [editor]);
+
+  const handleSubmitVimBar = useCallback(
+    (e: React.SyntheticEvent) => {
+      e.preventDefault();
+      const prefix = vimBarPrefix;
+      const query = vimBarValue;
+      setVimBarPrefix(null);
+      setVimBarValue('');
+      const view = editor && !editor.isDestroyed ? editor.view : null;
+      if (!prefix) return;
+
+      if (prefix === '/' || prefix === '?') {
+        if (query) {
+          vimController.executeSearch(view, query, prefix === '/' ? 1 : -1);
+        } else {
+          view?.focus();
+        }
+        return;
+      }
+
+      executeExCommandLine(query, {
+        onRun,
+        onClear,
+        onChangeLanguage,
+        onShareSnapshot,
+        onOpenHelp,
+        onUpdateSettings,
+        onStatusMessage,
+        onToggleMarkdownMode: (mode) => {
+          if (mode === 'source') onSwitchToSource();
+        },
+        onUndo: () => {
+          if (editor && !editor.isDestroyed) editor.chain().focus().undo().run();
+        },
+        onRedo: () => {
+          if (editor && !editor.isDestroyed) editor.chain().focus().redo().run();
+        },
+        onJumpToLine: (lineNumber) => {
+          vimController.jumpToLine(view, lineNumber);
+        },
+      });
+      view?.focus();
+    },
+    [
+      editor,
+      onChangeLanguage,
+      onClear,
+      onOpenHelp,
+      onRun,
+      onShareSnapshot,
+      onStatusMessage,
+      onSwitchToSource,
+      onUpdateSettings,
+      vimBarPrefix,
+      vimBarValue,
+      vimController,
+    ],
   );
 
   // Keep editable & user presence synced when props change
@@ -241,7 +421,7 @@ export function MarkdownEditor({
       });
     };
 
-    const seedTimer = window.setTimeout(runInitialSeed, 40);
+    const seedTimer = window.setTimeout(runInitialSeed, isHost ? 40 : 900);
 
     const handleYTextExternal = (_ev: unknown, tr: { origin: unknown }) => {
       if (tr.origin === MARKDOWN_SYNC_ORIGIN || tr.origin === 'collab-remote') return;
@@ -261,7 +441,7 @@ export function MarkdownEditor({
         syncTimerRef.current = null;
       }
     };
-  }, [editor, readOnly, session, xmlFragment]);
+  }, [editor, isHost, readOnly, session, xmlFragment]);
 
   // Keep scroll offset synchronized for scroll-anchored annotations
   useEffect(() => {
@@ -877,7 +1057,9 @@ export function MarkdownEditor({
               </BubbleMenu>
             )}
 
-            <EditorContent editor={editor} />
+            <div data-vim-mode={localVimMode}>
+              <EditorContent editor={editor} />
+            </div>
           </div>
         </div>
 
@@ -899,6 +1081,48 @@ export function MarkdownEditor({
           }}
         />
       </div>
+
+      {/* Vim Ex / Search command bar (`:`, `/`, `?`) */}
+      {vimEnabled && vimBarPrefix && (
+        <form
+          onSubmit={handleSubmitVimBar}
+          className="flex h-[28px] shrink-0 items-center gap-1.5 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 font-mono text-[12px] text-[var(--fg-default)]"
+        >
+          <span className="font-semibold text-[var(--accent-fg)] select-none">{vimBarPrefix}</span>
+          <input
+            ref={vimBarInputRef}
+            type="text"
+            value={vimBarValue}
+            onChange={(e) => setVimBarValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSubmitVimBar(e);
+              } else if (e.key === 'Escape') {
+                e.preventDefault();
+                handleCloseVimBar();
+              } else if (e.key === 'Backspace' && vimBarValue === '') {
+                e.preventDefault();
+                handleCloseVimBar();
+              }
+            }}
+            aria-label={vimBarPrefix === ':' ? 'Vim Ex command' : 'Vim search query'}
+            placeholder={
+              vimBarPrefix === ':'
+                ? 'source | w | lang js | set novim | 12'
+                : 'Search document…'
+            }
+            className="flex-1 bg-transparent text-[12px] text-[var(--fg-default)] placeholder:text-[var(--fg-subtle)] focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={handleCloseVimBar}
+            className="text-[11px] text-[var(--fg-subtle)] hover:text-[var(--fg-default)] cursor-pointer"
+          >
+            Esc
+          </button>
+        </form>
+      )}
     </div>
   );
 }

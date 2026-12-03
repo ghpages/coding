@@ -134,6 +134,16 @@ export function App() {
     [room, runtime],
   );
 
+  // Sync UI editor mode when Host or another Editor switches the room language remotely
+  useEffect(() => {
+    if (room.language === 'markdown') {
+      setMarkdownRawSource(false);
+    }
+    runtime.setRuntimeState('idle');
+    runtime.setRuntimeDetail('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [room.language]);
+
   useEffect(() => {
     return registerVimCommands({
       onRun: handleRun,
@@ -150,11 +160,18 @@ export function App() {
       },
       onUpdateSettings: setSettings,
       onStatusMessage: showStatus,
+      onToggleMarkdownMode: (mode) => {
+        if (room.languageRef.current === 'markdown') {
+          setMarkdownRawSource(mode === 'source');
+          showStatus(mode === 'source' ? 'Switched to raw Markdown source' : 'Switched to Markdown Doc preview');
+        }
+      },
     });
   }, [
     handleChangeLanguage,
     handleRun,
     room.handleCopySnapshotLink,
+    room.languageRef,
     runtime.handleClear,
     showStatus,
   ]);
@@ -447,8 +464,26 @@ export function App() {
                         userName={localUser.name}
                         userColor={localUser.color}
                         readOnly={room.role === 'viewer'}
+                        isHost={room.role === 'host'}
+                        vimEnabled={settings.vimEnabled}
                         onCopyCode={room.handleCopyCode}
                         onSwitchToSource={() => setMarkdownRawSource(true)}
+                        onVimModeChange={setVimMode}
+                        onCursorChange={setCursor}
+                        onRun={handleRun}
+                        onClear={runtime.handleClear}
+                        onChangeLanguage={handleChangeLanguage}
+                        onShareSnapshot={() => {
+                          void room.handleCopySnapshotLink();
+                        }}
+                        onOpenHelp={() => {
+                          setActiveRightTab('info');
+                          if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                            setMobilePane('side');
+                          }
+                        }}
+                        onUpdateSettings={setSettings}
+                        onStatusMessage={showStatus}
                       />
                     </Suspense>
                   ) : (

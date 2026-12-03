@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+import {
+  highlightCodeTokens,
+  markdownLowlight,
+  resolveHighlightLanguage,
+  type HastChildNode,
+} from './syntaxHighlight';
+
+function collectClasses(nodes: HastChildNode[]): string[] {
+  const classes: string[] = [];
+  for (const n of nodes) {
+    if (n.type === 'element') {
+      if (n.properties?.className) classes.push(...n.properties.className);
+      classes.push(...collectClasses(n.children));
+    }
+  }
+  return classes;
+}
+
+describe('syntaxHighlight (lowlight + highlight.js)', () => {
+  it('resolves popular short fence aliases and filenames', () => {
+    expect(resolveHighlightLanguage('kt')).toBe('kotlin');
+    expect(resolveHighlightLanguage('Kotlin')).toBe('kotlin');
+    expect(resolveHighlightLanguage('tsx')).toBe('typescript');
+    expect(resolveHighlightLanguage('py')).toBe('python');
+    expect(resolveHighlightLanguage('dart')).toBe('dart');
+    expect(resolveHighlightLanguage('rs')).toBe('rust');
+    expect(resolveHighlightLanguage('golang')).toBe('go');
+    expect(resolveHighlightLanguage('c++')).toBe('cpp');
+    expect(resolveHighlightLanguage('sh')).toBe('bash');
+    expect(resolveHighlightLanguage('yml')).toBe('yaml');
+    expect(resolveHighlightLanguage('proto')).toBe('protobuf');
+
+    expect(resolveHighlightLanguage(null, 'Main.kt')).toBe('kotlin');
+    expect(resolveHighlightLanguage(null, 'build.gradle.kts')).toBe('kotlin');
+    expect(resolveHighlightLanguage(null, 'Dockerfile')).toBe('dockerfile');
+    expect(resolveHighlightLanguage(null, 'lib/main.dart')).toBe('dart');
+    expect(resolveHighlightLanguage(null, 'Makefile')).toBe('makefile');
+  });
+
+  it('registers aliases on markdownLowlight directly for ```kt fenced code blocks', () => {
+    const tree = markdownLowlight.highlight('kt', 'fun main() { val x = 42 }');
+    const classes = collectClasses(tree.children as HastChildNode[]);
+    expect(classes).toContain('hljs-keyword');
+    expect(classes).toContain('hljs-number');
+  });
+
+  it('highlights Kotlin, Dart, Rust, and auto-detected Gist code safely into HAST tokens', () => {
+    const kt = highlightCodeTokens('data class User(val name: String)', 'kt');
+    expect(kt.language).toBe('kotlin');
+    expect(collectClasses(kt.children)).toContain('hljs-keyword');
+
+    const dart = highlightCodeTokens('void main() { final list = <int>[1, 2]; }', null, 'app.dart');
+    expect(dart.language).toBe('dart');
+    expect(collectClasses(dart.children)).toContain('hljs-keyword');
+
+    const rust = highlightCodeTokens('fn main() { println!("hi"); }', 'rs');
+    expect(rust.language).toBe('rust');
+    expect(collectClasses(rust.children)).toContain('hljs-keyword');
+
+    const plain = highlightCodeTokens('just plain text', 'plaintext');
+    expect(plain.children).toEqual([{ type: 'text', value: 'just plain text' }]);
+  });
+});
