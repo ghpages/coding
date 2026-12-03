@@ -57,6 +57,12 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
+import {
+  CANONICAL_CODE_CHAR_WIDTH,
+  CANONICAL_CODE_LINE_HEIGHT,
+  DEFAULT_CONTENT_METRICS,
+  type DrawingContentMetrics,
+} from '@/lib/drawing';
 import type { CollabSession } from '@/lib/collab';
 import type {
   CursorPosition,
@@ -310,6 +316,7 @@ export function CodeEditor({
   onVimModeChange,
   onCursorChange,
 }: CodeEditorProps) {
+  const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [lineCount, setLineCount] = useState(1);
@@ -320,6 +327,62 @@ export function CodeEditor({
   const [showDrawings, setShowDrawings] = useState(true);
   const [whiteboardMode, setWhiteboardMode] = useState(false);
   const [scrollOffset, setScrollOffset] = useState({ left: 0, top: 0 });
+  const [contentMetrics, setContentMetrics] = useState<DrawingContentMetrics>(DEFAULT_CONTENT_METRICS);
+
+  const measureContentMetrics = () => {
+    const wrapper = editorBodyRef.current;
+    const view = viewRef.current;
+    if (!wrapper || !view) return;
+    const wrapperRect = wrapper.getBoundingClientRect();
+    const contentEl = view.contentDOM;
+    const contentRect = contentEl.getBoundingClientRect();
+    const firstLine = contentEl.querySelector('.cm-line') as HTMLElement | null;
+    const linePadLeft = firstLine
+      ? Number.parseFloat(window.getComputedStyle(firstLine).paddingLeft) || 0
+      : 0;
+    const originLeft =
+      Math.round(
+        (contentRect.left - wrapperRect.left + view.scrollDOM.scrollLeft + linePadLeft) * 10,
+      ) / 10;
+    const originTop =
+      Math.round((view.documentTop - wrapperRect.top + view.scrollDOM.scrollTop) * 10) / 10;
+    const charW = view.defaultCharacterWidth;
+    const lineH = view.defaultLineHeight;
+    const scaleX =
+      charW > 2 && Number.isFinite(charW) ? charW / CANONICAL_CODE_CHAR_WIDTH : 1;
+    const scaleY =
+      lineH > 6 && Number.isFinite(lineH) ? lineH / CANONICAL_CODE_LINE_HEIGHT : 1;
+
+    // Track exact logical line vertical blocks so soft-wrapped lines (`Wrap: on`) align 1:1
+    const doc = view.state.doc;
+    const trackedLines = Math.min(doc.lines, 2000);
+    const lineTops: number[] = [];
+    let lastBottom = 0;
+    for (let i = 1; i <= trackedLines; i += 1) {
+      const block = view.lineBlockAt(doc.line(i).from);
+      lineTops.push(Math.round(block.top * 10) / 10);
+      lastBottom = Math.round(block.bottom * 10) / 10;
+    }
+    lineTops.push(lastBottom);
+
+    setContentMetrics((prev) => {
+      const sameBasics =
+        Math.abs(prev.originLeft - originLeft) <= 0.2 &&
+        Math.abs(prev.originTop - originTop) <= 0.2 &&
+        Math.abs(prev.scaleX - scaleX) <= 0.002 &&
+        Math.abs(prev.scaleY - scaleY) <= 0.002;
+      const sameLines =
+        Boolean(prev.lineTops) &&
+        prev.lineTops!.length === lineTops.length &&
+        prev.lineTops!.every((v, idx) => Math.abs(v - lineTops[idx]) <= 0.2);
+      if (sameBasics && sameLines) {
+        return prev;
+      }
+      return { originLeft, originTop, scaleX, scaleY, lineTops };
+    });
+  };
+  const measureContentMetricsRef = useRef(measureContentMetrics);
+  measureContentMetricsRef.current = measureContentMetrics;
 
   const { copied: codeCopied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
 
@@ -437,6 +500,9 @@ export function CodeEditor({
           undoManager: session.undoManager,
         }),
         EditorView.updateListener.of((update) => {
+          if (update.geometryChanged || update.docChanged) {
+            measureContentMetricsRef.current();
+          }
           if (update.docChanged) {
             setLineCount(update.state.doc.lines);
             setByteCount(new TextEncoder().encode(update.state.doc.toString()).byteLength);
@@ -506,9 +572,26 @@ export function CodeEditor({
     scroller.addEventListener('scroll', handleScroll, { passive: true });
     handleScroll();
 
+    const rafId = window.requestAnimationFrame(() => measureContentMetricsRef.current());
+    let resizeObserver: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver(() => measureContentMetricsRef.current());
+      if (editorBodyRef.current) resizeObserver.observe(editorBodyRef.current);
+      resizeObserver.observe(view.contentDOM);
+      const gutters = view.dom.querySelector('.cm-gutters');
+      if (gutters) resizeObserver.observe(gutters);
+    }
+    let fontsCancelled = false;
+    void document.fonts?.ready.then(() => {
+      if (!fontsCancelled) measureContentMetricsRef.current();
+    });
+
     view.focus();
 
     return () => {
+      fontsCancelled = true;
+      window.cancelAnimationFrame(rafId);
+      resizeObserver?.disconnect();
       scroller.removeEventListener('scroll', handleScroll);
       view.destroy();
       viewRef.current = null;
@@ -571,6 +654,8 @@ export function CodeEditor({
         buildGutterExtension(settings.lineNumbers, settings.relativeLineNumbers),
       ),
     });
+    const rafId = window.requestAnimationFrame(() => measureContentMetricsRef.current());
+    return () => window.cancelAnimationFrame(rafId);
   }, [settings.lineNumbers, settings.relativeLineNumbers]);
 
   useEffect(() => {
@@ -581,6 +666,8 @@ export function CodeEditor({
         settings.lineWrap ? EditorView.lineWrapping : [],
       ),
     });
+    const rafId = window.requestAnimationFrame(() => measureContentMetricsRef.current());
+    return () => window.cancelAnimationFrame(rafId);
   }, [settings.lineWrap]);
 
   useEffect(() => {
@@ -866,7 +953,7 @@ export function CodeEditor({
         </div>
       </div>
 
-      <div className="relative flex-1 min-h-0 w-full overflow-hidden">
+      <div ref={editorBodyRef} className="relative flex-1 min-h-0 w-full overflow-hidden">
         <div
           className="h-full w-full overflow-hidden"
           ref={containerRef}
@@ -882,6 +969,7 @@ export function CodeEditor({
           userName={userName}
           userColor={userColor}
           scrollOffset={scrollOffset}
+          contentMetrics={contentMetrics}
           onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
           onExitDrawMode={() => {
             setDrawMode(false);

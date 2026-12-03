@@ -51,6 +51,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { copyText } from '@/lib/clipboard';
 import type { CollabSession } from '@/lib/collab';
+import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import { executeExCommandLine } from '@/lib/vimCommands';
@@ -126,6 +127,7 @@ export function MarkdownEditor({
   const [whiteboardMode, setWhiteboardMode] = useState(false);
   const [drawVisible, setDrawVisible] = useState(true);
   const [scrollPos, setScrollPos] = useState({ left: 0, top: 0 });
+  const [contentMetrics, setContentMetrics] = useState<DrawingContentMetrics>(DEFAULT_CONTENT_METRICS);
 
   // Medium-style left-gutter hover `+` menu state
   const [gutterTop, setGutterTop] = useState<number | null>(null);
@@ -139,6 +141,7 @@ export function MarkdownEditor({
   const [linkPromptOpen, setLinkPromptOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState('');
 
+  const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const articleWrapRef = useRef<HTMLDivElement | null>(null);
   const gutterMenuRef = useRef<HTMLDivElement | null>(null);
@@ -448,18 +451,51 @@ export function MarkdownEditor({
     };
   }, [editor, isHost, readOnly, session, xmlFragment]);
 
-  // Keep scroll offset synchronized for scroll-anchored annotations
+  // Keep scroll offset & centered article origin synchronized for cross-viewport drawing alignment
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
     const handleScroll = () => {
       setScrollPos({ left: el.scrollLeft, top: el.scrollTop });
     };
+    const measureOrigin = () => {
+      const wrapper = canvasWrapperRef.current;
+      const article = articleWrapRef.current;
+      if (!wrapper || !article) return;
+      const prose = article.querySelector('.ProseMirror') as HTMLElement | null;
+      const target = prose ?? article;
+      const wrapperRect = wrapper.getBoundingClientRect();
+      const targetRect = target.getBoundingClientRect();
+      const originLeft =
+        Math.round((targetRect.left - wrapperRect.left + el.scrollLeft) * 10) / 10;
+      const originTop =
+        Math.round((targetRect.top - wrapperRect.top + el.scrollTop) * 10) / 10;
+      setContentMetrics((prev) => {
+        if (
+          Math.abs(prev.originLeft - originLeft) <= 0.2 &&
+          Math.abs(prev.originTop - originTop) <= 0.2
+        ) {
+          return prev;
+        }
+        return { originLeft, originTop, scaleX: 1, scaleY: 1 };
+      });
+    };
+
     el.addEventListener('scroll', handleScroll, { passive: true });
+    const rafId = window.requestAnimationFrame(measureOrigin);
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(measureOrigin);
+      if (canvasWrapperRef.current) ro.observe(canvasWrapperRef.current);
+      ro.observe(el);
+      if (articleWrapRef.current) ro.observe(articleWrapRef.current);
+    }
     return () => {
+      window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
       el.removeEventListener('scroll', handleScroll);
     };
-  }, []);
+  }, [editor]);
 
   // Close floating `+` menu when clicking outside
   useEffect(() => {
@@ -787,7 +823,7 @@ export function MarkdownEditor({
       </div>
 
       {/* Medium-Style Centered Reading & Writing Canvas */}
-      <div className="relative flex-1 min-h-0 overflow-hidden">
+      <div ref={canvasWrapperRef} className="relative flex-1 min-h-0 overflow-hidden">
         <div
           ref={scrollContainerRef}
           onMouseMove={handleCanvasMouseMove}
@@ -1098,6 +1134,7 @@ export function MarkdownEditor({
           userName={userName}
           userColor={userColor}
           scrollOffset={scrollPos}
+          contentMetrics={contentMetrics}
           onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
           onExitDrawMode={() => {
             setDrawEnabled(false);

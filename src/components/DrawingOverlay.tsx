@@ -17,6 +17,7 @@ import type { CollabSession } from '@/lib/collab';
 import { randomId } from '@/lib/crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
+  DEFAULT_CONTENT_METRICS,
   DRAWING_WIDTHS,
   appendPointSimplified,
   buildColorPalette,
@@ -26,8 +27,11 @@ import {
   hitTestStroke,
   hitTestStrokeSegment,
   pointsToSvgPath,
+  projectDocPointToLocal,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
+  viewportToDocPoint,
+  type DrawingContentMetrics,
 } from '@/lib/drawing';
 import type { DrawingPoint, DrawingStroke, DrawingTool } from '@/types';
 
@@ -41,6 +45,7 @@ interface DrawingOverlayProps {
   userName: string;
   userColor: string;
   scrollOffset: { left: number; top: number };
+  contentMetrics?: DrawingContentMetrics;
   onToggleWhiteboard: () => void;
   onExitDrawMode: () => void;
 }
@@ -54,9 +59,14 @@ interface RemoteDrawingCursor {
   active: boolean;
 }
 
-function renderStrokeElement(stroke: DrawingStroke, isEraseTarget = false) {
-  const pts = stroke.points;
-  if (pts.length === 0) return null;
+function renderStrokeElement(
+  stroke: DrawingStroke,
+  metrics: DrawingContentMetrics,
+  isEraseTarget = false,
+) {
+  const rawPts = stroke.points;
+  if (rawPts.length === 0) return null;
+  const pts = rawPts.map((pt) => projectDocPointToLocal(pt, metrics));
 
   const strokeColor = isEraseTarget ? 'var(--danger-fg)' : stroke.color;
 
@@ -81,6 +91,7 @@ function renderStrokeElement(stroke: DrawingStroke, isEraseTarget = false) {
         strokeOpacity={isEraseTarget ? 0.65 : 0.96}
         strokeDasharray={isEraseTarget ? '6 4' : undefined}
         strokeLinejoin="round"
+        vectorEffect="non-scaling-stroke"
       >
         <title>{stroke.authorName}</title>
       </rect>
@@ -101,11 +112,12 @@ function renderStrokeElement(stroke: DrawingStroke, isEraseTarget = false) {
         strokeLinecap="round"
       >
         <title>{stroke.authorName}</title>
-        <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} />
+        <line x1={start.x} y1={start.y} x2={end.x} y2={end.y} vectorEffect="non-scaling-stroke" />
         <path
           d={`M ${head.left.x} ${head.left.y} L ${end.x} ${end.y} L ${head.right.x} ${head.right.y}`}
           fill="none"
           strokeLinejoin="round"
+          vectorEffect="non-scaling-stroke"
         />
       </g>
     );
@@ -130,6 +142,7 @@ function renderStrokeElement(stroke: DrawingStroke, isEraseTarget = false) {
       strokeDasharray={isEraseTarget ? '6 4' : undefined}
       strokeLinecap="round"
       strokeLinejoin="round"
+      vectorEffect="non-scaling-stroke"
     >
       <title>{stroke.authorName}</title>
     </path>
@@ -259,6 +272,7 @@ export function DrawingOverlay({
   userName,
   userColor,
   scrollOffset,
+  contentMetrics = DEFAULT_CONTENT_METRICS,
   onToggleWhiteboard,
   onExitDrawMode,
 }: DrawingOverlayProps) {
@@ -497,12 +511,9 @@ export function DrawingOverlay({
       const svg = svgRef.current;
       if (!svg) return null;
       const rect = svg.getBoundingClientRect();
-      return {
-        x: clientX - rect.left + scrollOffset.left,
-        y: clientY - rect.top + scrollOffset.top,
-      };
+      return viewportToDocPoint(clientX - rect.left, clientY - rect.top, scrollOffset, contentMetrics);
     },
-    [scrollOffset.left, scrollOffset.top],
+    [contentMetrics, scrollOffset],
   );
 
   // Clear hover highlight whenever leaving eraser tool or draw mode
@@ -724,17 +735,22 @@ export function DrawingOverlay({
             onLostPointerCapture={finishStroke}
             onPointerLeave={handlePointerLeave}
           >
-            <g transform={`translate(${-scrollOffset.left}, ${-scrollOffset.top})`}>
-              {strokes.map((s) => renderStrokeElement(s, tool === 'eraser' && hoveredEraseId === s.id))}
-              {liveRemoteDrafts.map((s) => renderStrokeElement(s))}
-              {draftStroke && renderStrokeElement(draftStroke)}
+            <g
+              transform={`translate(${contentMetrics.originLeft - scrollOffset.left}, ${contentMetrics.originTop - scrollOffset.top})`}
+            >
+              {strokes.map((s) =>
+                renderStrokeElement(s, contentMetrics, tool === 'eraser' && hoveredEraseId === s.id),
+              )}
+              {liveRemoteDrafts.map((s) => renderStrokeElement(s, contentMetrics))}
+              {draftStroke && renderStrokeElement(draftStroke, contentMetrics)}
 
-              {/* Author name badges anchored to stroke clusters (clickable × deletes all strokes by that author) */}
-              {authorLabels.map((lbl) =>
-                renderAuthorPill({
+              {/* Author name badges anchored to stroke clusters (rendered unscaled for crisp typography) */}
+              {authorLabels.map((lbl) => {
+                const pos = projectDocPointToLocal({ x: lbl.x, y: lbl.y }, contentMetrics);
+                return renderAuthorPill({
                   key: `lbl-${lbl.id}`,
-                  x: lbl.x,
-                  y: lbl.y,
+                  x: pos.x,
+                  y: pos.y,
                   name: lbl.authorName,
                   color: lbl.color,
                   onDeleteAuthor: !readOnly
@@ -742,32 +758,36 @@ export function DrawingOverlay({
                         session.clearDrawingsByAuthor(lbl.authorName);
                       }
                     : undefined,
-                }),
-              )}
+                });
+              })}
 
               {/* Live local author pill while actively drawing */}
               {draftStroke &&
                 draftAnchor &&
-                renderAuthorPill({
-                  key: 'lbl-local-draft',
-                  x: draftAnchor.x,
-                  y: draftAnchor.y,
-                  name: draftStroke.authorName,
-                  color: draftStroke.color,
-                  showCursorDot: true,
-                })}
+                (() => {
+                  const pos = projectDocPointToLocal(draftAnchor, contentMetrics);
+                  return renderAuthorPill({
+                    key: 'lbl-local-draft',
+                    x: pos.x,
+                    y: pos.y,
+                    name: draftStroke.authorName,
+                    color: draftStroke.color,
+                    showCursorDot: true,
+                  });
+                })()}
 
               {/* Live remote peer pen cursors + user name tags */}
-              {remoteCursors.map((rc) =>
-                renderAuthorPill({
+              {remoteCursors.map((rc) => {
+                const pos = projectDocPointToLocal({ x: rc.x, y: rc.y }, contentMetrics);
+                return renderAuthorPill({
                   key: `rc-${rc.clientId}`,
-                  x: rc.x,
-                  y: rc.y,
+                  x: pos.x,
+                  y: pos.y,
                   name: rc.name,
                   color: rc.color,
                   showCursorDot: true,
-                }),
-              )}
+                });
+              })}
             </g>
           </svg>
         </div>

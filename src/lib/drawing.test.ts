@@ -1,13 +1,17 @@
 import { describe, expect, it } from 'vitest';
 import {
+  CANONICAL_CODE_CHAR_WIDTH,
+  CANONICAL_CODE_LINE_HEIGHT,
   appendPointSimplified,
   buildColorPalette,
   computeArrowHead,
+  docToViewportPoint,
   hitTestStroke,
   hitTestStrokeSegment,
   pointsToSvgPath,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
+  viewportToDocPoint,
 } from './drawing';
 import type { DrawingStroke } from '@/types';
 
@@ -144,5 +148,52 @@ describe('drawing geometry, hit-testing & sanitization', () => {
     const labels = selectStrokeAuthorLabels(strokes, 120);
     // a1 & a2 are close (Alice keeps newest a2); b1 is Bob (kept); a3 is far away (Alice gets second label)
     expect(labels.map((l) => l.id)).toEqual(['a2', 'b1', 'a3']);
+  });
+
+  it('aligns drawing coordinates across different gutter widths, viewport margins, and monospace font metrics', () => {
+    // Host: line numbers ON (originLeft = 56px), JetBrains Mono 8.1px char width, 22.275px line height
+    const hostMetrics = {
+      originLeft: 56,
+      originTop: 12,
+      scaleX: 8.1 / CANONICAL_CODE_CHAR_WIDTH,
+      scaleY: 22.275 / CANONICAL_CODE_LINE_HEIGHT,
+    };
+    // Host clicks right on column 6 ("n" in "const nums") on line 8 (index 7)
+    const hostScreenX = hostMetrics.originLeft + 6 * 8.1;
+    const hostScreenY = hostMetrics.originTop + 7 * 22.275;
+    const docPt = viewportToDocPoint(hostScreenX, hostScreenY, { left: 0, top: 0 }, hostMetrics);
+
+    // Audience: line numbers OFF (originLeft = 10px), Windows Consolas 7.4px char width, 21px line height
+    const audienceMetrics = {
+      originLeft: 10,
+      originTop: 12,
+      scaleX: 7.4 / CANONICAL_CODE_CHAR_WIDTH,
+      scaleY: 21 / CANONICAL_CODE_LINE_HEIGHT,
+    };
+    const audienceScreen = docToViewportPoint(docPt, { left: 0, top: 0 }, audienceMetrics);
+
+    // Audience renders at EXACTLY column 6 (10 + 6 * 7.4) and line 8 (12 + 7 * 21)!
+    expect(audienceScreen.x).toBeCloseTo(10 + 6 * 7.4, 1);
+    expect(audienceScreen.y).toBeCloseTo(12 + 7 * 21, 1);
+
+    // Soft-wrapped lines (`Wrap: on` on narrow Audience): Line 1 & Line 4 each wrap into 2 visual lines,
+    // pushing Line 8 (`const nums`) down by 2 visual lines (+44.55px). Stroke MUST still land on Line 8!
+    const lh = 22.275;
+    const hostLineTops = [0, lh, 2 * lh, 3 * lh, 4 * lh, 5 * lh, 6 * lh, 7 * lh, 8 * lh];
+    // On Audience: line 1 takes 2*lh, line 4 takes 2*lh -> line 8 starts at 9*lh instead of 7*lh!
+    const wrappedLineTops = [0, 2 * lh, 3 * lh, 4 * lh, 6 * lh, 7 * lh, 8 * lh, 9 * lh, 10 * lh];
+    const hostWrappedPt = viewportToDocPoint(
+      56 + 6 * 8.1,
+      12 + 7.5 * lh,
+      { left: 0, top: 0 },
+      { ...hostMetrics, lineTops: hostLineTops },
+    );
+    const audienceWrappedScreen = docToViewportPoint(
+      hostWrappedPt,
+      { left: 0, top: 0 },
+      { originLeft: 46, originTop: 12, scaleX: 1, scaleY: 1, lineTops: wrappedLineTops },
+    );
+    // Lands dead-center on Audience's wrapped Line 8 (`12 + 9.5 * lh`), NOT 2 lines too high!
+    expect(audienceWrappedScreen.y).toBeCloseTo(12 + 9.5 * lh, 1);
   });
 });

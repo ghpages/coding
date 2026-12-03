@@ -4,6 +4,127 @@ import type { DrawingPoint, DrawingStroke, DrawingStrokeKind } from '@/types';
 export const MAX_DRAWING_STROKES = 500;
 export const MAX_POINTS_PER_STROKE = 600;
 
+/**
+ * Canonical monospace grid cell used to normalize code-anchored drawing coordinates
+ * across browsers, OS fonts (JetBrains Mono / SF Mono / Menlo / Consolas), zoom levels,
+ * and differing line-number gutter widths (`:set nu` vs `:set nonu`).
+ */
+export const CANONICAL_CODE_CHAR_WIDTH = 8.1;
+export const CANONICAL_CODE_LINE_HEIGHT = 22.275;
+
+export interface DrawingContentMetrics {
+  originLeft: number;
+  originTop: number;
+  scaleX: number;
+  scaleY: number;
+  /**
+   * Optional cumulative vertical offsets (relative to `originTop`) of each logical line
+   * `[line1Top, line2Top, ..., lastLineBottom]` for CodeMirror editors so soft-wrapped lines
+   * (`Wrap: on`) never push drawings off by 1+ lines between Host and Audience.
+   */
+  lineTops?: readonly number[];
+}
+
+export const DEFAULT_CONTENT_METRICS: DrawingContentMetrics = {
+  originLeft: 0,
+  originTop: 0,
+  scaleX: 1,
+  scaleY: 1,
+};
+
+export function mapLocalYToDocY(
+  localY: number,
+  metrics: DrawingContentMetrics = DEFAULT_CONTENT_METRICS,
+): number {
+  const sy = metrics.scaleY > 0.1 && Number.isFinite(metrics.scaleY) ? metrics.scaleY : 1;
+  const tops = metrics.lineTops;
+  if (!tops || tops.length < 2) {
+    return localY / sy;
+  }
+  const lineCount = tops.length - 1;
+  const firstTop = tops[0];
+  const lastBottom = tops[lineCount];
+  if (localY < firstTop) {
+    return (localY - firstTop) / sy;
+  }
+  if (localY >= lastBottom) {
+    return lineCount * CANONICAL_CODE_LINE_HEIGHT + (localY - lastBottom) / sy;
+  }
+  // Binary search for logical line index `lo` where tops[lo] <= localY < tops[lo + 1]
+  let lo = 0;
+  let hi = lineCount - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >>> 1;
+    if (tops[mid] <= localY) lo = mid;
+    else hi = mid - 1;
+  }
+  const segHeight = Math.max(1, tops[lo + 1] - tops[lo]);
+  const frac = (localY - tops[lo]) / segHeight;
+  return (lo + frac) * CANONICAL_CODE_LINE_HEIGHT;
+}
+
+export function mapDocYToLocalY(
+  docY: number,
+  metrics: DrawingContentMetrics = DEFAULT_CONTENT_METRICS,
+): number {
+  const sy = metrics.scaleY > 0.1 && Number.isFinite(metrics.scaleY) ? metrics.scaleY : 1;
+  const tops = metrics.lineTops;
+  if (!tops || tops.length < 2) {
+    return docY * sy;
+  }
+  const lineCount = tops.length - 1;
+  const firstTop = tops[0];
+  const lastBottom = tops[lineCount];
+  if (docY < 0) {
+    return firstTop + docY * sy;
+  }
+  const lineFloat = docY / CANONICAL_CODE_LINE_HEIGHT;
+  const lineIdx = Math.floor(lineFloat);
+  if (lineIdx >= lineCount) {
+    return lastBottom + (docY - lineCount * CANONICAL_CODE_LINE_HEIGHT) * sy;
+  }
+  const frac = lineFloat - lineIdx;
+  return tops[lineIdx] + frac * (tops[lineIdx + 1] - tops[lineIdx]);
+}
+
+export function projectDocPointToLocal(
+  docPoint: DrawingPoint,
+  metrics: DrawingContentMetrics = DEFAULT_CONTENT_METRICS,
+): DrawingPoint {
+  const sx = metrics.scaleX > 0.1 && Number.isFinite(metrics.scaleX) ? metrics.scaleX : 1;
+  return {
+    x: roundCoord(docPoint.x * sx),
+    y: roundCoord(mapDocYToLocalY(docPoint.y, metrics)),
+  };
+}
+
+export function viewportToDocPoint(
+  viewportX: number,
+  viewportY: number,
+  scrollOffset: { left: number; top: number },
+  metrics: DrawingContentMetrics = DEFAULT_CONTENT_METRICS,
+): DrawingPoint {
+  const sx = metrics.scaleX > 0.1 && Number.isFinite(metrics.scaleX) ? metrics.scaleX : 1;
+  const localX = viewportX + scrollOffset.left - metrics.originLeft;
+  const localY = viewportY + scrollOffset.top - metrics.originTop;
+  return {
+    x: localX / sx,
+    y: mapLocalYToDocY(localY, metrics),
+  };
+}
+
+export function docToViewportPoint(
+  docPoint: DrawingPoint,
+  scrollOffset: { left: number; top: number },
+  metrics: DrawingContentMetrics = DEFAULT_CONTENT_METRICS,
+): DrawingPoint {
+  const local = projectDocPointToLocal(docPoint, metrics);
+  return {
+    x: metrics.originLeft - scrollOffset.left + local.x,
+    y: metrics.originTop - scrollOffset.top + local.y,
+  };
+}
+
 export const DRAWING_COLORS = [
   { label: 'Blue', hex: '#2f81f7' },
   { label: 'Green', hex: '#3fb950' },
