@@ -1316,7 +1316,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     (nextMode: AccessMode) => {
       if (roleRef.current !== 'host' || nextMode === accessModeRef.current) return;
 
+      const prevMode = accessModeRef.current;
       let activeKeyB64 = roomKeyB64Ref.current ?? generateRoomKeyBase64Url();
+      let approvedPendingCount = 0;
 
       if (nextMode === 'approval') {
         accessCtrlRef.current?.setAutoApprove(null);
@@ -1332,7 +1334,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       } else {
         const guestRole: GuestRole = nextMode === 'e2ee-view' ? 'viewer' : 'editor';
         sessionRef.current?.setLinkAccessMode(nextMode);
-        accessCtrlRef.current?.setAutoApprove(guestRole, activeKeyB64);
+        approvedPendingCount =
+          accessCtrlRef.current?.setAutoApprove(guestRole, activeKeyB64, {
+            approveExistingPending: prevMode === 'approval',
+          }) ?? 0;
         // Also align any previously approved guests with the new link permission
         for (const m of accessCtrlRef.current?.getApprovedMembers() ?? []) {
           if (m.role !== guestRole) {
@@ -1354,12 +1359,16 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       window.history.replaceState(null, '', nextUrl);
       void persistCurrentSessionMeta({ keyB64: activeKeyB64 });
 
+      const pendingNote =
+        approvedPendingCount > 0
+          ? ` — approved ${approvedPendingCount} waiting guest${approvedPendingCount > 1 ? 's' : ''}`
+          : '';
       showStatus(
         nextMode === 'approval'
           ? 'Host Approval enabled & room key rotated'
           : nextMode === 'e2ee-view'
-            ? 'Anyone with link can view (read-only)'
-            : 'Anyone with link can edit (#k= link)',
+            ? `Anyone with link can view (read-only)${pendingNote}`
+            : `Anyone with link can edit (#k= link)${pendingNote}`,
       );
     },
     [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],

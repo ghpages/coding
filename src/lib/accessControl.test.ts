@@ -452,6 +452,114 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     host.destroy();
   });
 
+  it('admits already-pending Approval guests when Host switches to Anyone Edit while keeping revoked and future unauthenticated knockers blocked', async () => {
+    const roomId = `switch-approve-${Math.random().toString(36).slice(2, 8)}`;
+    const initialKey = generateRoomKeyBase64Url();
+    const rotatedKey = generateRoomKeyBase64Url();
+    let currentKey = initialKey;
+    let hostFp = '';
+    let pending: JoinRequest[] = [];
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: false,
+      getRoomKeyB64: () => currentKey,
+      onHostReady: (kp) => {
+        hostFp = kp.fingerprint;
+      },
+      onPendingChange: (reqs) => {
+        pending = reqs;
+      },
+    });
+    await host.ready;
+
+    // 1. Revoked ex-member joins, gets approved, then gets revoked & re-knocks
+    let revokedRegranted: { roomKeyB64: string; role: string } | null = null;
+    const revokedGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-revoked',
+      userName: 'RevokedEx',
+      userColor: '#f85149',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        revokedRegranted = payload;
+      },
+    });
+    await revokedGuest.ready;
+    await revokedGuest.startKnocking('RevokedEx');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(await host.approveRequest('guest-revoked', 'editor', initialKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    currentKey = rotatedKey;
+    expect(await host.revokeMemberAndRekey('guest-revoked', rotatedKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    revokedRegranted = null;
+
+    // Revoked ex-member knocks again while room is in Host Approval mode
+    await revokedGuest.startKnocking('RevokedEx');
+    await new Promise((r) => setTimeout(r, 80));
+
+    // 2. Legitimate waiting guest knocks in Host Approval mode (no #k= / no keyProof)
+    let waitingGranted: { roomKeyB64: string; role: string } | null = null;
+    const waitingGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-waiting',
+      userName: 'WaitingAlice',
+      userColor: '#3fb950',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        waitingGranted = payload;
+      },
+    });
+    await waitingGuest.ready;
+    await waitingGuest.startKnocking('WaitingAlice');
+    await new Promise((r) => setTimeout(r, 80));
+    expect(pending).toHaveLength(2);
+
+    // 3. Host explicitly switches Host Approval -> Anyone Edit
+    const admitted = host.setAutoApprove('editor', rotatedKey, { approveExistingPending: true });
+    expect(admitted).toBe(1);
+    await new Promise((r) => setTimeout(r, 120));
+
+    // Waiting guest IS admitted immediately; revoked ex-member stays pending!
+    expect(waitingGranted).toEqual({ roomKeyB64: rotatedKey, role: 'editor' });
+    expect(revokedRegranted).toBeNull();
+    expect(pending.map((r) => r.guestId)).toEqual(['guest-revoked']);
+
+    // 4. Future unauthenticated knocker AFTER switch still cannot auto-approve without keyProof
+    let lateStrangerGranted: { roomKeyB64: string; role: string } | null = null;
+    const lateStranger = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-late',
+      userName: 'LateStranger',
+      userColor: '#d29922',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        lateStrangerGranted = payload;
+      },
+    });
+    await lateStranger.ready;
+    await lateStranger.startKnocking('LateStranger');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(lateStrangerGranted).toBeNull();
+    expect(pending.map((r) => r.guestId)).toEqual(['guest-revoked', 'guest-late']);
+
+    revokedGuest.destroy();
+    waitingGuest.destroy();
+    lateStranger.destroy();
+    host.destroy();
+  });
+
   it('persists monotonic hostSeq across Host reloads so role-update & revoke still succeed', async () => {
     const roomId = `seq-reload-${Math.random().toString(36).slice(2, 8)}`;
     const roomKey = generateRoomKeyBase64Url();
