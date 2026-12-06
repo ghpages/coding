@@ -240,6 +240,10 @@ const ADJECTIVES = [
   'pixel',
   'frost',
   'spark',
+  'solar',
+  'mint',
+  'maple',
+  'ivory',
 ];
 
 const NOUNS = [
@@ -255,7 +259,32 @@ const NOUNS = [
   'tiger',
   'moth',
   'wolf',
+  'raven',
+  'gecko',
+  'bison',
+  'robin',
 ];
+
+// Crockford Base32 (lowercase, excludes visually ambiguous i/l/o/u — 5 bits per char)
+const CROCKFORD_BASE32 = '0123456789abcdefghjkmnpqrstvwxyz';
+
+function encodeCrockfordBase32(bytes: Uint8Array): string {
+  let out = '';
+  let buffer = 0;
+  let bitsLeft = 0;
+  for (const byte of bytes) {
+    buffer = (buffer << 8) | byte;
+    bitsLeft += 8;
+    while (bitsLeft >= 5) {
+      bitsLeft -= 5;
+      out += CROCKFORD_BASE32[(buffer >>> bitsLeft) & 0x1f];
+    }
+  }
+  if (bitsLeft > 0) {
+    out += CROCKFORD_BASE32[(buffer << (5 - bitsLeft)) & 0x1f];
+  }
+  return out;
+}
 
 // GitHub Primer data-viz & semantic peer colors (accessible on both light & dark)
 export const PEER_COLORS = [
@@ -283,12 +312,16 @@ export function sanitizeDisplayName(value: unknown, fallback = 'Peer'): string {
 }
 
 export function generateRoomId(): string {
-  const adj = ADJECTIVES[randomUint32() % ADJECTIVES.length];
-  const noun = NOUNS[randomUint32() % NOUNS.length];
-  // 128-bit CSPRNG suffix prevents offline brute-forcing opaque control topics
+  // Exact 128-bit CSPRNG with zero modulo bias:
+  // - byte[0]: 4 bits adjective (16) + 4 bits noun (16) = 8 bits
+  // - byte[1..15]: 120 bits -> 24 lowercase Crockford Base32 chars grouped as 4x6
+  // Example: amber-panda-7k3m9p-2qx4v8-n6w2r5-t9h8c4
   const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-  return `${adj}-${noun}-${suffix}`;
+  const adj = ADJECTIVES[bytes[0] >>> 4];
+  const noun = NOUNS[bytes[0] & 0x0f];
+  const code = encodeCrockfordBase32(bytes.subarray(1));
+  const grouped = `${code.slice(0, 6)}-${code.slice(6, 12)}-${code.slice(12, 18)}-${code.slice(18, 24)}`;
+  return `${adj}-${noun}-${grouped}`;
 }
 
 export function generateUserName(): string {

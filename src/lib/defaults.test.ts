@@ -34,9 +34,12 @@ describe('defaults and language metadata', () => {
     expect(DEFAULT_SETTINGS.tabSize).toBe(2);
   });
 
-  it('generates URL-safe 128-bit room IDs and readable display names', () => {
+  it('generates URL-safe 128-bit Crockford Base32 room IDs and readable display names', () => {
     const room = generateRoomId();
-    expect(room).toMatch(/^[a-z]+-[a-z]+-[0-9a-f]{32}$/);
+    expect(room).toMatch(
+      /^[a-z]+-[a-z]+-[0-9a-hjkmnp-tv-z]{6}-[0-9a-hjkmnp-tv-z]{6}-[0-9a-hjkmnp-tv-z]{6}-[0-9a-hjkmnp-tv-z]{6}$/,
+    );
+    expect(room.length).toBeLessThanOrEqual(42);
 
     const name = generateUserName();
     expect(name).toMatch(/^[A-Z][a-z]+[A-Z][a-z]+$/);
