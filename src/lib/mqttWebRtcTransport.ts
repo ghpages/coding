@@ -1,4 +1,4 @@
-import { randomId } from './crypto';
+import { decryptBytes, encryptBytes, randomId } from './crypto';
 import {
   MAX_MQTT_PAYLOAD_BYTES,
   MqttRelayTransport,
@@ -9,7 +9,8 @@ import type { RelayTransport } from './relayTransport';
 import type { ActiveSyncTransport } from '@/types';
 
 // 4-byte wire discriminators inside MQTT topic payloads so signaling and data fallback coexist safely.
-const MAGIC_SIG = [0x53, 0x49, 0x47, 0x01] as const; // "SIG\x01"
+const MAGIC_SIG = [0x53, 0x49, 0x47, 0x01] as const; // "SIG\x01" (legacy/unencrypted test mode)
+const MAGIC_SIG_ENC = [0x53, 0x49, 0x47, 0x02] as const; // "SIG\x02" (AES-256-GCM E2EE signaling)
 const MAGIC_DAT = [0x44, 0x41, 0x54, 0x01] as const; // "DAT\x01"
 
 const MAX_RTC_PEERS = 12;
@@ -33,6 +34,43 @@ export function encodeMqttSignalPacket(msg: MqttSignalMessage): Uint8Array {
   out.set(MAGIC_SIG, 0);
   out.set(jsonBytes, 4);
   return out;
+}
+
+/**
+ * Encrypts a WebRTC signaling frame (`hello` / `offer` / `answer` / `ice`) with AES-256-GCM
+ * using the room key so public MQTT brokers never see plaintext SDP/ICE candidates and
+ * unauthenticated observers cannot inject forged offers.
+ */
+export async function encodeEncryptedMqttSignalPacket(
+  msg: MqttSignalMessage,
+  key: CryptoKey,
+  aad: string,
+): Promise<Uint8Array> {
+  const jsonBytes = textEncoder.encode(JSON.stringify(msg));
+  const cipher = await encryptBytes(key, jsonBytes, aad);
+  const out = new Uint8Array(4 + cipher.byteLength);
+  out.set(MAGIC_SIG_ENC, 0);
+  out.set(cipher, 4);
+  return out;
+}
+
+export async function decodeEncryptedMqttSignalPacket(
+  raw: Uint8Array,
+  key: CryptoKey,
+  aad: string,
+): Promise<MqttSignalMessage | null> {
+  if (!hasMagic(raw, MAGIC_SIG_ENC) || raw.byteLength <= 4) return null;
+  const plain = await decryptBytes(key, raw.subarray(4), aad);
+  if (!plain) return null;
+  const wrapped = new Uint8Array(4 + plain.byteLength);
+  wrapped.set(MAGIC_SIG, 0);
+  wrapped.set(plain, 4);
+  const decoded = decodeMqttWirePacket(wrapped);
+  return decoded?.kind === 'signal' ? decoded.msg : null;
+}
+
+export function isEncryptedMqttSignalPacket(raw: Uint8Array): boolean {
+  return hasMagic(raw, MAGIC_SIG_ENC);
 }
 
 export function encodeMqttDataPacket(payload: Uint8Array): Uint8Array {
@@ -131,6 +169,8 @@ export interface MqttWebRtcOptions {
   topic: string;
   retainedTopic?: string;
   senderId: number;
+  signalKey?: CryptoKey | null;
+  signalAad?: string;
   iceServers?: RTCIceServer[];
   webrtcTimeoutMs?: number;
   onConnected?: (endpoint: string) => void;
@@ -163,6 +203,8 @@ export class MqttWebRtcTransport implements RelayTransport {
   private readonly topic: string;
   private readonly senderId: number;
   private readonly selfPeerId: string;
+  private readonly signalKey: CryptoKey | null;
+  private readonly signalAad: string;
   private readonly iceServers: RTCIceServer[];
   private readonly webrtcTimeoutMs: number;
   private readonly onConnected?: (endpoint: string) => void;
@@ -184,6 +226,8 @@ export class MqttWebRtcTransport implements RelayTransport {
     this.topic = options.topic;
     this.senderId = options.senderId >>> 0;
     this.selfPeerId = `p-${randomId(8)}`;
+    this.signalKey = options.signalKey ?? null;
+    this.signalAad = options.signalAad ?? `sig|${options.topic}`;
     this.iceServers = options.iceServers ?? DEFAULT_ICE_SERVERS;
     this.webrtcTimeoutMs = options.webrtcTimeoutMs ?? 3500;
     this.onConnected = options.onConnected;
@@ -222,9 +266,20 @@ export class MqttWebRtcTransport implements RelayTransport {
       },
       onMessage: (raw, senderId) => {
         if (this.destroyed) return;
+        if (hasMagic(raw, MAGIC_SIG_ENC)) {
+          if (!this.signalKey) return;
+          void decodeEncryptedMqttSignalPacket(raw, this.signalKey, this.signalAad).then((msg) => {
+            if (!this.destroyed && msg) {
+              void this.handleSignal(msg);
+            }
+          });
+          return;
+        }
         const decoded = decodeMqttWirePacket(raw);
         if (!decoded) return;
         if (decoded.kind === 'signal') {
+          // Security [#7]: Reject unencrypted plaintext signaling when room signalKey is configured
+          if (this.signalKey) return;
           void this.handleSignal(decoded.msg);
         } else {
           if (!this.hasOpenP2pForSender(senderId)) {
@@ -303,6 +358,16 @@ export class MqttWebRtcTransport implements RelayTransport {
 
   private sendSignal(msg: MqttSignalMessage): void {
     if (this.destroyed) return;
+    if (this.signalKey) {
+      void encodeEncryptedMqttSignalPacket(msg, this.signalKey, this.signalAad)
+        .then((wire) => {
+          if (!this.destroyed) {
+            this.mqtt.publish(wire);
+          }
+        })
+        .catch(() => {});
+      return;
+    }
     this.mqtt.publish(encodeMqttSignalPacket(msg));
   }
 

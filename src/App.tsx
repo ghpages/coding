@@ -35,7 +35,10 @@ import {
   saveSettings,
 } from '@/lib/defaults';
 import { FILE_IMPORT_ACCEPT } from '@/lib/fileImport';
-import { startMcpEditorBridge } from '@/lib/mcpBridge';
+import {
+  startMcpEditorBridge,
+  type McpWriteConfirmationRequest,
+} from '@/lib/mcpBridge';
 import { registerVimCommands } from '@/lib/vimCommands';
 import type { CursorPosition, EditorSettings, RightPanelTab, VimMode } from '@/types';
 
@@ -52,8 +55,18 @@ export function App() {
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
   const [gistModalOpen, setGistModalOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [pendingMcpConfirm, setPendingMcpConfirm] = useState<{
+    req: McpWriteConfirmationRequest;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const dragCounterRef = useRef(0);
+  const mcpApprovedUntilRef = useRef<{ roomId: string; until: number } | null>(null);
+  const pendingMcpConfirmRef = useRef<{
+    req: McpWriteConfirmationRequest;
+    resolve: (ok: boolean) => void;
+  } | null>(null);
+  pendingMcpConfirmRef.current = pendingMcpConfirm;
 
   const statusTimerRef = useRef<number | null>(null);
   const showStatus = useCallback((msg: string) => {
@@ -313,6 +326,27 @@ export function App() {
   };
 
   useEffect(() => {
+    // Deny any pending MCP confirmation when switching rooms
+    if (pendingMcpConfirmRef.current) {
+      pendingMcpConfirmRef.current.resolve(false);
+      setPendingMcpConfirm(null);
+    }
+  }, [room.roomId]);
+
+  const resolveMcpConfirm = useCallback((approved: boolean, rememberTenMin = false) => {
+    const current = pendingMcpConfirmRef.current;
+    if (!current) return;
+    if (approved && rememberTenMin) {
+      mcpApprovedUntilRef.current = {
+        roomId: current.req.roomId,
+        until: Date.now() + 10 * 60_000,
+      };
+    }
+    setPendingMcpConfirm(null);
+    current.resolve(approved);
+  }, []);
+
+  useEffect(() => {
     return startMcpEditorBridge({
       tabId: tabIdRef.current,
       getRoomId: () => mcpBridgeStateRef.current.roomId,
@@ -325,6 +359,30 @@ export function App() {
       replaceCode: (code, lang) =>
         mcpBridgeStateRef.current.handleApplyAiCode(code, lang, 'MCP AI edit'),
       runCode: () => mcpBridgeStateRef.current.handleRun(),
+      confirmWriteAction: (req) => {
+        const lease = mcpApprovedUntilRef.current;
+        if (lease && lease.roomId === req.roomId && Date.now() < lease.until) {
+          return Promise.resolve(true);
+        }
+        // Reject overlapping unconfirmed MCP requests cleanly
+        if (pendingMcpConfirmRef.current) {
+          return Promise.resolve(false);
+        }
+        return new Promise<boolean>((resolve) => {
+          let settled = false;
+          const finish = (ok: boolean) => {
+            if (settled) return;
+            settled = true;
+            window.clearTimeout(timer);
+            resolve(ok);
+          };
+          const timer = window.setTimeout(() => {
+            setPendingMcpConfirm((prev) => (prev?.req === req ? null : prev));
+            finish(false);
+          }, 42_000);
+          setPendingMcpConfirm({ req, resolve: finish });
+        });
+      },
     });
   }, []);
 
@@ -403,6 +461,36 @@ export function App() {
               onApprove={room.handleApproveRequest}
               onDeny={room.handleDenyRequest}
             />
+          </div>
+        )}
+
+        {/* Security [#12]: Explicit human confirmation before applying MCP write/run tool calls */}
+        {pendingMcpConfirm && !isLockedOut && (
+          <div
+            className="flex flex-wrap shrink-0 items-center justify-between gap-2 border-b border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2 text-[12.5px] text-[var(--fg-default)]"
+            role="alert"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <AlertTriangle
+                className="h-4 w-4 shrink-0 text-[var(--attention-fg)]"
+                aria-hidden="true"
+              />
+              <span className="truncate">
+                MCP tool <code className="font-mono font-semibold">{pendingMcpConfirm.req.action}</code>{' '}
+                requests permission: {pendingMcpConfirm.req.summary}
+              </span>
+            </div>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <Button variant="accent" size="sm" onClick={() => resolveMcpConfirm(true, false)}>
+                Allow once
+              </Button>
+              <Button variant="default" size="sm" onClick={() => resolveMcpConfirm(true, true)}>
+                Allow 10m
+              </Button>
+              <Button variant="ghost" size="sm" onClick={() => resolveMcpConfirm(false)}>
+                Deny
+              </Button>
+            </div>
           </div>
         )}
 

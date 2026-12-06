@@ -21,6 +21,8 @@ export interface RelayTransportOptions {
   topic: string;
   retainedTopic?: string;
   senderId: number;
+  signalKey?: CryptoKey | null;
+  signalSecret?: string | null;
   onConnected?: (endpoint: string) => void;
   onDisconnected?: () => void;
   onPeerConnected?: (peerId: string) => void;
@@ -52,6 +54,7 @@ export interface PrimaryP2pOptions extends Omit<RelayTransportOptions, 'mode' | 
 export class TrysteroNostrTransport implements RelayTransport {
   private readonly topic: string;
   private readonly senderId: number;
+  private readonly signalSecret: string | null;
   private readonly onConnected?: (endpoint: string) => void;
   private readonly onDisconnected?: () => void;
   private readonly onPeerConnected?: (peerId: string) => void;
@@ -69,6 +72,7 @@ export class TrysteroNostrTransport implements RelayTransport {
   constructor(options: PrimaryP2pOptions) {
     this.topic = options.topic;
     this.senderId = options.senderId >>> 0;
+    this.signalSecret = options.signalSecret ?? null;
     this.onConnected = options.onConnected;
     this.onDisconnected = options.onDisconnected;
     this.onPeerConnected = options.onPeerConnected;
@@ -96,6 +100,8 @@ export class TrysteroNostrTransport implements RelayTransport {
         {
           appId: TRYSTERO_APP_ID,
           identity: 'none',
+          // Security [#7]: Encrypt all Nostr SDP/ICE signaling using room key secret
+          ...(this.signalSecret ? { password: this.signalSecret } : {}),
           maxReceiveBytes: MAX_MQTT_PAYLOAD_BYTES,
           relayConfig: {
             urls: CURATED_NOSTR_RELAYS,
@@ -257,6 +263,8 @@ export class HybridP2pFirstTransport implements RelayTransport {
   private readonly topic: string;
   private readonly retainedTopic?: string;
   private readonly senderId: number;
+  private readonly signalKey: CryptoKey | null;
+  private readonly signalSecret: string | null;
   private readonly fallbackTimeoutMs: number;
   private readonly onConnected?: (endpoint: string) => void;
   private readonly onDisconnected?: () => void;
@@ -283,6 +291,8 @@ export class HybridP2pFirstTransport implements RelayTransport {
     this.topic = options.topic;
     this.retainedTopic = options.retainedTopic;
     this.senderId = options.senderId >>> 0;
+    this.signalKey = options.signalKey ?? null;
+    this.signalSecret = options.signalSecret ?? null;
     this.fallbackTimeoutMs = options.fallbackTimeoutMs ?? DEFAULT_P2P_FALLBACK_TIMEOUT_MS;
     this.onConnected = options.onConnected;
     this.onDisconnected = options.onDisconnected;
@@ -295,6 +305,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
       ((mqttOpts) =>
         new MqttWebRtcTransport({
           ...mqttOpts,
+          signalKey: this.signalKey,
           onPeerConnected: (peerId) => {
             if (!this.destroyed) {
               this.onPeerConnected?.(peerId);
@@ -309,6 +320,8 @@ export class HybridP2pFirstTransport implements RelayTransport {
     this.p2p = createP2p({
       topic: this.topic,
       senderId: this.senderId,
+      signalKey: this.signalKey,
+      signalSecret: this.signalSecret,
       onConnected: (endpoint) => {
         if (this.destroyed) return;
         this.p2pReady = true;
@@ -500,6 +513,7 @@ export function createRelayTransport(options: RelayTransportOptions): RelayTrans
       topic: options.topic,
       retainedTopic: options.retainedTopic,
       senderId: options.senderId,
+      signalKey: options.signalKey,
       onConnected: options.onConnected,
       onDisconnected: options.onDisconnected,
       onPeerConnected: options.onPeerConnected,

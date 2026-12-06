@@ -14,6 +14,12 @@ export interface McpBridgeRoomSummary {
   updatedAt: number;
 }
 
+export interface McpWriteConfirmationRequest {
+  action: 'patch_code' | 'replace_code' | 'run_code';
+  roomId: string;
+  summary: string;
+}
+
 export interface McpBridgeAdapter {
   tabId: string;
   getRoomId: () => string;
@@ -25,6 +31,11 @@ export interface McpBridgeAdapter {
   getPeers: () => PeerUser[];
   replaceCode: (code: string, language?: Language) => Promise<void>;
   runCode: () => void;
+  /**
+   * Security [#12]: Explicit human confirmation hook before applying write/execute MCP actions
+   * (`patch_code`, `replace_code`, `run_code`) to defend against indirect prompt injection.
+   */
+  confirmWriteAction?: (req: McpWriteConfirmationRequest) => Promise<boolean>;
 }
 
 export interface PatchResult {
@@ -175,14 +186,38 @@ export function startMcpEditorBridge(adapter: McpBridgeAdapter): () => void {
       return;
     }
 
+    const authorizeWriteAction = async (
+      action: 'patch_code' | 'replace_code' | 'run_code',
+      summary: string,
+    ): Promise<boolean> => {
+      if (!adapter.confirmWriteAction) return true;
+      try {
+        return await adapter.confirmWriteAction({
+          action,
+          roomId: adapter.getRoomId(),
+          summary,
+        });
+      } catch {
+        return false;
+      }
+    };
+
     if (msg.action === 'run_code') {
-      adapter.runCode();
-      reply(msg.requestId, true, {
-        roomId: adapter.getRoomId(),
-        language: adapter.getLanguage(),
-        triggered: true,
-        note: 'Execution started in the live coding-pages tab. Call get_active_code shortly to read updated console output.',
-      });
+      void authorizeWriteAction('run_code', `Run ${adapter.getLanguage()} code in room ${adapter.getRoomId()}`).then(
+        (approved) => {
+          if (!approved) {
+            reply(msg.requestId, false, undefined, 'Execution denied by user in the active coding-pages tab.');
+            return;
+          }
+          adapter.runCode();
+          reply(msg.requestId, true, {
+            roomId: adapter.getRoomId(),
+            language: adapter.getLanguage(),
+            triggered: true,
+            note: 'Execution started in the live coding-pages tab. Call get_active_code shortly to read updated console output.',
+          });
+        },
+      );
       return;
     }
 
@@ -209,24 +244,34 @@ export function startMcpEditorBridge(adapter: McpBridgeAdapter): () => void {
         return;
       }
       const nextLang = isSupportedLanguage(rawLang) ? rawLang : undefined;
-      void adapter
-        .replaceCode(rawCode, nextLang)
-        .then(() => {
-          reply(msg.requestId, true, {
-            roomId: adapter.getRoomId(),
-            language: nextLang ?? adapter.getLanguage(),
-            lineCount: rawCode ? rawCode.split('\n').length : 0,
-            applied: true,
+      const lineCount = rawCode ? rawCode.split('\n').length : 0;
+      void authorizeWriteAction(
+        'replace_code',
+        `Replace entire buffer (${lineCount} lines${nextLang ? `, switch to ${nextLang}` : ''})`,
+      ).then((approved) => {
+        if (!approved) {
+          reply(msg.requestId, false, undefined, 'Code replacement denied by user in the active coding-pages tab.');
+          return;
+        }
+        return adapter
+          .replaceCode(rawCode, nextLang)
+          .then(() => {
+            reply(msg.requestId, true, {
+              roomId: adapter.getRoomId(),
+              language: nextLang ?? adapter.getLanguage(),
+              lineCount,
+              applied: true,
+            });
+          })
+          .catch((err) => {
+            reply(
+              msg.requestId,
+              false,
+              undefined,
+              err instanceof Error ? err.message : String(err),
+            );
           });
-        })
-        .catch((err) => {
-          reply(
-            msg.requestId,
-            false,
-            undefined,
-            err instanceof Error ? err.message : String(err),
-          );
-        });
+      });
       return;
     }
 
@@ -244,25 +289,35 @@ export function startMcpEditorBridge(adapter: McpBridgeAdapter): () => void {
         reply(msg.requestId, false, undefined, patched.error || 'Patch failed.');
         return;
       }
-      void adapter
-        .replaceCode(patched.nextCode)
-        .then(() => {
-          reply(msg.requestId, true, {
-            roomId: adapter.getRoomId(),
-            language: adapter.getLanguage(),
-            replacements: patched.replacements,
-            lineCount: patched.nextCode ? patched.nextCode.split('\n').length : 0,
-            applied: true,
+      const nextCode = patched.nextCode;
+      void authorizeWriteAction(
+        'patch_code',
+        `Patch ${patched.replacements} snippet${patched.replacements === 1 ? '' : 's'} in room ${adapter.getRoomId()}`,
+      ).then((approved) => {
+        if (!approved) {
+          reply(msg.requestId, false, undefined, 'Code patch denied by user in the active coding-pages tab.');
+          return;
+        }
+        return adapter
+          .replaceCode(nextCode)
+          .then(() => {
+            reply(msg.requestId, true, {
+              roomId: adapter.getRoomId(),
+              language: adapter.getLanguage(),
+              replacements: patched.replacements,
+              lineCount: nextCode ? nextCode.split('\n').length : 0,
+              applied: true,
+            });
+          })
+          .catch((err) => {
+            reply(
+              msg.requestId,
+              false,
+              undefined,
+              err instanceof Error ? err.message : String(err),
+            );
           });
-        })
-        .catch((err) => {
-          reply(
-            msg.requestId,
-            false,
-            undefined,
-            err instanceof Error ? err.message : String(err),
-          );
-        });
+      });
     }
   };
 

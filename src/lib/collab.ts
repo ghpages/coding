@@ -775,6 +775,8 @@ export class CollabSession {
       mode: this.syncMode,
       topic: nextTopic,
       senderId: this.doc.clientID,
+      signalKey: this.roomKey,
+      signalSecret: this.roomKeyB64,
       onConnected: () => {
         if (this.destroyed) return;
         this.relayConnected = true;

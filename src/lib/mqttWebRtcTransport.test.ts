@@ -1,9 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { generateRoomKeyBase64Url, importRoomKey } from './crypto';
 import {
   MqttWebRtcTransport,
+  decodeEncryptedMqttSignalPacket,
   decodeMqttWirePacket,
+  encodeEncryptedMqttSignalPacket,
   encodeMqttDataPacket,
   encodeMqttSignalPacket,
+  isEncryptedMqttSignalPacket,
 } from './mqttWebRtcTransport';
 import type { RelayTransport } from './relayTransport';
 
@@ -73,5 +77,30 @@ describe('mqttWebRtcTransport', () => {
     emitMqttIncoming!(encodeMqttDataPacket(new Uint8Array([4, 5, 6])), 20);
     expect(received).toEqual([[4, 5, 6]]);
     transport.destroy();
+  });
+
+  it('encrypts MQTT WebRTC signaling frames with AES-256-GCM (SIG\\x02) and rejects wrong key or tampered AAD', async () => {
+    const keyA = (await importRoomKey(generateRoomKeyBase64Url()))!;
+    const keyB = (await importRoomKey(generateRoomKeyBase64Url()))!;
+    const msg = {
+      t: 'offer' as const,
+      from: 'p-host',
+      to: 'p-guest',
+      sdp: 'v=0\r\no=- 123456 2 IN IP4 192.0.2.1\r\ns=-\r\n',
+      senderId: 42,
+    };
+
+    const wire = await encodeEncryptedMqttSignalPacket(msg, keyA, 'sig|room-topic-1');
+    expect(isEncryptedMqttSignalPacket(wire)).toBe(true);
+    // Plaintext SDP / IP must NOT appear in wire ciphertext
+    expect(new TextDecoder().decode(wire)).not.toContain('192.0.2.1');
+    expect(new TextDecoder().decode(wire)).not.toContain('p-host');
+
+    const decoded = await decodeEncryptedMqttSignalPacket(wire, keyA, 'sig|room-topic-1');
+    expect(decoded).toEqual(msg);
+
+    // Wrong key or wrong AAD must fail decryption cleanly
+    expect(await decodeEncryptedMqttSignalPacket(wire, keyB, 'sig|room-topic-1')).toBeNull();
+    expect(await decodeEncryptedMqttSignalPacket(wire, keyA, 'sig|other-topic')).toBeNull();
   });
 });
