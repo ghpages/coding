@@ -249,8 +249,7 @@ export function RoomAccessTab({
                     <span>Anyone · View</span>
                   </span>
                   <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
-                    Anyone with the <code className="font-mono">#k=...</code> link can view live
-                    (read-only).
+                    Anyone with the room link can view live (read-only).
                   </span>
                 </button>
 
@@ -270,7 +269,7 @@ export function RoomAccessTab({
                     <span>Anyone · Edit</span>
                   </span>
                   <span className="text-[11px] text-[var(--fg-muted)] leading-snug">
-                    Anyone with the <code className="font-mono">#k=...</code> link can edit.
+                    Anyone with the room link can edit without approval.
                   </span>
                 </button>
               </div>

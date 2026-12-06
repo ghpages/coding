@@ -1316,7 +1316,6 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     (nextMode: AccessMode) => {
       if (roleRef.current !== 'host' || nextMode === accessModeRef.current) return;
 
-      const prevMode = accessModeRef.current;
       let activeKeyB64 = roomKeyB64Ref.current ?? generateRoomKeyBase64Url();
       let approvedPendingCount = 0;
 
@@ -1335,9 +1334,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         const guestRole: GuestRole = nextMode === 'e2ee-view' ? 'viewer' : 'editor';
         sessionRef.current?.setLinkAccessMode(nextMode);
         approvedPendingCount =
-          accessCtrlRef.current?.setAutoApprove(guestRole, activeKeyB64, {
-            approveExistingPending: prevMode === 'approval',
-          }) ?? 0;
+          accessCtrlRef.current?.setAutoApprove(guestRole, activeKeyB64) ?? 0;
         // Also align any previously approved guests with the new link permission
         for (const m of accessCtrlRef.current?.getApprovedMembers() ?? []) {
           if (m.role !== guestRole) {

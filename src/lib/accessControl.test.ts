@@ -364,96 +364,8 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     host.destroy();
   });
 
-  it('requires valid HMAC keyProof for auto-approve in Anyone Edit/View mode and rejects unauthenticated knockers', async () => {
+  it('auto-approves bare ?room= guests in Anyone Edit/View mode while keeping revoked guests and Host Approval mode gated', async () => {
     const roomId = `auto-approve-${Math.random().toString(36).slice(2, 8)}`;
-    const roomKey = generateRoomKeyBase64Url();
-    const staleKey = generateRoomKeyBase64Url();
-    let hostFp = '';
-    let pendingCount = 0;
-
-    const host = new AccessController({
-      roomId,
-      isHost: true,
-      userName: 'Host',
-      userColor: '#2f81f7',
-      enableNetwork: false,
-      getRoomKeyB64: () => roomKey,
-      onHostReady: (kp) => {
-        hostFp = kp.fingerprint;
-      },
-      onPendingChange: (reqs) => {
-        pendingCount = reqs.length;
-      },
-    });
-    await host.ready;
-    host.setAutoApprove('editor', roomKey);
-
-    // 1. Stranger who ONLY knows roomId (no keyProof) must NOT be auto-approved!
-    let strangerGranted: { roomKeyB64: string; role: string } | null = null;
-    const stranger = new AccessController({
-      roomId,
-      isHost: false,
-      userName: 'StrangerOnlyRoomId',
-      userColor: '#f85149',
-      pinnedHostFingerprint: hostFp,
-      enableNetwork: false,
-      onGuestGranted: (payload) => {
-        strangerGranted = payload;
-      },
-    });
-    await stranger.ready;
-    await stranger.startKnocking('StrangerOnlyRoomId');
-    await new Promise((r) => setTimeout(r, 120));
-    expect(strangerGranted).toBeNull();
-    expect(pendingCount).toBe(1);
-
-    // 2. Revoked ex-member presenting stale rotated key must NOT be auto-approved!
-    let staleGranted: { roomKeyB64: string; role: string } | null = null;
-    const staleGuest = new AccessController({
-      roomId,
-      isHost: false,
-      userName: 'StaleKeyGuest',
-      userColor: '#d29922',
-      pinnedHostFingerprint: hostFp,
-      enableNetwork: false,
-      getRoomKeyB64: () => staleKey,
-      onGuestGranted: (payload) => {
-        staleGranted = payload;
-      },
-    });
-    await staleGuest.ready;
-    await staleGuest.startKnocking('StaleKeyGuest');
-    await new Promise((r) => setTimeout(r, 120));
-    expect(staleGranted).toBeNull();
-    expect(pendingCount).toBe(2);
-
-    // 3. Legitimate peer holding the current roomKey (valid HMAC keyProof) IS auto-approved!
-    let validGranted: { roomKeyB64: string; role: string } | null = null;
-    const validGuest = new AccessController({
-      roomId,
-      isHost: false,
-      userName: 'ValidKeyGuest',
-      userColor: '#3fb950',
-      pinnedHostFingerprint: hostFp,
-      enableNetwork: false,
-      getRoomKeyB64: () => roomKey,
-      onGuestGranted: (payload) => {
-        validGranted = payload;
-      },
-    });
-    await validGuest.ready;
-    await validGuest.startKnocking('ValidKeyGuest');
-    await new Promise((r) => setTimeout(r, 120));
-    expect(validGranted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
-
-    stranger.destroy();
-    staleGuest.destroy();
-    validGuest.destroy();
-    host.destroy();
-  });
-
-  it('admits already-pending Approval guests when Host switches to Anyone Edit while keeping revoked and future unauthenticated knockers blocked', async () => {
-    const roomId = `switch-approve-${Math.random().toString(36).slice(2, 8)}`;
     const initialKey = generateRoomKeyBase64Url();
     const rotatedKey = generateRoomKeyBase64Url();
     let currentKey = initialKey;
@@ -476,36 +388,7 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     });
     await host.ready;
 
-    // 1. Revoked ex-member joins, gets approved, then gets revoked & re-knocks
-    let revokedRegranted: { roomKeyB64: string; role: string } | null = null;
-    const revokedGuest = new AccessController({
-      roomId,
-      isHost: false,
-      guestId: 'guest-revoked',
-      userName: 'RevokedEx',
-      userColor: '#f85149',
-      pinnedHostFingerprint: hostFp,
-      enableNetwork: false,
-      onGuestGranted: (payload) => {
-        revokedRegranted = payload;
-      },
-    });
-    await revokedGuest.ready;
-    await revokedGuest.startKnocking('RevokedEx');
-    await new Promise((r) => setTimeout(r, 80));
-    expect(await host.approveRequest('guest-revoked', 'editor', initialKey)).toBe(true);
-    await new Promise((r) => setTimeout(r, 80));
-
-    currentKey = rotatedKey;
-    expect(await host.revokeMemberAndRekey('guest-revoked', rotatedKey)).toBe(true);
-    await new Promise((r) => setTimeout(r, 80));
-    revokedRegranted = null;
-
-    // Revoked ex-member knocks again while room is in Host Approval mode
-    await revokedGuest.startKnocking('RevokedEx');
-    await new Promise((r) => setTimeout(r, 80));
-
-    // 2. Legitimate waiting guest knocks in Host Approval mode (no #k= / no keyProof)
+    // 1. In Host Approval mode, a waiting guest stays pending until Host switches to Anyone Edit
     let waitingGranted: { roomKeyB64: string; role: string } | null = null;
     const waitingGuest = new AccessController({
       roomId,
@@ -513,7 +396,7 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
       guestId: 'guest-waiting',
       userName: 'WaitingAlice',
       userColor: '#3fb950',
-      pinnedHostFingerprint: hostFp,
+      pinnedHostFingerprint: null,
       enableNetwork: false,
       onGuestGranted: (payload) => {
         waitingGranted = payload;
@@ -522,41 +405,91 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     await waitingGuest.ready;
     await waitingGuest.startKnocking('WaitingAlice');
     await new Promise((r) => setTimeout(r, 80));
-    expect(pending).toHaveLength(2);
+    expect(waitingGranted).toBeNull();
+    expect(pending.map((r) => r.guestId)).toEqual(['guest-waiting']);
 
-    // 3. Host explicitly switches Host Approval -> Anyone Edit
-    const admitted = host.setAutoApprove('editor', rotatedKey, { approveExistingPending: true });
-    expect(admitted).toBe(1);
+    // 2. Host switches to Anyone Edit -> already-waiting guest is immediately admitted
+    expect(host.setAutoApprove('editor', initialKey)).toBe(1);
     await new Promise((r) => setTimeout(r, 120));
+    expect(waitingGranted).toEqual({ roomKeyB64: initialKey, role: 'editor' });
+    expect(pending).toHaveLength(0);
 
-    // Waiting guest IS admitted immediately; revoked ex-member stays pending!
-    expect(waitingGranted).toEqual({ roomKeyB64: rotatedKey, role: 'editor' });
-    expect(revokedRegranted).toBeNull();
-    expect(pending.map((r) => r.guestId)).toEqual(['guest-revoked']);
-
-    // 4. Future unauthenticated knocker AFTER switch still cannot auto-approve without keyProof
-    let lateStrangerGranted: { roomKeyB64: string; role: string } | null = null;
-    const lateStranger = new AccessController({
+    // 3. New guest joining via bare ?room=... (no #k=, no #h=) is auto-approved immediately
+    let bareGranted: { roomKeyB64: string; role: string } | null = null;
+    const bareGuest = new AccessController({
       roomId,
       isHost: false,
-      guestId: 'guest-late',
-      userName: 'LateStranger',
+      guestId: 'guest-bare',
+      userName: 'BareUrlGuest',
       userColor: '#d29922',
+      pinnedHostFingerprint: null,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        bareGranted = payload;
+      },
+    });
+    await bareGuest.ready;
+    await bareGuest.startKnocking('BareUrlGuest');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(bareGranted).toEqual({ roomKeyB64: initialKey, role: 'editor' });
+
+    // 4. Host revokes bareGuest -> re-knocking in Anyone Edit/View mode does NOT auto-approve them
+    currentKey = rotatedKey;
+    expect(await host.revokeMemberAndRekey('guest-bare', rotatedKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    bareGranted = null;
+
+    await bareGuest.startKnocking('BareUrlGuest');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(bareGranted).toBeNull();
+    expect(pending.map((r) => r.guestId)).toEqual(['guest-bare']);
+
+    // 5. Switching to Anyone View admits a new bare ?room=... guest as viewer, still blocking revoked guest
+    expect(host.setAutoApprove('viewer', rotatedKey)).toBe(0);
+    let viewerGranted: { roomKeyB64: string; role: string } | null = null;
+    const viewerGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-viewer',
+      userName: 'ViewerGuest',
+      userColor: '#a371f7',
       pinnedHostFingerprint: hostFp,
       enableNetwork: false,
       onGuestGranted: (payload) => {
-        lateStrangerGranted = payload;
+        viewerGranted = payload;
       },
     });
-    await lateStranger.ready;
-    await lateStranger.startKnocking('LateStranger');
+    await viewerGuest.ready;
+    await viewerGuest.startKnocking('ViewerGuest');
     await new Promise((r) => setTimeout(r, 120));
-    expect(lateStrangerGranted).toBeNull();
-    expect(pending.map((r) => r.guestId)).toEqual(['guest-revoked', 'guest-late']);
+    expect(viewerGranted).toEqual({ roomKeyB64: rotatedKey, role: 'viewer' });
+    expect(bareGranted).toBeNull();
 
-    revokedGuest.destroy();
+    // 6. Switching back to Host Approval stops auto-approving new bare ?room=... guests
+    host.setAutoApprove(null);
+    let gatedGranted: { roomKeyB64: string; role: string } | null = null;
+    const gatedGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-gated',
+      userName: 'GatedGuest',
+      userColor: '#f85149',
+      pinnedHostFingerprint: null,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        gatedGranted = payload;
+      },
+    });
+    await gatedGuest.ready;
+    await gatedGuest.startKnocking('GatedGuest');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(gatedGranted).toBeNull();
+    expect(pending.map((r) => r.guestId)).toEqual(['guest-bare', 'guest-gated']);
+
     waitingGuest.destroy();
-    lateStranger.destroy();
+    bareGuest.destroy();
+    viewerGuest.destroy();
+    gatedGuest.destroy();
     host.destroy();
   });
 

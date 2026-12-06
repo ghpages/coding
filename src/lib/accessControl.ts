@@ -562,7 +562,6 @@ export class AccessController {
   private hostSigningKeyPair: HostSigningKeyPair | null = null;
   private hostSeq = 0;
   private pendingMap = new Map<string, JoinRequest>();
-  private pendingKeyProofs = new Map<string, string>();
   private approvedMap = new Map<string, ApprovedMember>();
   private revokedGuestIds = new Set<string>();
   private revokedPubKeys = new Set<string>();
@@ -850,29 +849,19 @@ export class AccessController {
         sasCode,
         requestedAt: Date.now(),
       });
-      if (msg.keyProof) {
-        this.pendingKeyProofs.set(msg.guestId, msg.keyProof);
-      } else {
-        this.pendingKeyProofs.delete(msg.guestId);
-      }
 
-      // Security: ONLY auto-approve in Anyone-with-link mode if the knocker proves
-      // possession of the current room key via HMAC (`keyProof`). Unauthenticated knockers
-      // who only know `roomId` (or were previously revoked + rekeyed) NEVER receive the key
-      // automatically and remain in the Host's manual approval queue.
-      if (this.autoApproveRole && msg.keyProof) {
+      // Anyone-with-link mode (Anyone Edit / Anyone View): automatically admit non-revoked
+      // knockers who know the 128-bit roomId (even when #k= was stripped from ?room=...),
+      // while keeping explicitly revoked guests blocked in the manual approval queue.
+      if (
+        this.autoApproveRole &&
+        !this.revokedGuestIds.has(msg.guestId) &&
+        !this.revokedPubKeys.has(publicKeyIdentity(msg.guestPubJwk))
+      ) {
         const keyB64 = this.getRoomKeyB64?.();
         if (keyB64) {
-          const expectedProof = await computeKnockKeyProof(
-            this.roomId,
-            msg.guestId,
-            msg.requestId,
-            keyB64,
-          );
-          if (!this.destroyed && msg.keyProof === expectedProof) {
-            void this.approveRequest(msg.guestId, this.autoApproveRole, keyB64);
-            return;
-          }
+          void this.approveRequest(msg.guestId, this.autoApproveRole, keyB64);
+          return;
         }
       }
 
@@ -1020,19 +1009,12 @@ export class AccessController {
   }
 
   /**
-   * Configures automatic approval for knockers who prove possession of the current room key
-   * via HMAC (`keyProof`) when Host switches to an Anyone-with-link mode.
-   *
-   * When `approveExistingPending` is true (explicit Host transition from Host Approval to
-   * Anyone Edit/View), non-revoked guests who are ALREADY waiting in the Host's visible
-   * pending queue are admitted immediately, while all future incoming knocks without a valid
-   * `keyProof` remain gated in the manual approval queue.
+   * Configures automatic approval in Anyone-with-link modes (Anyone Edit / Anyone View).
+   * Admits all non-revoked guests currently waiting in the pending queue as well as future
+   * knockers who know the 128-bit roomId (even without #k=), while keeping explicitly
+   * revoked guests gated in the manual approval queue.
    */
-  setAutoApprove(
-    role: GuestRole | null,
-    roomKeyB64?: string | null,
-    options?: { approveExistingPending?: boolean },
-  ): number {
+  setAutoApprove(role: GuestRole | null, roomKeyB64?: string | null): number {
     if (!this.isHost) return 0;
     this.autoApproveRole = role;
     if (!role) return 0;
@@ -1040,24 +1022,14 @@ export class AccessController {
     if (!keyB64) return 0;
     let admittedCount = 0;
     for (const [guestId, req] of Array.from(this.pendingMap.entries())) {
-      if (options?.approveExistingPending) {
-        if (
-          this.revokedGuestIds.has(guestId) ||
-          this.revokedPubKeys.has(publicKeyIdentity(req.guestPubJwk))
-        ) {
-          continue;
-        }
-        admittedCount += 1;
-        void this.approveRequest(guestId, role, keyB64);
+      if (
+        this.revokedGuestIds.has(guestId) ||
+        this.revokedPubKeys.has(publicKeyIdentity(req.guestPubJwk))
+      ) {
         continue;
       }
-      const proof = this.pendingKeyProofs.get(guestId);
-      if (!proof) continue;
-      void computeKnockKeyProof(this.roomId, guestId, req.requestId, keyB64).then((expected) => {
-        if (!this.destroyed && this.autoApproveRole === role && proof === expected) {
-          void this.approveRequest(guestId, role, keyB64);
-        }
-      });
+      admittedCount += 1;
+      void this.approveRequest(guestId, role, keyB64);
     }
     return admittedCount;
   }
@@ -1079,7 +1051,6 @@ export class AccessController {
     );
 
     this.pendingMap.delete(guestId);
-    this.pendingKeyProofs.delete(guestId);
     this.revokedGuestIds.delete(guestId);
     this.revokedPubKeys.delete(publicKeyIdentity(req.guestPubJwk));
     this.approvedMap.set(guestId, {
@@ -1127,7 +1098,6 @@ export class AccessController {
     if (!req) return false;
 
     this.pendingMap.delete(guestId);
-    this.pendingKeyProofs.delete(guestId);
     const seq = this.nextHostSeq();
     void this.signAndSendHostMessage({
       type: 'deny',
