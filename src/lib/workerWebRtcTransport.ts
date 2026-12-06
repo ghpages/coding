@@ -45,6 +45,7 @@ const DEFAULT_ICE_SERVERS: RTCIceServer[] = [
 ];
 
 export type WorkerSignalMessage =
+  | { t: 'welcome'; peerId: string }
   | { t: 'hello'; from: string; senderId?: number }
   | { t: 'offer'; from: string; to: string; sdp: string; senderId?: number }
   | { t: 'answer'; from: string; to: string; sdp: string; senderId?: number }
@@ -118,19 +119,27 @@ export function parseWorkerSignalMessage(raw: unknown): WorkerSignalMessage | nu
   if (typeof raw !== 'string' || raw === 'pong' || raw.length === 0 || raw.length > MAX_SDP_CHARS + 4096) {
     return null;
   }
-  let parsed: Partial<WorkerSignalMessage>;
+  let parsed: Record<string, unknown>;
   try {
-    parsed = JSON.parse(raw) as Partial<WorkerSignalMessage>;
+    parsed = JSON.parse(raw) as Record<string, unknown>;
   } catch {
     return null;
   }
-  if (!parsed || typeof parsed !== 'object' || typeof parsed.from !== 'string') return null;
+  if (!parsed || typeof parsed !== 'object') return null;
+
+  if (parsed.t === 'welcome') {
+    const peerId = parsed.peerId;
+    if (typeof peerId === 'string' && peerId.length > 0 && peerId.length <= 48) {
+      return { t: 'welcome', peerId };
+    }
+    return null;
+  }
+
+  if (typeof parsed.from !== 'string') return null;
   if (parsed.from.length === 0 || parsed.from.length > 48) return null;
 
   const remoteSenderId =
-    typeof (parsed as { senderId?: unknown }).senderId === 'number'
-      ? (parsed as { senderId: number }).senderId >>> 0
-      : undefined;
+    typeof parsed.senderId === 'number' ? (parsed.senderId as number) >>> 0 : undefined;
 
   if (parsed.t === 'hello') {
     return { t: 'hello', from: parsed.from, senderId: remoteSenderId };
@@ -163,7 +172,7 @@ export function parseWorkerSignalMessage(raw: unknown): WorkerSignalMessage | nu
       t: 'ice',
       from: parsed.from,
       to: parsed.to,
-      candidate: parsed.candidate,
+      candidate: parsed.candidate as RTCIceCandidateInit,
     };
   }
   return null;
@@ -181,7 +190,7 @@ export function parseWorkerSignalMessage(raw: unknown): WorkerSignalMessage | nu
 export class WorkerWebRtcTransport implements RelayTransport {
   private readonly wsUrl: string;
   private readonly senderId: number;
-  private readonly selfPeerId: string;
+  private selfPeerId: string;
   private readonly iceServers: RTCIceServer[];
   private readonly connectTimeoutMs: number;
   private readonly webrtcTimeoutMs: number;
@@ -287,7 +296,15 @@ export class WorkerWebRtcTransport implements RelayTransport {
     ws.onmessage = (ev) => {
       if (this.destroyed || this.ws !== ws) return;
       const msg = parseWorkerSignalMessage(ev.data);
-      if (!msg || msg.from === this.selfPeerId) return;
+      if (!msg) return;
+      if (msg.t === 'welcome') {
+        if (this.selfPeerId !== msg.peerId) {
+          this.selfPeerId = msg.peerId;
+          this.sendSignal({ t: 'hello', from: this.selfPeerId, senderId: this.senderId });
+        }
+        return;
+      }
+      if (msg.from === this.selfPeerId) return;
       void this.handleSignal(msg);
     };
 
@@ -367,7 +384,7 @@ export class WorkerWebRtcTransport implements RelayTransport {
     }
   }
 
-  private sendSignal(msg: Exclude<WorkerSignalMessage, { t: 'bye' }>): void {
+  private sendSignal(msg: Exclude<WorkerSignalMessage, { t: 'bye' } | { t: 'welcome' }>): void {
     if (this.destroyed || !this.ws || !this.wsConnected || this.ws.readyState !== 1) return;
     try {
       this.ws.send(JSON.stringify(msg));
@@ -532,7 +549,7 @@ export class WorkerWebRtcTransport implements RelayTransport {
     this.links.delete(peerId);
   }
 
-  private async handleSignal(msg: WorkerSignalMessage): Promise<void> {
+  private async handleSignal(msg: Exclude<WorkerSignalMessage, { t: 'welcome' }>): Promise<void> {
     if (this.destroyed) return;
 
     if (msg.t === 'bye') {

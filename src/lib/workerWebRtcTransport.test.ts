@@ -120,6 +120,10 @@ describe('workerWebRtcTransport', () => {
   it('validates signaling JSON frames and ignores keepalive pong / malformed messages', () => {
     expect(parseWorkerSignalMessage('pong')).toBeNull();
     expect(parseWorkerSignalMessage('not-json')).toBeNull();
+    expect(parseWorkerSignalMessage(JSON.stringify({ t: 'welcome', peerId: 'p-srv12345' }))).toEqual({
+      t: 'welcome',
+      peerId: 'p-srv12345',
+    });
     expect(parseWorkerSignalMessage(JSON.stringify({ t: 'hello', from: 'peer-1', senderId: 42 }))).toEqual({
       t: 'hello',
       from: 'peer-1',

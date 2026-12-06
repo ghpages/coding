@@ -14,17 +14,23 @@
 
 const ALLOWED_PATHS = new Set(['/login/device/code', '/login/oauth/access_token']);
 
-function corsHeaders(request, env) {
-  const origin = request.headers.get('Origin') || '*';
-  const allowedList = (env.ALLOWED_ORIGINS || '')
+function parseAllowedOrigins(env) {
+  return (env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
-  const isLocalDev = /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin);
-  const allowOrigin =
-    allowedList.length === 0 || allowedList.includes(origin) || isLocalDev
-      ? origin
-      : allowedList[0];
+}
+
+function isOriginAllowed(origin, env) {
+  const allowedList = parseAllowedOrigins(env);
+  if (allowedList.length === 0) return false;
+  if (!origin) return false;
+  return allowedList.includes(origin);
+}
+
+function corsHeaders(request, env) {
+  const origin = request.headers.get('Origin') || '';
+  const allowOrigin = isOriginAllowed(origin, env) ? origin : 'null';
 
   return {
     'Access-Control-Allow-Origin': allowOrigin,
@@ -42,6 +48,14 @@ export default {
 
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers });
+    }
+
+    const origin = request.headers.get('Origin') || '';
+    if (!isOriginAllowed(origin, env)) {
+      return new Response(JSON.stringify({ error: 'Origin not allowed' }), {
+        status: 403,
+        headers: { ...headers, 'Content-Type': 'application/json' },
+      });
     }
 
     if (request.method !== 'POST' || !ALLOWED_PATHS.has(url.pathname)) {

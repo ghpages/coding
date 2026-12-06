@@ -198,7 +198,9 @@ function resolveInitialRoute(): InitialRoute {
       };
     }
 
-    // Anyone holding a valid #k=<roomKey> link enters immediately without waiting for approval
+    // Anyone holding a valid #k=<roomKey> link enters immediately without waiting for approval.
+    // Security [#9]: Preserve #h=<hostFingerprint> when present so Link/View guests pin the
+    // real Host signing key and reject forged `room-closed` commands from other link holders.
     if (hashKey) {
       const linkMode: AccessMode = urlAccessMode === 'e2ee-view' ? 'e2ee-view' : 'e2ee-link';
       return {
@@ -206,7 +208,7 @@ function resolveInitialRoute(): InitialRoute {
         isNewRoom: false,
         snapshot: null,
         roomKeyB64: hashKey,
-        hostFingerprint: null,
+        hostFingerprint: hashHostFp,
         accessMode: linkMode,
         syncMode: urlSyncMode,
         role: linkMode === 'e2ee-view' ? 'viewer' : 'editor',
@@ -1828,6 +1830,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
   return {
     roomId,
+    hostFingerprint,
     session,
     sessionRef,
     accessMode,

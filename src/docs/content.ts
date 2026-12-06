@@ -147,7 +147,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         {
           title: 'Opaque-Origin Code Sandboxes',
           badge: 'Local First',
-          desc: 'JavaScript, TypeScript, Python (Pyodide Wasm), and Dart run inside sandboxed iframes without allow-same-origin, blocking access to IndexedDB and keys.',
+          desc: 'JavaScript, TypeScript, and Python (Pyodide Wasm) run inside sandboxed iframes without allow-same-origin, blocking access to IndexedDB and keys; Kotlin & Dart compile via explicit external APIs.',
         },
         {
           title: 'Shared Live Console Output',
@@ -280,7 +280,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
         {
           title: 'Opaque-Origin Execution Sandboxes & CSP',
-          body: 'JS, TS, Python (Pyodide), and Dart run inside <iframe sandbox="allow-scripts"> without allow-same-origin, paired with strict inner CSPs (connect-src none for JS/TS/Dart), execution timeouts, and sanitized remote awareness styles.',
+          body: 'JS, TS, and Python (Pyodide) run inside <iframe sandbox="allow-scripts"> without allow-same-origin, paired with strict inner CSPs (connect-src none for JS/TS), execution timeouts, and sanitized remote awareness styles. Kotlin and Dart execute via external compiler APIs with explicit confirmation.',
         },
       ],
       boundariesTitle: 'Honest security boundaries',
@@ -442,7 +442,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         {
           title: '不透明來源瀏覽器沙盒',
           badge: '本地優先',
-          desc: 'JS、TS、Python (Pyodide Wasm) 與 Dart 皆在無 allow-same-origin 的 <iframe sandbox="allow-scripts"> 中執行，徹底隔離宿主 IndexedDB 與金鑰。',
+          desc: 'JS、TS 與 Python (Pyodide Wasm) 皆在無 allow-same-origin 的 <iframe sandbox="allow-scripts"> 中執行，徹底隔離宿主 IndexedDB 與金鑰；Kotlin 與 Dart 則透過外部編譯 API 執行。',
         },
         {
           title: '多人共用即時執行輸出',
@@ -574,7 +574,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
         {
           title: '不透明來源沙盒與嚴格 CSP',
-          body: 'JS、TS、Python 與 Dart 皆在無 allow-same-origin 的 <iframe sandbox="allow-scripts"> 與獨立 MessageChannel 執行（JS/TS/Dart 內層 CSP 並封鎖 connect-src none），搭配逾時強制中止與 Awareness CSS 過濾。',
+          body: 'JS、TS 與 Python 皆在無 allow-same-origin 的 <iframe sandbox="allow-scripts"> 與獨立 MessageChannel 執行（JS/TS 內層 CSP 並封鎖 connect-src none），搭配逾時強制中止與 Awareness CSS 過濾；Kotlin 與 Dart 則經確認後送至外部編譯 API 執行。',
         },
       ],
       boundariesTitle: '誠實揭露的安全邊界',

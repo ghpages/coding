@@ -137,7 +137,7 @@ export function buildDisconnectPacket(): Uint8Array {
 
 export type ParsedMqttPacket =
   | { type: 'connack'; returnCode: number }
-  | { type: 'suback'; packetId: number }
+  | { type: 'suback'; packetId: number; returnCode: number }
   | { type: 'publish'; topic: string; payload: Uint8Array; retain: boolean }
   | { type: 'pingresp' }
   | { type: 'other'; packetType: number };
@@ -163,7 +163,8 @@ export function parseMqttPackets(buffer: Uint8Array): ParsedMqttPacket[] {
       packets.push({ type: 'connack', returnCode: buffer[bodyStart + 1] });
     } else if (packetType === PACKET_SUBACK && rem.length >= 2) {
       const packetId = (buffer[bodyStart] << 8) | buffer[bodyStart + 1];
-      packets.push({ type: 'suback', packetId });
+      const returnCode = rem.length >= 3 ? buffer[bodyStart + 2] : 0;
+      packets.push({ type: 'suback', packetId, returnCode });
     } else if (packetType === PACKET_PUBLISH && rem.length >= 2) {
       const qos = (header >> 1) & 0x03;
       const retain = Boolean(header & 0x01);
@@ -359,6 +360,10 @@ export class MqttRelayTransport {
             ws.close();
           }
         } else if (pkt.type === 'suback') {
+          if (pkt.returnCode === 0x80) {
+            ws.close();
+            return;
+          }
           if (pkt.packetId !== 1) continue;
           if (this.connectTimer) {
             clearTimeout(this.connectTimer);

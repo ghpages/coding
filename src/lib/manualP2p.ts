@@ -16,7 +16,7 @@ export interface ManualP2pSignal {
   role?: 'editor' | 'viewer';
 }
 
-const MAX_ENCODED_SIGNAL_CHARS = 32_768;
+const MAX_ENCODED_SIGNAL_CHARS = 12_288;
 const MAX_SDP_CHARS = 65_536;
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [

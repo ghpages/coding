@@ -4,10 +4,11 @@
  * - Runs on Cloudflare Workers Free Plan using SQLite-backed Durable Objects +
  *   WebSocket Hibernation API (`new_sqlite_classes = ["SignalingRoom"]`).
  * - Strictly relays lightweight WebRTC SDP/ICE signaling JSON frames
- *   (`hello`, `offer`, `answer`, `ice`, `bye`) scoped to opaque room topics.
+ *   (`welcome`, `hello`, `offer`, `answer`, `ice`, `bye`) scoped to opaque room topics.
+ * - Server assigns an authoritative `peerId` per WebSocket on connect and stamps `from`
+ *   on every relayed frame so clients cannot impersonate other peers or forge `bye`.
+ * - Enforces per-socket rate limiting and strict Origin checks when `ALLOWED_ORIGINS` is set.
  * - Stores ZERO document content, ZERO snapshots, and NEVER sees room keys or code.
- * - Once RTCDataChannels open, all Yjs CRDT & Awareness traffic flows purely P2P
- *   between browsers while the Durable Object hibernates.
  */
 
 import { DurableObject } from 'cloudflare:workers';
@@ -15,23 +16,30 @@ import { DurableObject } from 'cloudflare:workers';
 const MAX_PEERS_PER_ROOM = 24;
 const MAX_SIGNAL_BYTES = 65_536;
 const MAX_PEER_ID_LEN = 48;
+const RATE_LIMIT_WINDOW_MS = 10_000;
+const RATE_LIMIT_MAX_MSGS = 60;
 const SAFE_TOPIC_RE = /^[a-zA-Z0-9._-]{8,128}$/;
 const ALLOWED_SIGNAL_TYPES = new Set(['hello', 'offer', 'answer', 'ice']);
 
-function isOriginAllowed(origin, env) {
-  if (!origin) return true;
-  if (/^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin)) return true;
-  const allowedList = (env.ALLOWED_ORIGINS || '')
+function parseAllowedOrigins(env) {
+  return (env.ALLOWED_ORIGINS || '')
     .split(',')
     .map((s) => s.trim())
     .filter(Boolean);
+}
+
+function isOriginAllowed(origin, env, { requireOriginWhenConfigured = false } = {}) {
+  const allowedList = parseAllowedOrigins(env);
   if (allowedList.length === 0) return true;
+  if (!origin) return !requireOriginWhenConfigured;
   return allowedList.includes(origin);
 }
 
 function corsHeaders(request, env) {
-  const origin = request.headers.get('Origin') || '*';
-  const allowOrigin = isOriginAllowed(origin, env) ? origin : 'null';
+  const origin = request.headers.get('Origin') || '';
+  const allowedList = parseAllowedOrigins(env);
+  const allowOrigin =
+    allowedList.length === 0 ? origin || '*' : isOriginAllowed(origin, env) ? origin : 'null';
   return {
     'Access-Control-Allow-Origin': allowOrigin,
     'Access-Control-Allow-Methods': 'GET, OPTIONS',
@@ -41,7 +49,7 @@ function corsHeaders(request, env) {
   };
 }
 
-function parseSignalMessage(raw) {
+function parseSignalMessage(raw, assignedPeerId) {
   if (typeof raw !== 'string') return null;
   if (raw.length === 0 || raw.length > MAX_SIGNAL_BYTES) return null;
 
@@ -54,16 +62,16 @@ function parseSignalMessage(raw) {
 
   if (!parsed || typeof parsed !== 'object') return null;
   if (typeof parsed.t !== 'string' || !ALLOWED_SIGNAL_TYPES.has(parsed.t)) return null;
-  if (typeof parsed.from !== 'string' || parsed.from.length === 0 || parsed.from.length > MAX_PEER_ID_LEN) {
-    return null;
-  }
+
+  // Always stamp authoritative server-assigned peerId so clients cannot spoof `from`
+  const from = assignedPeerId;
 
   if (parsed.t === 'hello') {
     const senderId =
       typeof parsed.senderId === 'number' && Number.isFinite(parsed.senderId)
         ? parsed.senderId >>> 0
         : undefined;
-    return { t: 'hello', from: parsed.from, ...(senderId !== undefined ? { senderId } : {}) };
+    return { t: 'hello', from, ...(senderId !== undefined ? { senderId } : {}) };
   }
 
   if (typeof parsed.to !== 'string' || parsed.to.length === 0 || parsed.to.length > MAX_PEER_ID_LEN) {
@@ -80,7 +88,7 @@ function parseSignalMessage(raw) {
         : undefined;
     return {
       t: parsed.t,
-      from: parsed.from,
+      from,
       to: parsed.to,
       sdp: parsed.sdp,
       ...(senderId !== undefined ? { senderId } : {}),
@@ -91,7 +99,7 @@ function parseSignalMessage(raw) {
     if (!parsed.candidate || typeof parsed.candidate !== 'object') return null;
     return {
       t: 'ice',
-      from: parsed.from,
+      from,
       to: parsed.to,
       candidate: parsed.candidate,
     };
@@ -103,8 +111,20 @@ function parseSignalMessage(raw) {
 export class SignalingRoom extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
+    this.rateBuckets = new WeakMap();
     // Answer keepalive pings without waking the Durable Object isolate from hibernation.
     this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
+  }
+
+  checkRateLimit(ws) {
+    const now = Date.now();
+    const bucket = this.rateBuckets.get(ws);
+    if (!bucket || now - bucket.windowStart >= RATE_LIMIT_WINDOW_MS) {
+      this.rateBuckets.set(ws, { windowStart: now, count: 1 });
+      return true;
+    }
+    bucket.count += 1;
+    return bucket.count <= RATE_LIMIT_MAX_MSGS;
   }
 
   async fetch(request) {
@@ -121,8 +141,15 @@ export class SignalingRoom extends DurableObject {
     const pair = new WebSocketPair();
     const [client, server] = Object.values(pair);
 
+    const peerId = `p-${crypto.randomUUID().replace(/-/g, '').slice(0, 12)}`;
     this.ctx.acceptWebSocket(server);
-    server.serializeAttachment({ peerId: null });
+    server.serializeAttachment({ peerId });
+
+    try {
+      server.send(JSON.stringify({ t: 'welcome', peerId }));
+    } catch {
+      // ignore
+    }
 
     return new Response(null, {
       status: 101,
@@ -131,43 +158,36 @@ export class SignalingRoom extends DurableObject {
   }
 
   async webSocketMessage(ws, message) {
-    const signal = parseSignalMessage(message);
-    if (!signal) return;
-
-    const attachment = ws.deserializeAttachment() || { peerId: null };
-    if (attachment.peerId !== signal.from) {
-      ws.serializeAttachment({ peerId: signal.from });
+    if (!this.checkRateLimit(ws)) {
+      try {
+        ws.close(1008, 'Rate limit exceeded');
+      } catch {
+        // ignore
+      }
+      this.notifyPeerDeparted(ws);
+      return;
     }
+
+    const attachment = ws.deserializeAttachment();
+    if (!attachment || typeof attachment.peerId !== 'string') return;
+
+    const signal = parseSignalMessage(message, attachment.peerId);
+    if (!signal) return;
 
     const wire = JSON.stringify(signal);
     const sockets = this.ctx.getWebSockets();
 
     if (signal.to) {
-      // Unicast offer/answer/ice directly to the target peer (fallback broadcast if peer hasn't registered yet)
-      let delivered = false;
       for (const peer of sockets) {
         if (peer === ws) continue;
         const meta = peer.deserializeAttachment();
         if (meta && meta.peerId === signal.to) {
           try {
             peer.send(wire);
-            delivered = true;
           } catch {
             // ignore dead socket
           }
-        }
-      }
-      if (!delivered) {
-        for (const peer of sockets) {
-          if (peer === ws) continue;
-          const meta = peer.deserializeAttachment();
-          if (!meta || !meta.peerId) {
-            try {
-              peer.send(wire);
-            } catch {
-              // ignore dead socket
-            }
-          }
+          break;
         }
       }
       return;
@@ -242,7 +262,7 @@ export default {
 
     if (request.method === 'GET' && url.pathname.startsWith('/signal/')) {
       const origin = request.headers.get('Origin') || '';
-      if (!isOriginAllowed(origin, env)) {
+      if (!isOriginAllowed(origin, env, { requireOriginWhenConfigured: true })) {
         return new Response('Origin not allowed', { status: 403, headers });
       }
 

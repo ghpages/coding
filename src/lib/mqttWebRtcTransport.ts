@@ -175,6 +175,7 @@ export class MqttWebRtcTransport implements RelayTransport {
   private mqttReady = false;
   private peers = new Map<string, PeerLinkState>();
   private mqttOnlySenders = new Set<number>();
+  private hadWebRtcFailure = false;
   private helloRetryTimer: ReturnType<typeof setTimeout> | null = null;
   private lastTransport: ActiveSyncTransport | null = null;
   private destroyed = false;
@@ -283,7 +284,12 @@ export class MqttWebRtcTransport implements RelayTransport {
       next = 'p2p';
     } else if (openCount > 0 && needsMqttData) {
       next = 'p2p+mqtt';
-    } else if (webrtcSupported && this.mqttOnlySenders.size === 0 && !this.hasFailedPeer()) {
+    } else if (
+      webrtcSupported &&
+      this.mqttOnlySenders.size === 0 &&
+      !this.hasFailedPeer() &&
+      !this.hadWebRtcFailure
+    ) {
       // Waiting for peers or negotiating WebRTC via MQTT signaling — not an MQTT data fallback yet
       next = 'p2p';
     } else {
@@ -325,8 +331,12 @@ export class MqttWebRtcTransport implements RelayTransport {
 
     state.connectTimer = setTimeout(() => {
       if (!this.destroyed && !state.open) {
-        state.failed = true;
-        this.updateTransportMode();
+        this.hadWebRtcFailure = true;
+        if (state.remoteSenderId !== null) {
+          this.mqttOnlySenders.add(state.remoteSenderId);
+        }
+        // Release failed peer slot so MAX_RTC_PEERS cannot be exhausted by failed handshakes
+        this.removePeer(remotePeerId);
       }
     }, this.webrtcTimeoutMs);
 
@@ -348,9 +358,11 @@ export class MqttWebRtcTransport implements RelayTransport {
     pc.onconnectionstatechange = () => {
       if (this.destroyed) return;
       if (pc.connectionState === 'failed' || pc.connectionState === 'disconnected') {
-        state.open = false;
-        state.failed = true;
-        this.updateTransportMode();
+        this.hadWebRtcFailure = true;
+        if (state.remoteSenderId !== null) {
+          this.mqttOnlySenders.add(state.remoteSenderId);
+        }
+        this.removePeer(remotePeerId);
       } else if (pc.connectionState === 'closed') {
         this.removePeer(remotePeerId);
       }

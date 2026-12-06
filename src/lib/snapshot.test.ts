@@ -130,5 +130,21 @@ describe('snapshot encoding & URL helpers', () => {
       syncMode: 'nostr',
     });
     expect(new URL(withNostr).searchParams.get('sync')).toBe('nostr');
+
+    // Security [#9]: Link/View URLs embed both #k=<roomKey>&h=<hostFingerprint> for Host pinning
+    const key = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+    const fp = 'bbbbbbbbbbbbbbbbbbbbbb';
+    const pinnedLink = buildRoomUrl('https://ghpages.github.io/coding/', 'demo-room', {
+      accessMode: 'e2ee-link',
+      keyB64: key,
+      hostFingerprint: fp,
+    });
+    const pinnedHash = new URL(pinnedLink).hash;
+    expect(pinnedHash).toBe(`#k=${key}&h=${fp}`);
+    expect(parseKeyFromHash(pinnedHash)).toBe(key);
+    expect(parseHostFingerprintFromHash(pinnedHash)).toBe(fp);
+    // Legacy #k=<key> without &h= remains 100% compatible
+    expect(parseKeyFromHash(`#k=${key}`)).toBe(key);
+    expect(parseHostFingerprintFromHash(`#k=${key}`)).toBeNull();
   });
 });

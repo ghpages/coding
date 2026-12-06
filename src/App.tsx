@@ -25,7 +25,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
 import { useRoomSession } from '@/hooks/useRoomSession';
-import { useRuntimeExecution } from '@/hooks/useRuntimeExecution';
+import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRuntimeExecution';
 import { useSplitPane } from '@/hooks/useSplitPane';
 import { randomId } from '@/lib/crypto';
 import {
@@ -92,6 +92,7 @@ export function App() {
   const isLockedOut = room.gateState !== 'granted';
 
   const runtime = useRuntimeExecution({
+    roomId: room.roomId,
     sessionRef: room.sessionRef,
     languageRef: room.languageRef,
     roleRef: room.roleRef,
@@ -133,6 +134,9 @@ export function App() {
     (nextLang: Parameters<typeof room.handleChangeLanguage>[0]) => {
       if (nextLang === 'markdown') {
         setMarkdownRawSource(false);
+      }
+      if (LANGUAGE_META[nextLang].locality === 'external') {
+        markExternalLangConfirmed(room.roomId, nextLang);
       }
       room.handleChangeLanguage(nextLang);
       runtime.setRuntimeState('idle');
@@ -456,6 +460,7 @@ export function App() {
             gateState={room.gateState as Exclude<typeof room.gateState, 'granted'>}
             userName={localUser.name}
             sasCode={room.guestSasCode}
+            hasPinnedHost={Boolean(room.hostFingerprint)}
             onRequestAccess={room.handleGuestRequestAccess}
             onCreateNewRoom={room.handleNewRoom}
           />

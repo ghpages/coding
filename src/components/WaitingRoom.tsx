@@ -9,6 +9,7 @@ interface WaitingRoomProps {
   gateState: Exclude<AccessGateState, 'granted'>;
   userName: string;
   sasCode: string | null;
+  hasPinnedHost?: boolean;
   onRequestAccess: (displayName: string) => void;
   onCreateNewRoom: () => void;
 }
@@ -18,6 +19,7 @@ export function WaitingRoom({
   gateState,
   userName,
   sasCode,
+  hasPinnedHost = true,
   onRequestAccess,
   onCreateNewRoom,
 }: WaitingRoomProps) {
@@ -80,7 +82,7 @@ export function WaitingRoom({
                 </p>
               </div>
 
-              {sasCode && (
+              {sasCode ? (
                 <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2 text-[12px]">
                   <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)]">
                     <ShieldCheck className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
@@ -90,6 +92,20 @@ export function WaitingRoom({
                     {sasCode}
                   </code>
                 </div>
+              ) : (
+                !hasPinnedHost && (
+                  <div className="flex items-start gap-2 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2 text-[11.5px] text-[var(--fg-default)]">
+                    <ShieldAlert
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--attention-fg)]"
+                      aria-hidden="true"
+                    />
+                    <p className="m-0 leading-relaxed">
+                      Host fingerprint (<code className="font-mono">#h=</code>) is missing from
+                      this link, so the SAS code cannot be pre-verified. For full MITM protection,
+                      ask the host for the complete invite link.
+                    </p>
+                  </div>
+                )
               )}
             </div>
           )}

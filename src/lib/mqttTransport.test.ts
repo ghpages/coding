@@ -48,7 +48,10 @@ describe('MQTT 3.1.1 binary framing & packet codec', () => {
     const parsed = parseMqttPackets(combined);
     expect(parsed).toHaveLength(4);
     expect(parsed[0]).toEqual({ type: 'connack', returnCode: 0 });
-    expect(parsed[1]).toEqual({ type: 'suback', packetId: 1 });
+    expect(parsed[1]).toEqual({ type: 'suback', packetId: 1, returnCode: 0 });
+    expect(parseMqttPackets(new Uint8Array([0x90, 0x03, 0x00, 0x01, 0x80]))).toEqual([
+      { type: 'suback', packetId: 1, returnCode: 0x80 },
+    ]);
     expect(parsed[2]).toEqual({
       type: 'publish',
       topic: 'coding-pages/v1/room-1',

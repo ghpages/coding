@@ -3,13 +3,12 @@ import { isSupportedLanguage } from './defaults';
 import type { AccessMode, Language, SnapshotPayload, SyncTransportMode } from '../types';
 
 const SNAPSHOT_HASH_PREFIX = '#s=';
-const KEY_HASH_PREFIX = '#k=';
 const HOST_HASH_PREFIX = '#h=';
 const MANUAL_P2P_HASH_PREFIX = '#p2p=';
 
-const MAX_ENCODED_SNAPSHOT_CHARS = 65_536;
-const MAX_DECOMPRESSED_SNAPSHOT_CHARS = 512_000;
-const MAX_SNAPSHOT_CODE_CHARS = 256_000;
+const MAX_ENCODED_SNAPSHOT_CHARS = 32_768;
+const MAX_DECOMPRESSED_SNAPSHOT_CHARS = 256_000;
+const MAX_SNAPSHOT_CODE_CHARS = 200_000;
 
 export function encodeSnapshot(lang: Language, code: string): string {
   const payload: SnapshotPayload = { v: 1, lang, code };
@@ -45,16 +44,27 @@ export function parseSnapshotFromHash(hash: string): SnapshotPayload | null {
   return decodeSnapshot(hash.slice(SNAPSHOT_HASH_PREFIX.length));
 }
 
+function parseHashParam(hash: string, key: 'k' | 'h'): string | null {
+  const clean = hash.startsWith('#') ? hash.slice(1) : hash;
+  if (!clean || clean.startsWith('s=') || clean.startsWith('p2p=')) return null;
+  for (const part of clean.split('&')) {
+    const eq = part.indexOf('=');
+    if (eq === -1) continue;
+    if (part.slice(0, eq) === key) {
+      return part.slice(eq + 1).trim();
+    }
+  }
+  return null;
+}
+
 export function parseKeyFromHash(hash: string): string | null {
-  if (!hash.startsWith(KEY_HASH_PREFIX)) return null;
-  const candidate = hash.slice(KEY_HASH_PREFIX.length).trim();
+  const candidate = parseHashParam(hash, 'k');
   if (!candidate || !/^[A-Za-z0-9_-]{32,64}$/.test(candidate)) return null;
   return candidate;
 }
 
 export function parseHostFingerprintFromHash(hash: string): string | null {
-  if (!hash.startsWith(HOST_HASH_PREFIX)) return null;
-  const candidate = hash.slice(HOST_HASH_PREFIX.length).trim();
+  const candidate = parseHashParam(hash, 'h');
   if (!candidate || !/^[A-Za-z0-9_-]{16,64}$/.test(candidate)) return null;
   return candidate;
 }
@@ -62,7 +72,7 @@ export function parseHostFingerprintFromHash(hash: string): string | null {
 export function parseManualP2pFromHash(hash: string): string | null {
   if (!hash.startsWith(MANUAL_P2P_HASH_PREFIX)) return null;
   const candidate = hash.slice(MANUAL_P2P_HASH_PREFIX.length).trim();
-  if (!candidate || candidate.length > 32_768) return null;
+  if (!candidate || candidate.length > 12_288) return null;
   return candidate;
 }
 
@@ -136,10 +146,16 @@ export function buildRoomUrl(
     url.hash = options?.hostFingerprint ? `${HOST_HASH_PREFIX}${options.hostFingerprint}` : '';
   } else if (options?.accessMode === 'e2ee-view') {
     url.searchParams.set('access', 'view');
-    url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';
+    const hashParts: string[] = [];
+    if (options?.keyB64) hashParts.push(`k=${options.keyB64}`);
+    if (options?.hostFingerprint) hashParts.push(`h=${options.hostFingerprint}`);
+    url.hash = hashParts.length > 0 ? `#${hashParts.join('&')}` : '';
   } else {
     url.searchParams.delete('access');
-    url.hash = options?.keyB64 ? `${KEY_HASH_PREFIX}${options.keyB64}` : '';
+    const hashParts: string[] = [];
+    if (options?.keyB64) hashParts.push(`k=${options.keyB64}`);
+    if (options?.hostFingerprint) hashParts.push(`h=${options.hostFingerprint}`);
+    url.hash = hashParts.length > 0 ? `#${hashParts.join('&')}` : '';
   }
   return url.toString();
 }

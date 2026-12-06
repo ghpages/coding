@@ -14,7 +14,28 @@ import type {
   SharedOutputMeta,
 } from '@/types';
 
+const EXTERNAL_CONFIRM_PREFIX = 'coding-pages:ext-confirmed:';
+
+export function markExternalLangConfirmed(roomId: string, lang: Language): void {
+  if (typeof sessionStorage === 'undefined') return;
+  try {
+    sessionStorage.setItem(`${EXTERNAL_CONFIRM_PREFIX}${roomId}:${lang}`, '1');
+  } catch {
+    // ignore storage errors
+  }
+}
+
+export function isExternalLangConfirmed(roomId: string, lang: Language): boolean {
+  if (typeof sessionStorage === 'undefined') return false;
+  try {
+    return sessionStorage.getItem(`${EXTERNAL_CONFIRM_PREFIX}${roomId}:${lang}`) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface UseRuntimeExecutionParams {
+  roomId: string;
   sessionRef: React.RefObject<CollabSession | null>;
   languageRef: React.RefObject<Language>;
   roleRef: React.RefObject<ParticipantRole>;
@@ -33,6 +54,7 @@ interface UseRuntimeExecutionParams {
 }
 
 export function useRuntimeExecution({
+  roomId,
   sessionRef,
   languageRef,
   roleRef,
@@ -187,20 +209,25 @@ export function useRuntimeExecution({
 
   const handleRun = useCallback(() => {
     const lang = languageRef.current;
-    // Security [L-4]: If another peer switched the room to an external compiler API,
-    // confirm once locally before transmitting the buffer over HTTPS.
-    if (remoteExternalFlagRef.current && LANGUAGE_META[lang].locality === 'external') {
+    // Security [#11 / L-4]: Require one-time local confirmation per (roomId, lang) before
+    // transmitting code to an external compiler API (survives page reloads).
+    if (
+      LANGUAGE_META[lang].locality === 'external' &&
+      (remoteExternalFlagRef.current || !isExternalLangConfirmed(roomId, lang))
+    ) {
       setPendingExternalConfirm(lang);
       return;
     }
     executeNow();
-  }, [executeNow, languageRef]);
+  }, [executeNow, languageRef, roomId]);
 
   const confirmExternalRun = useCallback(() => {
+    const lang = languageRef.current;
+    markExternalLangConfirmed(roomId, lang);
     setPendingExternalConfirm(null);
     clearRemoteExternalLangFlag();
     executeNow();
-  }, [clearRemoteExternalLangFlag, executeNow]);
+  }, [clearRemoteExternalLangFlag, executeNow, languageRef, roomId]);
 
   const cancelExternalRun = useCallback(() => {
     setPendingExternalConfirm(null);
