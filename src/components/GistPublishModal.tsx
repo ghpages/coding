@@ -26,6 +26,7 @@ import {
   FINE_GRAINED_PAT_URL,
   clearGitHubAuth,
   createGitHubGist,
+  fetchGitHubGist,
   loadDeviceFlowConfig,
   loadGitHubAuth,
   parseGistInput,
@@ -94,6 +95,10 @@ export function GistPublishModal({
   const [publishError, setPublishError] = useState<string | null>(null);
   const [lastPublished, setLastPublished] = useState<GitHubGistData | null>(null);
   const [copiedShareLink, setCopiedShareLink] = useState(false);
+  const [verifyingOwnership, setVerifyingOwnership] = useState(false);
+  const [verifiedOwnedGists, setVerifiedOwnedGists] = useState<
+    Record<string, { owner: string; filename: string; description: string }>
+  >({});
 
   const pollAbortRef = useRef<AbortController | null>(null);
 
@@ -138,11 +143,46 @@ export function GistPublishModal({
   if (!open) return null;
 
   const parsedLinked = linkedGist ? parseGistInput(linkedGist.url) : null;
+  // Security [#4]: Never trust Yjs `linkedGist.owner` (any peer can edit yMeta) or blank owners.
+  // Only enable "Update Linked Gist" for Gists whose ownership was verified via GitHub API in this session.
+  const verifiedLinkedMeta = parsedLinked ? verifiedOwnedGists[parsedLinked.gistId] : undefined;
   const canUpdateLinked = Boolean(
     auth &&
       parsedLinked &&
-      (!linkedGist?.owner || linkedGist.owner.toLowerCase() === auth.login.toLowerCase()),
+      verifiedLinkedMeta &&
+      verifiedLinkedMeta.owner.toLowerCase() === auth.login.toLowerCase(),
   );
+
+  const handleVerifyLinkedGist = async () => {
+    if (!auth || !parsedLinked) return;
+    setPublishError(null);
+    setVerifyingOwnership(true);
+    try {
+      const remote = await fetchGitHubGist(parsedLinked.gistId, undefined, {
+        token: auth.token,
+        bypassCache: true,
+      });
+      if (remote.ownerLogin.toLowerCase() !== auth.login.toLowerCase()) {
+        setPublishError(
+          `Cannot update: Gist ${remote.id.slice(0, 8)} belongs to @${remote.ownerLogin}, not @${auth.login}.`,
+        );
+        return;
+      }
+      setVerifiedOwnedGists((prev) => ({
+        ...prev,
+        [remote.id]: {
+          owner: remote.ownerLogin,
+          filename: remote.files[0]?.filename || filename,
+          description: remote.description,
+        },
+      }));
+      onStatusMessage(`Verified ownership of Gist ${remote.ownerLogin}/${remote.id.slice(0, 8)}`);
+    } catch (err) {
+      setPublishError(err instanceof Error ? err.message : 'Failed to verify Gist ownership.');
+    } finally {
+      setVerifyingOwnership(false);
+    }
+  };
 
   const handleLoadSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -156,6 +196,16 @@ export function GistPublishModal({
       const loaded = await onLoadGistUrl(loadUrlInput, auth?.token);
       setFilename(loaded.files[0]?.filename || LANGUAGE_META[language].filename);
       setDescription(loaded.description);
+      if (auth && loaded.ownerLogin.toLowerCase() === auth.login.toLowerCase()) {
+        setVerifiedOwnedGists((prev) => ({
+          ...prev,
+          [loaded.id]: {
+            owner: loaded.ownerLogin,
+            filename: loaded.files[0]?.filename || LANGUAGE_META[language].filename,
+            description: loaded.description,
+          },
+        }));
+      }
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Failed to load Gist.');
     } finally {
@@ -287,6 +337,10 @@ export function GistPublishModal({
 
   const handlePublish = async (mode: 'create' | 'update') => {
     if (!auth) return;
+    if (mode === 'update' && !canUpdateLinked) {
+      setPublishError('Verify ownership of the linked Gist before updating.');
+      return;
+    }
     setPublishError(null);
     setPublishing(true);
     try {
@@ -306,6 +360,14 @@ export function GistPublishModal({
             });
 
       setLastPublished(result);
+      setVerifiedOwnedGists((prev) => ({
+        ...prev,
+        [result.id]: {
+          owner: result.ownerLogin,
+          filename: result.files[0]?.filename || targetFilename,
+          description: result.description,
+        },
+      }));
       onSetLinkedGist({
         url: result.htmlUrl,
         filename: result.files[0]?.filename || targetFilename,
@@ -751,8 +813,35 @@ export function GistPublishModal({
                   />
                 </label>
 
+                {parsedLinked && !canUpdateLinked && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-[6px] border border-[var(--border-muted)] bg-[var(--bg-canvas-default)] px-2.5 py-1.5 text-[11px] text-[var(--fg-muted)]">
+                    <span className="truncate">
+                      Linked Gist{' '}
+                      <code className="font-mono text-[var(--fg-default)]">
+                        {parsedLinked.gistId.slice(0, 10)}…
+                      </code>{' '}
+                      requires ownership verification before updating.
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      disabled={verifyingOwnership}
+                      onClick={() => void handleVerifyLinkedGist()}
+                      className="h-[24px] px-2 text-[11px] shrink-0"
+                    >
+                      {verifyingOwnership ? (
+                        <Loader2 className="h-3 w-3 animate-spin" aria-hidden="true" />
+                      ) : (
+                        <RefreshCw className="h-3 w-3" aria-hidden="true" />
+                      )}
+                      <span>Verify Owner</span>
+                    </Button>
+                  </div>
+                )}
+
                 <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {canUpdateLinked && (
+                  {canUpdateLinked && parsedLinked && (
                     <Button
                       type="button"
                       size="sm"
@@ -766,7 +855,7 @@ export function GistPublishModal({
                       ) : (
                         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                       )}
-                      <span>Update Linked Gist</span>
+                      <span>Update Gist ({parsedLinked.gistId.slice(0, 8)})</span>
                     </Button>
                   )}
                   <Button

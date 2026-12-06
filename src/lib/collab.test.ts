@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import {
   CollabSession,
+  deriveKeyScopedIdbName,
   encodeAwarenessMessage,
   encodeDocUpdateMessage,
   encodeQueryAwarenessMessage,
@@ -319,5 +320,13 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     awareB.destroy();
     docA.destroy();
     docB.destroy();
+  });
+
+  it('derives distinct key-scoped IndexedDB names per roomKey to prevent cross-key plaintext leakage', async () => {
+    const dbA = await deriveKeyScopedIdbName('same-room-id', 'key-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa');
+    const dbB = await deriveKeyScopedIdbName('same-room-id', 'key-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb');
+    expect(dbA).toMatch(/^coding-pages:same-room-id:[0-9a-f]{16}$/);
+    expect(dbB).toMatch(/^coding-pages:same-room-id:[0-9a-f]{16}$/);
+    expect(dbA).not.toBe(dbB);
   });
 });

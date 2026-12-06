@@ -13,6 +13,7 @@ export interface ManualP2pSignal {
   sdp: string;
   roomId: string;
   roomKeyB64?: string;
+  role?: 'editor' | 'viewer';
 }
 
 const MAX_ENCODED_SIGNAL_CHARS = 32_768;
@@ -66,12 +67,16 @@ export function decodeManualP2pSignal(raw: string): ManualP2pSignal | null {
       }
     }
 
+    const role =
+      parsed.role === 'viewer' || parsed.role === 'editor' ? parsed.role : undefined;
+
     return {
       v: 1,
       type: parsed.type,
       sdp: parsed.sdp,
       roomId,
       roomKeyB64,
+      ...(role ? { role } : {}),
     };
   } catch {
     return null;
@@ -205,6 +210,7 @@ export class ManualP2pTransport implements RelayTransport {
     roomId: string,
     baseHref: string,
     roomKeyB64?: string | null,
+    role?: 'editor' | 'viewer',
   ): Promise<{ offerCode: string; offerUrl: string }> {
     const pc = this.createPeerConnection();
     this.expectedRoomId = roomId;
@@ -227,6 +233,7 @@ export class ManualP2pTransport implements RelayTransport {
       sdp: localSdp,
       roomId,
       roomKeyB64: roomKeyB64 || undefined,
+      ...(role ? { role } : {}),
     };
 
     return {
@@ -253,6 +260,7 @@ export class ManualP2pTransport implements RelayTransport {
     answerCode: string;
     roomId: string;
     roomKeyB64?: string;
+    role?: 'editor' | 'viewer';
   }> {
     const signal = decodeManualP2pSignal(rawOffer);
     if (!signal || signal.type !== 'offer') {
@@ -289,6 +297,7 @@ export class ManualP2pTransport implements RelayTransport {
       answerCode: encodeManualP2pSignal(answerSignal),
       roomId: signal.roomId,
       roomKeyB64: signal.roomKeyB64,
+      role: signal.role,
     };
   }
 

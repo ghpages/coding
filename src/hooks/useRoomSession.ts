@@ -17,6 +17,7 @@ import {
   CollabSession,
   EMPTY_OUTPUT_META,
   clearRetainedSnapshotForSavedRoom,
+  deleteKeyScopedIdb,
 } from '@/lib/collab';
 import {
   generateRoomKeyBase64Url,
@@ -98,6 +99,7 @@ interface InitialRoute {
   role: ParticipantRole;
   gateState: AccessGateState;
   pendingManualOffer: string | null;
+  rejectedOfferConflict?: boolean;
   initialGistUrl: string | null;
 }
 
@@ -111,16 +113,39 @@ function resolveInitialRoute(): InitialRoute {
     const decodedOffer = decodeManualP2pSignal(rawManualOffer);
     if (decodedOffer && decodedOffer.type === 'offer') {
       const savedHost = loadHostRoomRecord(decodedOffer.roomId);
-      const roomKeyB64 = decodedOffer.roomKeyB64 ?? savedHost?.roomKeyB64 ?? null;
+      if (savedHost) {
+        // Security [#1]: NEVER let an incoming #p2p= offer overwrite the Host's saved key
+        // or accessMode. Reject offers carrying a mismatched encryption key!
+        const keyMismatch = Boolean(
+          decodedOffer.roomKeyB64 && decodedOffer.roomKeyB64 !== savedHost.roomKeyB64,
+        );
+        return {
+          roomId: decodedOffer.roomId,
+          isNewRoom: false,
+          snapshot: null,
+          roomKeyB64: savedHost.roomKeyB64,
+          hostFingerprint: savedHost.hostFingerprint ?? null,
+          accessMode: savedHost.accessMode,
+          syncMode: urlSyncMode,
+          role: 'host',
+          gateState: 'granted',
+          pendingManualOffer: keyMismatch ? null : rawManualOffer,
+          rejectedOfferConflict: keyMismatch,
+          initialGistUrl,
+        };
+      }
+
+      const roomKeyB64 = decodedOffer.roomKeyB64 ?? null;
+      const offerRole: ParticipantRole = decodedOffer.role === 'viewer' ? 'viewer' : 'editor';
       return {
         roomId: decodedOffer.roomId,
         isNewRoom: false,
         snapshot: null,
         roomKeyB64,
-        hostFingerprint: savedHost?.hostFingerprint ?? null,
-        accessMode: 'e2ee-link',
+        hostFingerprint: null,
+        accessMode: offerRole === 'viewer' ? 'e2ee-view' : 'e2ee-link',
         syncMode: urlSyncMode,
-        role: savedHost ? 'host' : 'editor',
+        role: offerRole,
         gateState: roomKeyB64 ? 'granted' : 'missing-key',
         pendingManualOffer: rawManualOffer,
         initialGistUrl,
@@ -363,6 +388,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
   const accessCtrlRef = useRef<AccessController | null>(null);
   const historyTrackerRef = useRef<EditHistoryTracker | null>(null);
+  const hostSeqRef = useRef<number | undefined>(undefined);
+  const rejectedOfferRef = useRef<boolean>(Boolean(initialRouteRef.current?.rejectedOfferConflict));
 
   const refreshPastSessions = useCallback(async () => {
     const items = await listSessions();
@@ -408,19 +435,29 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       mode: AccessMode,
       members?: ApprovedMember[],
       signingPair?: HostSigningKeyPair | null,
+      seq?: number,
     ) => {
       const pair = signingPair ?? hostSigningPairRef.current;
+      const nextSeq = seq ?? hostSeqRef.current;
       saveHostRoomRecord(targetRoomId, {
         roomKeyB64: keyB64,
         accessMode: mode,
         hostSigningPublicJwk: pair?.publicJwk,
         hostSigningPrivateJwk: pair?.privateJwk,
         hostFingerprint: pair?.fingerprint ?? hostFingerprintRef.current ?? undefined,
+        hostSeq: nextSeq,
         approvedMembers: members ?? accessCtrlRef.current?.getApprovedMembers() ?? [],
       });
     },
     [],
   );
+
+  useEffect(() => {
+    if (rejectedOfferRef.current) {
+      rejectedOfferRef.current = false;
+      showStatus('Rejected P2P offer: key does not match your saved room');
+    }
+  }, [showStatus]);
 
   // Initialize CollabSession + AccessController + EditHistoryTracker per roomId
   useEffect(() => {
@@ -435,6 +472,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     setDrawings([]);
     setRemoteExternalLangFlag(false);
     hostSigningPairRef.current = null;
+    hostSeqRef.current = savedHostRecord?.hostSeq;
 
     const nextSession = new CollabSession({
       roomId,
@@ -574,6 +612,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         syncMode: syncModeRef.current,
         hostSigningKeyPair: restoredSigningPair,
         pinnedHostFingerprint: initialHostFp,
+        initialHostSeq: isHost ? savedHostRecord?.hostSeq : undefined,
         initialApprovedMembers: isHost ? savedHostRecord?.approvedMembers : undefined,
         initialAutoApproveRole: isHost
           ? accessModeRef.current === 'e2ee-link'
@@ -582,6 +621,14 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
               ? 'viewer'
               : null
           : null,
+        onHostSeqChange: (seq) => {
+          if (!active || !isHost) return;
+          hostSeqRef.current = seq;
+          const activeKey = roomKeyB64Ref.current;
+          if (activeKey) {
+            persistHostRecord(roomId, activeKey, accessModeRef.current, undefined, undefined, seq);
+          }
+        },
         onHostReady: (keyPair) => {
           if (!active) return;
           hostSigningPairRef.current = keyPair;
@@ -1079,8 +1126,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           await Promise.allSettled([
             broadcastRoomClosedForSavedRoom(targetRoomId, savedHost),
             clearRetainedSnapshotForSavedRoom(targetRoomId, savedHost.roomKeyB64),
+            deleteKeyScopedIdb(targetRoomId, savedHost.roomKeyB64),
           ]);
           resetBroadcasted = true;
+        } else {
+          const targetSession = await getSession(targetRoomId);
+          await deleteKeyScopedIdb(targetRoomId, targetSession?.roomKeyB64);
         }
       }
 
@@ -1383,6 +1434,17 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     const activeSession = sessionRef.current;
     if (!activeSession) return;
 
+    // Security [#8]: Viewers can never mint direct P2P offers, and in Host Approval mode
+    // only the Host can mint a 1-on-1 direct P2P offer containing the room key.
+    if (roleRef.current === 'viewer') {
+      setManualP2pError('View-only participants cannot create Direct P2P offers.');
+      return;
+    }
+    if (accessModeRef.current === 'approval' && roleRef.current !== 'host') {
+      setManualP2pError('Only the Host can create Direct P2P offers in Host Approval mode.');
+      return;
+    }
+
     manualP2pRef.current?.destroy();
     manualP2pRef.current = null;
     setManualP2pError(null);
@@ -1410,15 +1472,21 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     manualP2pRef.current = link;
 
     try {
+      const offerRole: GuestRole = accessModeRef.current === 'e2ee-view' ? 'viewer' : 'editor';
       const { offerCode, offerUrl } = await link.createOffer(
         roomId,
         window.location.href,
         roomKeyB64Ref.current,
+        offerRole,
       );
       setManualP2pOfferCode(offerCode);
       setManualP2pOfferUrl(offerUrl);
       setManualP2pStatus('awaiting-answer');
-      showStatus('Direct P2P Offer ready — share URL or code with peer');
+      showStatus(
+        offerRole === 'viewer'
+          ? 'View-only Direct P2P Offer ready — share URL or code with peer'
+          : 'Direct P2P Offer ready — share URL or code with peer',
+      );
     } catch (err) {
       link.destroy();
       manualP2pRef.current = null;
@@ -1450,6 +1518,31 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       const activeSession = sessionRef.current;
       if (!activeSession) return;
 
+      const decodedCheck = decodeManualP2pSignal(rawOffer);
+      if (!decodedCheck || decodedCheck.type !== 'offer') {
+        setManualP2pStatus('error');
+        setManualP2pError('Invalid P2P offer link or code.');
+        return;
+      }
+      if (decodedCheck.roomId !== roomId) {
+        setManualP2pStatus('error');
+        setManualP2pError(
+          `Offer belongs to room "${decodedCheck.roomId}", not current room "${roomId}".`,
+        );
+        return;
+      }
+      // Security [#1]: NEVER accept an offer whose encryption key conflicts with our existing room key
+      if (
+        roomKeyB64Ref.current &&
+        decodedCheck.roomKeyB64 &&
+        decodedCheck.roomKeyB64 !== roomKeyB64Ref.current
+      ) {
+        setManualP2pStatus('error');
+        setManualP2pError('Rejected P2P offer: encryption key does not match this room.');
+        showStatus('Rejected P2P offer: encryption key mismatch');
+        return;
+      }
+
       manualP2pRef.current?.destroy();
       manualP2pRef.current = null;
       setManualP2pError(null);
@@ -1478,10 +1571,18 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       manualP2pRef.current = link;
 
       try {
-        const { answerCode, roomKeyB64: offerKey } = await link.acceptOfferAndCreateAnswer(rawOffer);
+        const {
+          answerCode,
+          roomKeyB64: offerKey,
+          role: offerRole,
+        } = await link.acceptOfferAndCreateAnswer(rawOffer);
         if (offerKey && !roomKeyB64Ref.current) {
           roomKeyB64Ref.current = offerKey;
           setRoomKeyB64(offerKey);
+          if (offerRole === 'viewer' && roleRef.current !== 'host') {
+            roleRef.current = 'viewer';
+            setRole('viewer');
+          }
           const cryptoKey = await importRoomKey(offerKey);
           if (cryptoKey) {
             sessionRef.current?.setRoomKey(cryptoKey, offerKey);

@@ -364,10 +364,12 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     host.destroy();
   });
 
-  it('auto-approves pending and newly knocking guests when Host switches to Anyone Edit / View', async () => {
+  it('requires valid HMAC keyProof for auto-approve in Anyone Edit/View mode and rejects unauthenticated knockers', async () => {
     const roomId = `auto-approve-${Math.random().toString(36).slice(2, 8)}`;
     const roomKey = generateRoomKeyBase64Url();
+    const staleKey = generateRoomKeyBase64Url();
     let hostFp = '';
+    let pendingCount = 0;
 
     const host = new AccessController({
       roomId,
@@ -379,51 +381,156 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
       onHostReady: (kp) => {
         hostFp = kp.fingerprint;
       },
+      onPendingChange: (reqs) => {
+        pendingCount = reqs.length;
+      },
     });
     await host.ready;
+    host.setAutoApprove('editor', roomKey);
 
-    let guest1Granted: { roomKeyB64: string; role: string } | null = null;
-    const guest1 = new AccessController({
+    // 1. Stranger who ONLY knows roomId (no keyProof) must NOT be auto-approved!
+    let strangerGranted: { roomKeyB64: string; role: string } | null = null;
+    const stranger = new AccessController({
       roomId,
       isHost: false,
-      userName: 'WaitingGuest',
+      userName: 'StrangerOnlyRoomId',
+      userColor: '#f85149',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      onGuestGranted: (payload) => {
+        strangerGranted = payload;
+      },
+    });
+    await stranger.ready;
+    await stranger.startKnocking('StrangerOnlyRoomId');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(strangerGranted).toBeNull();
+    expect(pendingCount).toBe(1);
+
+    // 2. Revoked ex-member presenting stale rotated key must NOT be auto-approved!
+    let staleGranted: { roomKeyB64: string; role: string } | null = null;
+    const staleGuest = new AccessController({
+      roomId,
+      isHost: false,
+      userName: 'StaleKeyGuest',
+      userColor: '#d29922',
+      pinnedHostFingerprint: hostFp,
+      enableNetwork: false,
+      getRoomKeyB64: () => staleKey,
+      onGuestGranted: (payload) => {
+        staleGranted = payload;
+      },
+    });
+    await staleGuest.ready;
+    await staleGuest.startKnocking('StaleKeyGuest');
+    await new Promise((r) => setTimeout(r, 120));
+    expect(staleGranted).toBeNull();
+    expect(pendingCount).toBe(2);
+
+    // 3. Legitimate peer holding the current roomKey (valid HMAC keyProof) IS auto-approved!
+    let validGranted: { roomKeyB64: string; role: string } | null = null;
+    const validGuest = new AccessController({
+      roomId,
+      isHost: false,
+      userName: 'ValidKeyGuest',
       userColor: '#3fb950',
       pinnedHostFingerprint: hostFp,
       enableNetwork: false,
+      getRoomKeyB64: () => roomKey,
       onGuestGranted: (payload) => {
-        guest1Granted = payload;
+        validGranted = payload;
       },
     });
-    await guest1.ready;
-    await guest1.startKnocking('WaitingGuest');
-    await new Promise((r) => setTimeout(r, 80));
-    expect(guest1Granted).toBeNull();
-
-    // Host switches to Anyone · Edit -> waiting guest1 is immediately auto-approved!
-    host.setAutoApprove('editor', roomKey);
+    await validGuest.ready;
+    await validGuest.startKnocking('ValidKeyGuest');
     await new Promise((r) => setTimeout(r, 120));
-    expect(guest1Granted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+    expect(validGranted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
 
-    // A second guest arriving later on an old approval link is also auto-approved immediately!
-    let guest2Granted: { roomKeyB64: string; role: string } | null = null;
-    const guest2 = new AccessController({
+    stranger.destroy();
+    staleGuest.destroy();
+    validGuest.destroy();
+    host.destroy();
+  });
+
+  it('persists monotonic hostSeq across Host reloads so role-update & revoke still succeed', async () => {
+    const roomId = `seq-reload-${Math.random().toString(36).slice(2, 8)}`;
+    const roomKey = generateRoomKeyBase64Url();
+    const rotatedKey = generateRoomKeyBase64Url();
+    let savedPair: Awaited<ReturnType<typeof generateHostSigningKeyPair>> | null = null;
+    let savedSeq = 0;
+
+    const host1 = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: false,
+      onHostReady: (kp) => {
+        savedPair = kp;
+      },
+      onHostSeqChange: (seq) => {
+        savedSeq = seq;
+      },
+    });
+    await host1.ready;
+
+    let grantedRole = '';
+    let revoked = false;
+    const guest = new AccessController({
       roomId,
       isHost: false,
-      userName: 'LateGuest',
-      userColor: '#a371f7',
-      pinnedHostFingerprint: hostFp,
+      guestId: 'guest-reload-test',
+      userName: 'Guest',
+      userColor: '#3fb950',
+      pinnedHostFingerprint: host1.getHostFingerprint(),
       enableNetwork: false,
-      onGuestGranted: (payload) => {
-        guest2Granted = payload;
+      onGuestGranted: (p) => {
+        grantedRole = p.role;
+      },
+      onGuestRoleChanged: (r) => {
+        grantedRole = r;
+      },
+      onGuestRevoked: () => {
+        revoked = true;
       },
     });
-    await guest2.ready;
-    await guest2.startKnocking('LateGuest');
-    await new Promise((r) => setTimeout(r, 120));
-    expect(guest2Granted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+    await guest.ready;
+    await guest.startKnocking('Guest');
+    await new Promise((r) => setTimeout(r, 80));
 
-    guest1.destroy();
-    guest2.destroy();
-    host.destroy();
+    expect(await host1.approveRequest('guest-reload-test', 'editor', roomKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(grantedRole).toBe('editor');
+    expect(savedSeq).toBeGreaterThan(0);
+
+    const approvedBeforeReload = host1.getApprovedMembers();
+    host1.destroy();
+
+    // Simulate Host F5 page reload with restored signing keypair + persisted hostSeq
+    const host2 = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      hostSigningKeyPair: savedPair,
+      initialHostSeq: savedSeq,
+      initialApprovedMembers: approvedBeforeReload,
+      enableNetwork: false,
+      onHostSeqChange: (seq) => {
+        savedSeq = seq;
+      },
+    });
+    await host2.ready;
+
+    expect(host2.updateMemberRole('guest-reload-test', 'viewer')).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(grantedRole).toBe('viewer');
+
+    expect(await host2.revokeMemberAndRekey('guest-reload-test', rotatedKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(revoked).toBe(true);
+
+    guest.destroy();
+    host2.destroy();
   });
 });

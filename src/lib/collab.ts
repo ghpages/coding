@@ -10,6 +10,7 @@ import {
   encryptBytes,
   extractPacketIvKey,
   randomId,
+  sha256Bytes,
 } from './crypto';
 import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import {
@@ -255,6 +256,40 @@ export function processCollabMessage(
   }
 }
 
+/**
+ * Derives a key-scoped IndexedDB database name (`coding-pages:<roomId>:<16-hex>`)
+ * so opening a room link with a different key can NEVER load or exfiltrate cached
+ * plaintext belonging to another key for the same `roomId`.
+ */
+export async function deriveKeyScopedIdbName(
+  roomId: string,
+  roomKeyB64: string,
+): Promise<string> {
+  const digest = await sha256Bytes(`coding-pages:idb:v1|${roomId}|${roomKeyB64}`);
+  const hex = Array.from(digest.slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `coding-pages:${roomId}:${hex}`;
+}
+
+export async function deleteKeyScopedIdb(
+  roomId: string,
+  roomKeyB64?: string | null,
+): Promise<void> {
+  if (typeof indexedDB === 'undefined') return;
+  try {
+    indexedDB.deleteDatabase(`coding-pages:${roomId}`);
+  } catch {
+    // ignore
+  }
+  if (roomKeyB64) {
+    try {
+      const scoped = await deriveKeyScopedIdbName(roomId, roomKeyB64);
+      indexedDB.deleteDatabase(scoped);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export interface CollabSessionOptions {
   roomId: string;
   userName: string;
@@ -292,6 +327,8 @@ export class CollabSession {
   private readonly networkEnabled: boolean;
   private syncMode: SyncTransportMode;
   private indexeddb: IndexeddbPersistence | null = null;
+  private idbName: string | null = null;
+  private idbAttachSeq = 0;
   private channel: BroadcastChannel | null = null;
   private relay: RelayTransport | null = null;
   private relayTopic: string | null = null;
@@ -355,10 +392,9 @@ export class CollabSession {
       colorLight: `${cleanColor}33`,
     });
 
-    // 1. Local IndexedDB persistence
-    if (typeof indexedDB !== 'undefined') {
-      this.indexeddb = new IndexeddbPersistence(`coding-pages:${this.roomId}`, this.doc);
-      this.indexeddbReady = this.indexeddb.whenSynced.then(() => undefined);
+    // 1. Key-scoped local IndexedDB persistence (never mounted until room key is known)
+    if (typeof indexedDB !== 'undefined' && (!this.requireEncryption || this.roomKeyB64)) {
+      this.indexeddbReady = this.attachIndexeddb(this.roomKeyB64);
     } else {
       this.indexeddbReady = Promise.resolve();
     }
@@ -526,11 +562,54 @@ export class CollabSession {
     void clearMqttRetainedTopic(`${this.relayTopic}/state`);
   }
 
+  private async attachIndexeddb(keyB64: string | null, deletePrevious = false): Promise<void> {
+    if (this.destroyed || typeof indexedDB === 'undefined') return;
+    if (this.requireEncryption && !keyB64) return;
+
+    const seq = ++this.idbAttachSeq;
+    const nextName = keyB64
+      ? await deriveKeyScopedIdbName(this.roomId, keyB64)
+      : `coding-pages:${this.roomId}`;
+
+    if (this.destroyed || seq !== this.idbAttachSeq) return;
+    if (this.idbName === nextName && this.indexeddb) return;
+
+    const prevDb = this.indexeddb;
+    const prevName = this.idbName;
+    this.indexeddb = null;
+    this.idbName = nextName;
+
+    if (prevDb) {
+      try {
+        await prevDb.destroy();
+      } catch {
+        // ignore
+      }
+      if (deletePrevious && prevName && prevName !== nextName) {
+        try {
+          indexedDB.deleteDatabase(prevName);
+        } catch {
+          // ignore
+        }
+      }
+    }
+
+    if (this.destroyed || seq !== this.idbAttachSeq) return;
+    const nextDb = new IndexeddbPersistence(nextName, this.doc);
+    this.indexeddb = nextDb;
+    try {
+      await nextDb.whenSynced;
+    } catch {
+      // ignore
+    }
+  }
+
   setRoomKey(key: CryptoKey | null, keyB64?: string | null): void {
     if (this.destroyed) return;
     const prevKeyB64 = this.roomKeyB64;
     const nextKeyB64 = key ? (keyB64 ?? this.roomKeyB64) : null;
-    if (!this.readOnly && prevKeyB64 && nextKeyB64 && prevKeyB64 !== nextKeyB64 && this.relayTopic) {
+    const rotated = Boolean(prevKeyB64 && nextKeyB64 && prevKeyB64 !== nextKeyB64);
+    if (!this.readOnly && rotated && this.relayTopic) {
       this.clearRetainedSnapshot();
     }
     this.roomKey = key;
@@ -538,6 +617,9 @@ export class CollabSession {
     this.seenIvs.clear();
 
     if (key) {
+      if (nextKeyB64) {
+        void this.attachIndexeddb(nextKeyB64, rotated);
+      }
       if (this.networkEnabled) {
         void this.ensureMqttRelay();
       }
@@ -1162,6 +1244,13 @@ export class CollabSession {
       }
     }
     if (typeof indexedDB !== 'undefined') {
+      if (this.idbName) {
+        try {
+          indexedDB.deleteDatabase(this.idbName);
+        } catch {
+          // ignore
+        }
+      }
       try {
         indexedDB.deleteDatabase(`coding-pages:${this.roomId}`);
       } catch {

@@ -150,7 +150,7 @@ export function sanitizeRoomId(raw: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9_-]+/g, '-')
     .replace(/^-+|-+$/g, '')
-    .slice(0, 48);
+    .slice(0, 64);
 }
 
 export function parseRoomFromSearch(search: string): string | null {

@@ -496,23 +496,41 @@ export function RoomAccessTab({
                     </div>
                   ) : (
                     <div className="space-y-2.5">
+                      {accessMode === 'approval' && role === 'host' && (
+                        <p className="m-0 rounded-[5px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-2 py-1.5 text-[11px] leading-snug text-[var(--fg-default)]">
+                          Note: Creating a 1-on-1 Offer link embeds the room key for that direct
+                          recipient (bypasses online Host Approval).
+                        </p>
+                      )}
                       <div className="flex flex-wrap items-center gap-1.5">
-                        <Button
-                          variant="default"
-                          size="sm"
-                          disabled={
-                            manualP2pStatus === 'creating-offer' ||
-                            manualP2pStatus === 'creating-answer'
-                          }
-                          onClick={() => void onCreateManualP2pOffer()}
-                        >
-                          {manualP2pStatus === 'creating-offer' ? (
-                            <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
-                          ) : (
-                            <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
-                          )}
-                          <span>Create Offer Link</span>
-                        </Button>
+                        {role !== 'viewer' && (accessMode !== 'approval' || role === 'host') ? (
+                          <Button
+                            variant="default"
+                            size="sm"
+                            disabled={
+                              manualP2pStatus === 'creating-offer' ||
+                              manualP2pStatus === 'creating-answer'
+                            }
+                            onClick={() => void onCreateManualP2pOffer()}
+                          >
+                            {manualP2pStatus === 'creating-offer' ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" aria-hidden="true" />
+                            ) : (
+                              <Link2 className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                            <span>
+                              {accessMode === 'e2ee-view'
+                                ? 'Create View-only Offer'
+                                : 'Create Offer Link'}
+                            </span>
+                          </Button>
+                        ) : (
+                          <span className="text-[11px] text-[var(--fg-muted)]">
+                            {role === 'viewer'
+                              ? 'View-only members can accept an Offer but cannot mint new Offer links.'
+                              : 'Only the Host can create Direct P2P Offer links in Host Approval mode.'}
+                          </span>
+                        )}
                         {(manualP2pOfferCode || manualP2pAnswerCode) && (
                           <Button
                             variant="ghost"

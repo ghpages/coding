@@ -285,7 +285,8 @@ export function sanitizeDisplayName(value: unknown, fallback = 'Peer'): string {
 export function generateRoomId(): string {
   const adj = ADJECTIVES[randomUint32() % ADJECTIVES.length];
   const noun = NOUNS[randomUint32() % NOUNS.length];
-  const bytes = crypto.getRandomValues(new Uint8Array(5));
+  // 128-bit CSPRNG suffix prevents offline brute-forcing opaque control topics
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
   const suffix = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
   return `${adj}-${noun}-${suffix}`;
 }

@@ -15,6 +15,7 @@ describe('manualP2p signal encoding', () => {
       sdp: 'v=0\r\no=- 123456 2 IN IP4 127.0.0.1\r\ns=-\r\nt=0 0\r\nm=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n',
       roomId: 'amber-falcon-123456',
       roomKeyB64: key,
+      role: 'viewer' as const,
     };
 
     const url = buildManualP2pOfferUrl('https://ghpages.github.io/coding/index.html', offerSignal);

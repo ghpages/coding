@@ -42,6 +42,7 @@ export interface HostRoomRecord {
   hostSigningPublicJwk?: JsonWebKey;
   hostSigningPrivateJwk?: JsonWebKey;
   hostFingerprint?: string;
+  hostSeq?: number;
   approvedMembers?: ApprovedMember[];
 }
 
@@ -117,6 +118,12 @@ export function loadHostRoomRecord(roomId: string): HostRoomRecord | null {
             : undefined,
         hostFingerprint:
           typeof parsed.hostFingerprint === 'string' ? parsed.hostFingerprint : undefined,
+        hostSeq:
+          typeof parsed.hostSeq === 'number' &&
+          Number.isInteger(parsed.hostSeq) &&
+          parsed.hostSeq > 0
+            ? parsed.hostSeq
+            : undefined,
         approvedMembers: Array.isArray(parsed.approvedMembers)
           ? parsed.approvedMembers.filter(isValidApprovedMember)
           : [],
@@ -142,6 +149,7 @@ export type ControlMessage =
       name: string;
       color: string;
       guestPubJwk: JsonWebKey;
+      keyProof?: string;
     }
   | ({
       type: 'approve';
@@ -213,6 +221,32 @@ type UnsignedHostMessage =
 export async function computeRoomCloseProof(roomId: string, roomKeyB64: string): Promise<string> {
   const digest = await sha256Bytes(`coding-pages:room-closed:v1|${roomId}|${roomKeyB64}`);
   return bytesToBase64Url(digest);
+}
+
+/**
+ * Computes an HMAC-SHA256 proof demonstrating possession of `roomKeyB64` bound to a specific
+ * knock (`roomId`, `guestId`, `requestId`). Prevents anyone who merely knows `roomId` (or was
+ * previously revoked + rekeyed) from obtaining the room key via auto-approve.
+ */
+export async function computeKnockKeyProof(
+  roomId: string,
+  guestId: string,
+  requestId: string,
+  roomKeyB64: string,
+): Promise<string> {
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    textEncoder.encode(roomKeyB64),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const sig = await crypto.subtle.sign(
+    'HMAC',
+    hmacKey,
+    textEncoder.encode(`coding-pages:knock-proof:v1|${roomId}|${guestId}|${requestId}`),
+  );
+  return bytesToBase64Url(new Uint8Array(sig));
 }
 
 export interface ApprovedSecretPayload {
@@ -342,6 +376,12 @@ export function decodeControlMessage(bytes: Uint8Array): ControlMessage | null {
           name: sanitizeDisplayName(parsed.name, 'Guest'),
           color: sanitizeHexColor(parsed.color),
           guestPubJwk: extractPublicP256Jwk(parsed.guestPubJwk),
+          keyProof:
+            typeof parsed.keyProof === 'string' &&
+            parsed.keyProof.length >= 32 &&
+            parsed.keyProof.length <= 64
+              ? parsed.keyProof
+              : undefined,
         };
       }
 
@@ -479,11 +519,13 @@ export interface AccessControllerOptions {
   userColor: string;
   hostSigningKeyPair?: HostSigningKeyPair | null;
   pinnedHostFingerprint?: string | null;
+  initialHostSeq?: number;
   initialApprovedMembers?: ApprovedMember[];
   initialAutoApproveRole?: GuestRole | null;
   enableNetwork?: boolean;
   syncMode?: SyncTransportMode;
   onHostReady?: (keyPair: HostSigningKeyPair) => void;
+  onHostSeqChange?: (seq: number) => void;
   onSasCodeReady?: (sasCode: string) => void;
   onPendingChange?: (requests: JoinRequest[]) => void;
   onApprovedMembersChange?: (members: ApprovedMember[]) => void;
@@ -516,6 +558,7 @@ export class AccessController {
   private hostSigningKeyPair: HostSigningKeyPair | null = null;
   private hostSeq = 0;
   private pendingMap = new Map<string, JoinRequest>();
+  private pendingKeyProofs = new Map<string, string>();
   private approvedMap = new Map<string, ApprovedMember>();
   private autoApproveRole: GuestRole | null = null;
   private lastApproveEnvelopes = new Map<string, { requestId: string; envelope: ControlMessage }>();
@@ -530,6 +573,7 @@ export class AccessController {
   private isWaiting = false;
 
   private readonly onHostReady?: (keyPair: HostSigningKeyPair) => void;
+  private readonly onHostSeqChange?: (seq: number) => void;
   private readonly onSasCodeReady?: (sasCode: string) => void;
   private readonly onPendingChange?: (requests: JoinRequest[]) => void;
   private readonly onApprovedMembersChange?: (members: ApprovedMember[]) => void;
@@ -551,8 +595,15 @@ export class AccessController {
     this.syncMode = options.syncMode ?? 'mqtt';
     this.senderId = (randomUint32() % 0x7ffffffe) + 1;
     this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
+    this.hostSeq =
+      typeof options.initialHostSeq === 'number' &&
+      Number.isInteger(options.initialHostSeq) &&
+      options.initialHostSeq > 0
+        ? options.initialHostSeq
+        : 0;
     this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
     this.autoApproveRole = options.initialAutoApproveRole ?? null;
+    this.onHostSeqChange = options.onHostSeqChange;
 
     if (options.initialApprovedMembers) {
       for (const m of options.initialApprovedMembers) {
@@ -793,15 +844,29 @@ export class AccessController {
         sasCode,
         requestedAt: Date.now(),
       });
+      if (msg.keyProof) {
+        this.pendingKeyProofs.set(msg.guestId, msg.keyProof);
+      } else {
+        this.pendingKeyProofs.delete(msg.guestId);
+      }
 
-      // When Host has opened the room to Anyone (e2ee-link / e2ee-view), automatically
-      // approve incoming knockers (e.g. guests arriving via an older approval link or a
-      // #k=-stripped link) without requiring manual Host approval!
-      if (this.autoApproveRole) {
+      // Security: ONLY auto-approve in Anyone-with-link mode if the knocker proves
+      // possession of the current room key via HMAC (`keyProof`). Unauthenticated knockers
+      // who only know `roomId` (or were previously revoked + rekeyed) NEVER receive the key
+      // automatically and remain in the Host's manual approval queue.
+      if (this.autoApproveRole && msg.keyProof) {
         const keyB64 = this.getRoomKeyB64?.();
         if (keyB64) {
-          void this.approveRequest(msg.guestId, this.autoApproveRole, keyB64);
-          return;
+          const expectedProof = await computeKnockKeyProof(
+            this.roomId,
+            msg.guestId,
+            msg.requestId,
+            keyB64,
+          );
+          if (!this.destroyed && msg.keyProof === expectedProof) {
+            void this.approveRequest(msg.guestId, this.autoApproveRole, keyB64);
+            return;
+          }
         }
       }
 
@@ -915,6 +980,11 @@ export class AccessController {
   private async publishKnock(): Promise<void> {
     if (!this.activeRequestId || this.destroyed) return;
     const pair = await this.getGuestKeyPair();
+    const localKey = this.getRoomKeyB64?.();
+    const keyProof = localKey
+      ? await computeKnockKeyProof(this.roomId, this.guestId, this.activeRequestId, localKey)
+      : undefined;
+    if (this.destroyed || !this.activeRequestId) return;
     this.send({
       type: 'knock',
       requestId: this.activeRequestId,
@@ -922,6 +992,7 @@ export class AccessController {
       name: this.userName,
       color: this.userColor,
       guestPubJwk: pair.publicJwk,
+      ...(keyProof ? { keyProof } : {}),
     });
   }
 
@@ -935,10 +1006,17 @@ export class AccessController {
 
   // --- Host actions ---
 
+  private nextHostSeq(): number {
+    const next = Math.max(this.hostSeq + 1, Date.now());
+    this.hostSeq = next;
+    this.onHostSeqChange?.(next);
+    return next;
+  }
+
   /**
-   * Configures automatic approval for incoming & currently pending knockers when Host
-   * switches the room to an Anyone-with-link mode (`e2ee-link` -> 'editor', `e2ee-view` -> 'viewer').
-   * Pass `null` when returning to manual `approval` mode.
+   * Configures automatic approval for knockers who prove possession of the current room key
+   * via HMAC (`keyProof`) when Host switches to an Anyone-with-link mode.
+   * Unauthenticated knockers without a valid `keyProof` remain in the manual approval queue.
    */
   setAutoApprove(role: GuestRole | null, roomKeyB64?: string | null): void {
     if (!this.isHost) return;
@@ -946,8 +1024,14 @@ export class AccessController {
     if (!role) return;
     const keyB64 = roomKeyB64 ?? this.getRoomKeyB64?.();
     if (!keyB64) return;
-    for (const guestId of Array.from(this.pendingMap.keys())) {
-      void this.approveRequest(guestId, role, keyB64);
+    for (const [guestId, req] of Array.from(this.pendingMap.entries())) {
+      const proof = this.pendingKeyProofs.get(guestId);
+      if (!proof) continue;
+      void computeKnockKeyProof(this.roomId, guestId, req.requestId, keyB64).then((expected) => {
+        if (!this.destroyed && this.autoApproveRole === role && proof === expected) {
+          void this.approveRequest(guestId, role, keyB64);
+        }
+      });
     }
   }
 
@@ -968,6 +1052,7 @@ export class AccessController {
     );
 
     this.pendingMap.delete(guestId);
+    this.pendingKeyProofs.delete(guestId);
     this.approvedMap.set(guestId, {
       guestId: req.guestId,
       name: req.name,
@@ -977,7 +1062,7 @@ export class AccessController {
       approvedAt: Date.now(),
     });
 
-    const seq = ++this.hostSeq;
+    const seq = this.nextHostSeq();
     const signedApprove = await this.signAndSendHostMessage({
       type: 'approve',
       seq,
@@ -1013,7 +1098,8 @@ export class AccessController {
     if (!req) return false;
 
     this.pendingMap.delete(guestId);
-    const seq = ++this.hostSeq;
+    this.pendingKeyProofs.delete(guestId);
+    const seq = this.nextHostSeq();
     void this.signAndSendHostMessage({
       type: 'deny',
       seq,
@@ -1029,7 +1115,7 @@ export class AccessController {
     const member = this.approvedMap.get(guestId);
     if (!member) return false;
     this.approvedMap.set(guestId, { ...member, role });
-    const seq = ++this.hostSeq;
+    const seq = this.nextHostSeq();
     void this.signAndSendHostMessage({
       type: 'role-update',
       seq,
@@ -1046,7 +1132,7 @@ export class AccessController {
 
     this.approvedMap.delete(guestId);
     this.lastApproveEnvelopes.delete(guestId);
-    const seq = ++this.hostSeq;
+    const seq = this.nextHostSeq();
     await this.signAndSendHostMessage({
       type: 'revoked',
       seq,
@@ -1062,7 +1148,7 @@ export class AccessController {
   async distributeNewKeyToApproved(newRoomKeyB64: string): Promise<void> {
     if (!this.isHost) return;
     for (const member of this.approvedMap.values()) {
-      const seq = ++this.hostSeq;
+      const seq = this.nextHostSeq();
       const aad = `rekey|${this.roomId}|${member.guestId}|${seq}`;
       const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(
         member.guestPubJwk,
@@ -1086,8 +1172,7 @@ export class AccessController {
     const closeProof = roomKeyB64
       ? await computeRoomCloseProof(this.roomId, roomKeyB64)
       : undefined;
-    const seq = Math.max(++this.hostSeq, Date.now());
-    this.hostSeq = seq;
+    const seq = this.nextHostSeq();
     const signed = await this.signAndSendHostMessage({
       type: 'room-closed',
       seq,
