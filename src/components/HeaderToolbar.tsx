@@ -2,6 +2,7 @@ import { useState } from 'react';
 import {
   BookOpen,
   Check,
+  Clock,
   CloudUpload,
   Code2,
   Crown,
@@ -30,6 +31,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
   AccessMode,
   EditorSettings,
@@ -52,6 +54,9 @@ interface HeaderToolbarProps {
   settings: EditorSettings;
   userName: string;
   accessMode: AccessMode;
+  timedMode?: boolean;
+  hostOnline?: boolean;
+  timedRemainingMs?: number | null;
   role: ParticipantRole;
   pendingCount: number;
   isLockedOut: boolean;
@@ -82,6 +87,9 @@ export function HeaderToolbar({
   settings,
   userName,
   accessMode,
+  timedMode = false,
+  hostOnline = true,
+  timedRemainingMs = null,
   role,
   pendingCount,
   isLockedOut,
@@ -184,6 +192,37 @@ export function HeaderToolbar({
                 : role === 'viewer'
                   ? 'You joined in View-only mode'
                   : 'You joined this room as an Editor'}
+            </TooltipContent>
+          </Tooltip>
+        )}
+
+        {/* Compact Timed Mode (4h) badge when active */}
+        {!isLockedOut && timedMode && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Badge
+                variant={role === 'host' || hostOnline ? 'default' : 'attention'}
+                className="shrink-0 gap-1 px-1.5 sm:px-2 font-mono text-[11px] tabular-nums"
+                aria-label="Timed Mode active"
+              >
+                <Clock className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span>
+                  {role === 'host'
+                    ? '4h'
+                    : hostOnline
+                      ? '4h'
+                      : timedRemainingMs !== null
+                        ? formatTimedRemaining(timedRemainingMs)
+                        : '4h'}
+                </span>
+              </Badge>
+            </TooltipTrigger>
+            <TooltipContent>
+              {role === 'host'
+                ? 'Timed Mode active — audience copies auto-delete 4h after you go offline'
+                : hostOnline
+                  ? 'Timed Mode (4h) — Host is online, local copy stays alive'
+                  : `Timed Mode — Host offline, auto-deletes in ${formatTimedRemaining(timedRemainingMs ?? 0)}`}
             </TooltipContent>
           </Tooltip>
         )}

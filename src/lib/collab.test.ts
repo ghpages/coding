@@ -440,4 +440,66 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
 
     session.destroy();
   });
+
+  it('syncs Timed Mode via yMeta and verifies pinned Host online presence via awareness', async () => {
+    const roomId = `timed-presence-${Date.now()}`;
+    let guestHostOnline = false;
+    let guestTimed = false;
+
+    const host = new CollabSession({
+      roomId,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      isHost: true,
+      hostFingerprint: 'fp-real-host',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+
+    const guest = new CollabSession({
+      roomId,
+      userName: 'Audience',
+      userColor: '#3fb950',
+      isHost: false,
+      pinnedHostFingerprint: 'fp-real-host',
+      requireEncryption: false,
+      enableNetwork: false,
+      onHostOnlineChange: (online) => {
+        guestHostOnline = online;
+      },
+      onTimedModeChange: (enabled) => {
+        guestTimed = enabled;
+      },
+    });
+
+    host.setTimedMode(true);
+    await new Promise((r) => setTimeout(r, 80));
+
+    expect(guestTimed).toBe(true);
+    expect(guest.getTimedMode().enabled).toBe(true);
+    expect(guestHostOnline).toBe(true);
+    expect(guest.isHostOnline()).toBe(true);
+
+    // Once Host leaves/destroys, audience detects host offline
+    host.destroy();
+    await new Promise((r) => setTimeout(r, 80));
+    expect(guestHostOnline).toBe(false);
+    expect(guest.isHostOnline()).toBe(false);
+
+    // A spoofed peer claiming isHost with a mismatched fingerprint does NOT fool pinned audience
+    const imposter = new CollabSession({
+      roomId,
+      userName: 'Imposter',
+      userColor: '#f85149',
+      isHost: true,
+      hostFingerprint: 'fp-forged-host',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+    await new Promise((r) => setTimeout(r, 80));
+    expect(guestHostOnline).toBe(false);
+
+    imposter.destroy();
+    guest.destroy();
+  });
 });

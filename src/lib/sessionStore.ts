@@ -1,5 +1,12 @@
 import { clearAllHostRoomRecords, deleteHostRoomRecord } from './accessControl';
+import { sha256Bytes } from './crypto';
 import type { EditRevision, SessionRecord } from '@/types';
+
+async function keyScopedRoomDbName(roomId: string, roomKeyB64: string): Promise<string> {
+  const hash = await sha256Bytes(new TextEncoder().encode(`coding-pages:idb:v1|${roomId}|${roomKeyB64}`));
+  const suffix = Array.from(hash.subarray(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `coding-pages:${roomId}:${suffix}`;
+}
 
 const DB_NAME = 'coding-pages-meta';
 const DB_VERSION = 1;
@@ -207,6 +214,7 @@ export async function clearRevisionsForRoom(roomId: string): Promise<void> {
 }
 
 export async function deleteSessionAndRoomData(roomId: string): Promise<void> {
+  const existing = await getSession(roomId);
   deleteHostRoomRecord(roomId);
   await clearRevisionsForRoom(roomId);
 
@@ -226,6 +234,14 @@ export async function deleteSessionAndRoomData(roomId: string): Promise<void> {
   }
 
   if (hasIndexedDb()) {
+    if (existing?.roomKeyB64) {
+      try {
+        const scoped = await keyScopedRoomDbName(roomId, existing.roomKeyB64);
+        indexedDB.deleteDatabase(scoped);
+      } catch {
+        // ignore
+      }
+    }
     try {
       indexedDB.deleteDatabase(`coding-pages:${roomId}`);
     } catch {
@@ -234,12 +250,42 @@ export async function deleteSessionAndRoomData(roomId: string): Promise<void> {
   }
 }
 
+/**
+ * Purges inactive saved audience sessions that were marked as Timed Mode and have
+ * exceeded their 4-hour offline retention deadline. Host sessions and the currently
+ * open active room (which performs a live Host-online check first) are preserved.
+ */
+export async function pruneExpiredTimedSessions(
+  activeRoomId?: string | null,
+  now = Date.now(),
+): Promise<string[]> {
+  const sessions = await listSessions();
+  const purged: string[] = [];
+  for (const s of sessions) {
+    if (s.role === 'host') continue;
+    if (activeRoomId && s.roomId === activeRoomId) continue;
+    if (s.timedMode && typeof s.expiresAt === 'number' && s.expiresAt <= now) {
+      await deleteSessionAndRoomData(s.roomId);
+      purged.push(s.roomId);
+    }
+  }
+  return purged;
+}
+
 export async function clearAllLocalData(): Promise<void> {
   const sessions = await listSessions();
   clearAllHostRoomRecords();
 
   for (const s of sessions) {
     if (hasIndexedDb()) {
+      if (s.roomKeyB64) {
+        try {
+          const scoped = await keyScopedRoomDbName(s.roomId, s.roomKeyB64);
+          indexedDB.deleteDatabase(scoped);
+        } catch {
+          // ignore
+        }
+      }
       try {
         indexedDB.deleteDatabase(`coding-pages:${s.roomId}`);
       } catch {

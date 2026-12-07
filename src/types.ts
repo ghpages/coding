@@ -85,7 +85,8 @@ export type AccessGateState =
   | 'denied'
   | 'revoked'
   | 'missing-key'
-  | 'closed';
+  | 'closed'
+  | 'expired';
 
 export interface JoinRequest {
   requestId: string;
@@ -116,6 +117,9 @@ export interface SessionRecord {
   role: ParticipantRole;
   roomKeyB64: string | null;
   hostFingerprint: string | null;
+  timedMode?: boolean;
+  lastHostSeenAt?: number;
+  expiresAt?: number;
   createdAt: number;
   updatedAt: number;
 }

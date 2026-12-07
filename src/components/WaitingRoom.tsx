@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { KeyRound, Loader2, Lock, Plus, RefreshCw, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
+import { Clock, KeyRound, Loader2, Lock, Plus, RefreshCw, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import type { AccessGateState } from '@/types';
@@ -36,6 +36,7 @@ export function WaitingRoom({
   const isRevoked = gateState === 'revoked';
   const isMissingKey = gateState === 'missing-key';
   const isClosed = gateState === 'closed';
+  const isExpired = gateState === 'expired';
 
   return (
     <main className="flex flex-1 min-h-0 items-center justify-center bg-[var(--bg-canvas-default)] p-6">
@@ -45,6 +46,8 @@ export function WaitingRoom({
           <div className="flex items-center gap-2 text-[13px] font-semibold text-[var(--fg-default)]">
             {isDenied || isRevoked || isClosed ? (
               <ShieldX className="h-4 w-4 text-[var(--danger-fg)]" aria-hidden="true" />
+            ) : isExpired ? (
+              <Clock className="h-4 w-4 text-[var(--attention-fg)]" aria-hidden="true" />
             ) : isMissingKey ? (
               <KeyRound className="h-4 w-4 text-[var(--attention-fg)]" aria-hidden="true" />
             ) : (
@@ -53,13 +56,15 @@ export function WaitingRoom({
             <span>
               {isClosed
                 ? 'Session deleted by host'
-                : isDenied
-                  ? 'Access denied'
-                  : isRevoked
-                    ? 'Access revoked'
-                    : isMissingKey
-                      ? 'Encrypted room'
-                      : 'Waiting for host approval'}
+                : isExpired
+                  ? 'Timed session expired'
+                  : isDenied
+                    ? 'Access denied'
+                    : isRevoked
+                      ? 'Access revoked'
+                      : isMissingKey
+                        ? 'Encrypted room'
+                        : 'Waiting for host approval'}
             </span>
           </div>
           <span className="font-mono text-[11.5px] text-[var(--fg-muted)] truncate max-w-[160px]">
@@ -159,7 +164,26 @@ export function WaitingRoom({
             </div>
           )}
 
-          {!isClosed && (
+          {isExpired && (
+            <div className="space-y-4">
+              <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--fg-default)]">
+                <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--attention-fg)]" aria-hidden="true" />
+                <p className="m-0 leading-relaxed">
+                  This room was in <strong>Timed Mode (4h)</strong> and the host has been offline
+                  for over 4 hours. Your local editor cache, edit history, AI chat history, and room
+                  keys have been automatically deleted.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button type="button" variant="accent" onClick={onCreateNewRoom}>
+                  <Plus className="h-3.5 w-3.5" aria-hidden="true" />
+                  <span>Start a New Room</span>
+                </Button>
+              </div>
+            </div>
+          )}
+
+          {!isClosed && !isExpired && (
             <form onSubmit={handleSubmit} className="space-y-3">
               <div className="space-y-1.5">
                 <label

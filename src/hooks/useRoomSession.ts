@@ -46,9 +46,15 @@ import {
   extractCodePreview,
   getSession,
   listSessions,
+  pruneExpiredTimedSessions,
   renameSession,
   upsertSession,
 } from '@/lib/sessionStore';
+import {
+  TIMED_MODE_RECHECK_GRACE_MS,
+  TIMED_MODE_TTL_MS,
+  evaluateTimedRetention,
+} from '@/lib/timedMode';
 import {
   ManualP2pTransport,
   decodeManualP2pSignal,
@@ -319,6 +325,15 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   );
   const [pendingRequests, setPendingRequests] = useState<JoinRequest[]>([]);
   const [approvedMembers, setApprovedMembers] = useState<ApprovedMember[]>([]);
+  const [timedMode, setTimedMode] = useState<boolean>(() =>
+    initialRouteRef.current!.role === 'host'
+      ? loadHostRoomRecord(initialRouteRef.current!.roomId)?.timedMode === true
+      : false,
+  );
+  const [hostOnline, setHostOnline] = useState<boolean>(
+    () => initialRouteRef.current!.role === 'host',
+  );
+  const [timedRemainingMs, setTimedRemainingMs] = useState<number | null>(null);
 
   const [language, setLanguage] = useState<Language>(
     () => initialRouteRef.current!.snapshot?.lang ?? 'javascript',
@@ -365,6 +380,18 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const roleRef = useRef(role);
   roleRef.current = role;
 
+  const timedModeRef = useRef(timedMode);
+  timedModeRef.current = timedMode;
+
+  const timedTtlMsRef = useRef(TIMED_MODE_TTL_MS);
+
+  const hostOnlineRef = useRef(hostOnline);
+  hostOnlineRef.current = hostOnline;
+
+  const lastHostSeenAtRef = useRef<number>(Date.now());
+  const verifyHostUntilRef = useRef<number | null>(null);
+  const lastTimedPersistAtRef = useRef<number>(0);
+
   const gateStateRef = useRef(gateState);
   gateStateRef.current = gateState;
 
@@ -394,18 +421,34 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const rejectedOfferRef = useRef<boolean>(Boolean(initialRouteRef.current?.rejectedOfferConflict));
 
   const refreshPastSessions = useCallback(async () => {
+    const purged = await pruneExpiredTimedSessions(roomId);
+    for (const expiredRoomId of purged) {
+      clearAiChatSession(expiredRoomId);
+    }
     const items = await listSessions();
     setPastSessions(items);
-  }, []);
+  }, [roomId]);
 
   const persistCurrentSessionMeta = useCallback(
-    async (override?: { code?: string; lang?: Language; keyB64?: string | null; hostFp?: string | null }) => {
+    async (override?: {
+      code?: string;
+      lang?: Language;
+      keyB64?: string | null;
+      hostFp?: string | null;
+      timedMode?: boolean;
+      lastHostSeenAt?: number;
+    }) => {
       if (gateStateRef.current !== 'granted') return;
       const activeSession = sessionRef.current;
       const code = override?.code ?? activeSession?.getCode() ?? '';
       const lang = override?.lang ?? languageRef.current;
       const existing = await getSession(roomId);
       const now = Date.now();
+      const isTimed = override?.timedMode !== undefined ? override.timedMode : timedModeRef.current;
+      const seenAt =
+        override?.lastHostSeenAt ??
+        (hostOnlineRef.current ? now : lastHostSeenAtRef.current);
+      const ttl = timedTtlMsRef.current;
       await upsertSession({
         roomId,
         title: existing?.title ?? roomId,
@@ -417,6 +460,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         roomKeyB64: override?.keyB64 !== undefined ? override.keyB64 : roomKeyB64Ref.current,
         hostFingerprint:
           override?.hostFp !== undefined ? override.hostFp : hostFingerprintRef.current,
+        timedMode: isTimed,
+        lastHostSeenAt: isTimed ? seenAt : undefined,
+        expiresAt: isTimed && roleRef.current !== 'host' ? seenAt + ttl : undefined,
         createdAt: existing?.createdAt ?? now,
         updatedAt: now,
       });
@@ -444,6 +490,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       saveHostRoomRecord(targetRoomId, {
         roomKeyB64: keyB64,
         accessMode: mode,
+        timedMode: timedModeRef.current,
         hostSigningPublicJwk: pair?.publicJwk,
         hostSigningPrivateJwk: pair?.privateJwk,
         hostFingerprint: pair?.fingerprint ?? hostFingerprintRef.current ?? undefined,
@@ -473,6 +520,15 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     setRevisions([]);
     setDrawings([]);
     setRemoteExternalLangFlag(false);
+    const initialHostTimed = isHost ? savedHostRecord?.timedMode === true : false;
+    timedModeRef.current = initialHostTimed;
+    setTimedMode(initialHostTimed);
+    timedTtlMsRef.current = TIMED_MODE_TTL_MS;
+    hostOnlineRef.current = isHost;
+    setHostOnline(isHost);
+    lastHostSeenAtRef.current = Date.now();
+    verifyHostUntilRef.current = null;
+    setTimedRemainingMs(null);
     hostSigningPairRef.current = null;
     hostSeqRef.current = savedHostRecord?.hostSeq;
 
@@ -480,6 +536,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       roomId,
       userName: localUserRef.current.name,
       userColor: localUserRef.current.color,
+      isHost,
+      hostFingerprint: isHost ? initialHostFp : null,
+      pinnedHostFingerprint: !isHost ? initialHostFp : null,
       requireEncryption: true,
       syncMode: syncModeRef.current,
       onSyncStateChange: (state) => {
@@ -490,6 +549,20 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       },
       onPeersChange: (nextPeers) => {
         if (active) setPeers(nextPeers);
+      },
+      onHostOnlineChange: (online) => {
+        if (!active) return;
+        hostOnlineRef.current = online;
+        setHostOnline(online);
+        if (online) {
+          const now = Date.now();
+          lastHostSeenAtRef.current = now;
+          verifyHostUntilRef.current = null;
+          if (timedModeRef.current && roleRef.current !== 'host') {
+            setTimedRemainingMs(timedTtlMsRef.current);
+            void persistCurrentSessionMeta({ timedMode: true, lastHostSeenAt: now });
+          }
+        }
       },
       onLanguageChange: (nextLang, isRemote) => {
         if (!active) return;
@@ -526,6 +599,40 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             nextRole === 'viewer'
               ? 'Room link set to View-only by Host'
               : 'Room link set to Can edit by Host',
+          );
+        }
+      },
+      onTimedModeChange: (enabled, ttlMs, isRemote) => {
+        if (!active) return;
+        timedTtlMsRef.current = ttlMs;
+        const changed = timedModeRef.current !== enabled;
+        timedModeRef.current = enabled;
+        setTimedMode(enabled);
+        if (enabled) {
+          const now = Date.now();
+          if (hostOnlineRef.current || changed) {
+            lastHostSeenAtRef.current = now;
+            verifyHostUntilRef.current = null;
+          }
+          setTimedRemainingMs(ttlMs);
+          if (gateStateRef.current === 'granted') {
+            void persistCurrentSessionMeta({
+              timedMode: true,
+              lastHostSeenAt: lastHostSeenAtRef.current,
+            });
+          }
+        } else {
+          verifyHostUntilRef.current = null;
+          setTimedRemainingMs(null);
+          if (gateStateRef.current === 'granted') {
+            void persistCurrentSessionMeta({ timedMode: false });
+          }
+        }
+        if (isRemote && changed && roleRef.current !== 'host') {
+          showStatus(
+            enabled
+              ? 'Host enabled Timed Mode (4h retention when host is offline)'
+              : 'Host disabled Timed Mode',
           );
         }
       },
@@ -636,6 +743,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           hostSigningPairRef.current = keyPair;
           hostFingerprintRef.current = keyPair.fingerprint;
           setHostFingerprint(keyPair.fingerprint);
+          nextSession.updateHostIdentity(true, keyPair.fingerprint);
 
           const activeKey = roomKeyB64Ref.current;
           if (activeKey) {
@@ -779,6 +887,29 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       if (existingLinkedGist) {
         setLinkedGist(existingLinkedGist);
       }
+      if (roleRef.current === 'host') {
+        nextSession.setTimedMode(Boolean(savedHostRecord?.timedMode), TIMED_MODE_TTL_MS);
+      } else {
+        const syncedTimed = nextSession.getTimedMode();
+        const savedMeta = await getSession(roomId);
+        if (!active) return;
+        const isTimed = syncedTimed.enabled || savedMeta?.timedMode === true;
+        if (isTimed) {
+          timedTtlMsRef.current = syncedTimed.ttlMs;
+          const seenAt =
+            hostOnlineRef.current
+              ? Date.now()
+              : (savedMeta?.lastHostSeenAt ?? savedMeta?.updatedAt ?? Date.now());
+          lastHostSeenAtRef.current = seenAt;
+          if (!hostOnlineRef.current && Date.now() >= seenAt + syncedTimed.ttlMs) {
+            verifyHostUntilRef.current = Date.now() + TIMED_MODE_RECHECK_GRACE_MS;
+          }
+          timedModeRef.current = true;
+          setTimedMode(true);
+          setTimedRemainingMs(Math.max(0, seenAt + syncedTimed.ttlMs - Date.now()));
+        }
+      }
+
       if (
         roleRef.current === 'host' &&
         (accessModeRef.current === 'e2ee-link' || accessModeRef.current === 'e2ee-view')
@@ -1312,6 +1443,111 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
   // --- Host privacy & approval handlers ---
 
+  // Audience 4-hour Timed Mode enforcement:
+  // Keeps local copy alive while Host is online; counts down 4h once Host goes offline
+  // and automatically purges local IndexedDB, history, AI chat, and URL hash on expiry.
+  useEffect(() => {
+    if (!timedMode || role === 'host' || gateState !== 'granted') {
+      if (!timedMode || role === 'host') {
+        setTimedRemainingMs(null);
+      }
+      return;
+    }
+
+    let cancelled = false;
+    let expiredTriggered = false;
+
+    const triggerAudienceExpiry = () => {
+      if (cancelled || expiredTriggered) return;
+      expiredTriggered = true;
+      setRoomKeyB64(null);
+      roomKeyB64Ref.current = null;
+      setEntries([]);
+      setRevisions([]);
+      setDrawings([]);
+      setPendingRequests([]);
+      setApprovedMembers([]);
+      setTimedRemainingMs(0);
+      setGateState('expired');
+      gateStateRef.current = 'expired';
+      try {
+        const cleanUrl = new URL(window.location.href);
+        cleanUrl.hash = '';
+        window.history.replaceState(null, '', cleanUrl.toString());
+      } catch {
+        // ignore
+      }
+      clearAiChatSession(roomId);
+      void sessionRef.current?.purgeLocalData();
+      void deleteSessionAndRoomData(roomId).then(() => refreshPastSessions());
+      showStatus('Timed session expired (host offline > 4h) — local data deleted');
+    };
+
+    const checkRetention = () => {
+      if (cancelled || expiredTriggered || roleRef.current === 'host' || !timedModeRef.current) {
+        return;
+      }
+      const now = Date.now();
+      const online = hostOnlineRef.current;
+      if (online) {
+        lastHostSeenAtRef.current = now;
+        verifyHostUntilRef.current = null;
+        if (now - lastTimedPersistAtRef.current >= 30_000) {
+          lastTimedPersistAtRef.current = now;
+          void persistCurrentSessionMeta({ timedMode: true, lastHostSeenAt: now });
+        }
+      }
+      const evaluation = evaluateTimedRetention({
+        timedMode: timedModeRef.current,
+        isHost: false,
+        hostOnline: online,
+        lastHostSeenAt: lastHostSeenAtRef.current,
+        now,
+        ttlMs: timedTtlMsRef.current,
+        verifyHostUntil: verifyHostUntilRef.current,
+      });
+      setTimedRemainingMs(evaluation.remainingMs);
+      if (evaluation.expired) {
+        triggerAudienceExpiry();
+      }
+    };
+
+    checkRetention();
+    const intervalMs = verifyHostUntilRef.current ? 1_000 : 15_000;
+    const timer = window.setInterval(checkRetention, intervalMs);
+    const handleWake = () => checkRetention();
+    document.addEventListener('visibilitychange', handleWake);
+    window.addEventListener('online', handleWake);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleWake);
+      window.removeEventListener('online', handleWake);
+    };
+  }, [gateState, hostOnline, persistCurrentSessionMeta, refreshPastSessions, role, roomId, showStatus, timedMode]);
+
+  const handleToggleTimedMode = useCallback(
+    (enabled: boolean) => {
+      if (roleRef.current !== 'host') return;
+      timedModeRef.current = enabled;
+      setTimedMode(enabled);
+      timedTtlMsRef.current = TIMED_MODE_TTL_MS;
+      sessionRef.current?.setTimedMode(enabled, TIMED_MODE_TTL_MS);
+      const activeKey = roomKeyB64Ref.current;
+      if (activeKey) {
+        persistHostRecord(roomId, activeKey, accessModeRef.current);
+      }
+      void persistCurrentSessionMeta({ timedMode: enabled });
+      showStatus(
+        enabled
+          ? 'Timed Mode enabled — audience auto-deletes 4h after host leaves'
+          : 'Timed Mode disabled — normal retention restored',
+      );
+    },
+    [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
+  );
+
   const handleChangeAccessMode = useCallback(
     (nextMode: AccessMode) => {
       if (roleRef.current !== 'host' || nextMode === accessModeRef.current) return;
@@ -1840,6 +2076,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     session,
     sessionRef,
     accessMode,
+    timedMode,
+    hostOnline,
+    timedRemainingMs,
     syncMode,
     signalingWsUrl,
     activeSyncTransport,
@@ -1891,6 +2130,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleRestoreRevision,
     handleApplyAiCode,
     handleChangeAccessMode,
+    handleToggleTimedMode,
     handleChangeSyncMode,
     handleChangeSignalingWsUrl,
     handleCreateManualP2pOffer,

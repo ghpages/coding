@@ -39,6 +39,7 @@ const textDecoder = new TextDecoder();
 export interface HostRoomRecord {
   roomKeyB64: string;
   accessMode: AccessMode;
+  timedMode?: boolean;
   hostSigningPublicJwk?: JsonWebKey;
   hostSigningPrivateJwk?: JsonWebKey;
   hostFingerprint?: string;
@@ -108,6 +109,7 @@ export function loadHostRoomRecord(roomId: string): HostRoomRecord | null {
       return {
         roomKeyB64: parsed.roomKeyB64,
         accessMode: parsed.accessMode,
+        timedMode: parsed.timedMode === true,
         hostSigningPublicJwk: isValidP256Jwk(parsed.hostSigningPublicJwk)
           ? parsed.hostSigningPublicJwk
           : undefined,

@@ -52,6 +52,9 @@ interface ConsolePanelProps {
   userName: string;
   peers: PeerUser[];
   accessMode: AccessMode;
+  timedMode: boolean;
+  hostOnline: boolean;
+  timedRemainingMs: number | null;
   syncMode: SyncTransportMode;
   signalingWsUrl: string;
   activeSyncTransport: ActiveSyncTransport;
@@ -72,6 +75,7 @@ interface ConsolePanelProps {
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
+  onToggleTimedMode: (enabled: boolean) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
   onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
@@ -105,6 +109,9 @@ export function ConsolePanel({
   userName,
   peers,
   accessMode,
+  timedMode,
+  hostOnline,
+  timedRemainingMs,
   syncMode,
   signalingWsUrl,
   activeSyncTransport,
@@ -125,6 +132,7 @@ export function ConsolePanel({
   onCopySnapshotLink,
   onRenameUser,
   onChangeAccessMode,
+  onToggleTimedMode,
   onChangeSyncMode,
   onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
@@ -358,6 +366,9 @@ export function ConsolePanel({
             userName={userName}
             peers={peers}
             accessMode={accessMode}
+            timedMode={timedMode}
+            hostOnline={hostOnline}
+            timedRemainingMs={timedRemainingMs}
             syncMode={syncMode}
             signalingWsUrl={signalingWsUrl}
             activeSyncTransport={activeSyncTransport}
@@ -374,6 +385,7 @@ export function ConsolePanel({
             onCopySnapshotLink={onCopySnapshotLink}
             onRenameUser={onRenameUser}
             onChangeAccessMode={onChangeAccessMode}
+            onToggleTimedMode={onToggleTimedMode}
             onChangeSyncMode={onChangeSyncMode}
             onChangeSignalingWsUrl={onChangeSignalingWsUrl}
             onCreateManualP2pOffer={onCreateManualP2pOffer}

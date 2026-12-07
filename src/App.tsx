@@ -401,6 +401,9 @@ export function App() {
           settings={settings}
           userName={localUser.name}
           accessMode={room.accessMode}
+          timedMode={room.timedMode}
+          hostOnline={room.hostOnline}
+          timedRemainingMs={room.timedRemainingMs}
           role={room.role}
           pendingCount={room.pendingRequests.length}
           isLockedOut={isLockedOut}
@@ -778,6 +781,9 @@ export function App() {
               userName={localUser.name}
               peers={room.peers}
               accessMode={room.accessMode}
+              timedMode={room.timedMode}
+              hostOnline={room.hostOnline}
+              timedRemainingMs={room.timedRemainingMs}
               syncMode={room.syncMode}
               signalingWsUrl={room.signalingWsUrl}
               activeSyncTransport={room.activeSyncTransport}
@@ -798,6 +804,7 @@ export function App() {
               onCopySnapshotLink={room.handleCopySnapshotLink}
               onRenameUser={room.handleRenameUser}
               onChangeAccessMode={room.handleChangeAccessMode}
+              onToggleTimedMode={room.handleToggleTimedMode}
               onChangeSyncMode={room.handleChangeSyncMode}
               onChangeSignalingWsUrl={room.handleChangeSignalingWsUrl}
               onCreateManualP2pOffer={room.handleCreateManualP2pOffer}

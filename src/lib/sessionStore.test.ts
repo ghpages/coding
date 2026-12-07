@@ -7,6 +7,7 @@ import {
   getSession,
   listRevisions,
   listSessions,
+  pruneExpiredTimedSessions,
   renameSession,
   resetMemorySessionStoreForTests,
   upsertSession,
@@ -88,5 +89,43 @@ describe('sessionStore (IndexedDB / memory fallback)', () => {
     await clearAllLocalData();
     expect(await listSessions()).toHaveLength(0);
     expect(await listRevisions('room-a')).toHaveLength(0);
+  });
+
+  it('prunes expired inactive audience timed sessions while keeping host, active, and non-expired sessions', async () => {
+    const now = 2_000_000_000;
+    await upsertSession({
+      ...makeSession('guest-expired', now - 10_000),
+      role: 'viewer',
+      timedMode: true,
+      expiresAt: now - 1,
+    });
+    await addRevision(makeRevision('guest-expired', 'rev-exp', now - 10_000));
+
+    await upsertSession({
+      ...makeSession('guest-active-expired', now - 10_000),
+      role: 'editor',
+      timedMode: true,
+      expiresAt: now - 1,
+    });
+    await upsertSession({
+      ...makeSession('guest-fresh', now - 10_000),
+      role: 'viewer',
+      timedMode: true,
+      expiresAt: now + 60_000,
+    });
+    await upsertSession({
+      ...makeSession('host-timed', now - 10_000),
+      role: 'host',
+      timedMode: true,
+      expiresAt: now - 1,
+    });
+
+    const purged = await pruneExpiredTimedSessions('guest-active-expired', now);
+    expect(purged).toEqual(['guest-expired']);
+    expect(await getSession('guest-expired')).toBeNull();
+    expect(await listRevisions('guest-expired')).toHaveLength(0);
+
+    const remaining = (await listSessions()).map((s) => s.roomId).sort();
+    expect(remaining).toEqual(['guest-active-expired', 'guest-fresh', 'host-timed']);
   });
 });

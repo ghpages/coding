@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Eye,
   FolderClock,
@@ -23,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { copyText } from '@/lib/clipboard';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
   AccessMode,
   ActiveSyncTransport,
@@ -56,6 +58,9 @@ interface RoomAccessTabProps {
   userName: string;
   peers: PeerUser[];
   accessMode: AccessMode;
+  timedMode: boolean;
+  hostOnline: boolean;
+  timedRemainingMs: number | null;
   syncMode: SyncTransportMode;
   signalingWsUrl: string;
   activeSyncTransport: ActiveSyncTransport;
@@ -72,6 +77,7 @@ interface RoomAccessTabProps {
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
+  onToggleTimedMode: (enabled: boolean) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
   onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
@@ -102,6 +108,9 @@ export function RoomAccessTab({
   userName,
   peers,
   accessMode,
+  timedMode,
+  hostOnline,
+  timedRemainingMs,
   syncMode,
   signalingWsUrl,
   activeSyncTransport,
@@ -118,6 +127,7 @@ export function RoomAccessTab({
   onCopySnapshotLink,
   onRenameUser,
   onChangeAccessMode,
+  onToggleTimedMode,
   onChangeSyncMode,
   onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
@@ -280,6 +290,59 @@ export function RoomAccessTab({
               before leaving your browser.
             </p>
           )}
+
+          {/* Timed Mode (4-hour audience auto-delete when Host is offline) */}
+          <div className="flex items-start justify-between gap-3 pt-2 border-t border-[var(--border-muted)]">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Clock
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    timedMode ? 'text-[var(--attention-fg)]' : 'text-[var(--fg-muted)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-[12px] font-semibold text-[var(--fg-default)]">
+                  Timed Mode (4h)
+                </span>
+                {timedMode && (
+                  <Badge
+                    variant={role === 'host' || hostOnline ? 'success' : 'attention'}
+                    className="font-mono text-[10.5px] tabular-nums"
+                  >
+                    {role === 'host'
+                      ? 'Active'
+                      : hostOnline
+                        ? 'Host online'
+                        : timedRemainingMs !== null
+                          ? `${formatTimedRemaining(timedRemainingMs)} left`
+                          : '4h limit'}
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-[var(--fg-muted)] leading-snug m-0">
+                {role === 'host'
+                  ? 'Audience local copies auto-delete 4 hours after you go offline (kept alive while you stay online and have not deleted the room).'
+                  : timedMode
+                    ? hostOnline
+                      ? 'Host is online — your local copy stays available and resets the 4h timer while the host remains connected.'
+                      : 'Host is offline — your local copy, history & keys will auto-delete once 4 hours pass unless the host returns.'
+                    : 'Standard local retention. The host has not enabled 4-hour Timed Mode.'}
+              </p>
+            </div>
+            {role === 'host' && (
+              <Button
+                type="button"
+                variant={timedMode ? 'accent' : 'default'}
+                size="sm"
+                role="switch"
+                aria-checked={timedMode}
+                onClick={() => onToggleTimedMode(!timedMode)}
+                className="shrink-0 h-[26px] px-2.5 text-[11.5px]"
+              >
+                {timedMode ? 'On · 4h' : 'Off'}
+              </Button>
+            )}
+          </div>
 
           {/* Sync Transport Mode (Default: MQTT Signaling -> WebRTC P2P with MQTT E2EE fallback) */}
           <div className="space-y-2 pt-2 border-t border-[var(--border-muted)]">

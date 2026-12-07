@@ -20,6 +20,7 @@ import {
 } from './drawing';
 import { clearMqttRetainedTopic } from './mqttTransport';
 import { createRelayTransport, type RelayTransport } from './relayTransport';
+import { TIMED_MODE_TTL_MS } from './timedMode';
 import type {
   ActiveSyncTransport,
   ConsoleEntry,
@@ -127,6 +128,20 @@ export function sanitizeAwarenessUpdate(update: Uint8Array): {
           }
           if (parsed.cursor && typeof parsed.cursor === 'object') {
             cleanState.cursor = parsed.cursor;
+          }
+          if (parsed.mdSourceCursor && typeof parsed.mdSourceCursor === 'object') {
+            cleanState.mdSourceCursor = parsed.mdSourceCursor;
+          }
+          if (parsed.hostRole && typeof parsed.hostRole === 'object') {
+            const hr = parsed.hostRole as Record<string, unknown>;
+            const fp =
+              typeof hr.fp === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(hr.fp)
+                ? hr.fp
+                : undefined;
+            cleanState.hostRole = {
+              isHost: hr.isHost === true,
+              ...(fp ? { fp } : {}),
+            };
           }
           if (parsed.drawingCursor && typeof parsed.drawingCursor === 'object') {
             const dc = parsed.drawingCursor as Record<string, unknown>;
@@ -295,6 +310,9 @@ export interface CollabSessionOptions {
   roomId: string;
   userName: string;
   userColor: string;
+  isHost?: boolean;
+  hostFingerprint?: string | null;
+  pinnedHostFingerprint?: string | null;
   roomKey?: CryptoKey | null;
   roomKeyB64?: string | null;
   requireEncryption?: boolean;
@@ -303,9 +321,11 @@ export interface CollabSessionOptions {
   onSyncStateChange?: (state: SyncState) => void;
   onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   onPeersChange?: (peers: PeerUser[]) => void;
+  onHostOnlineChange?: (online: boolean) => void;
   onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   onLinkedGistChange?: (gist: { url: string; filename?: string; owner?: string } | null) => void;
   onLinkAccessModeChange?: (mode: 'e2ee-link' | 'e2ee-view', isRemote: boolean) => void;
+  onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 }
@@ -344,6 +364,10 @@ export class CollabSession {
   private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
   private retryUpdateTimers = new Set<ReturnType<typeof setTimeout>>();
   private readOnly = false;
+  private isHost: boolean;
+  private hostFingerprint: string | null;
+  private pinnedHostFingerprint: string | null;
+  private lastHostOnline = false;
   private localMarkdownSourceDirty = false;
   private unsubscribers: Array<() => void> = [];
   private destroyed = false;
@@ -351,6 +375,7 @@ export class CollabSession {
   private readonly onSyncStateChange?: (state: SyncState) => void;
   private readonly onActiveTransportChange?: (active: ActiveSyncTransport) => void;
   private readonly onPeersChange?: (peers: PeerUser[]) => void;
+  private readonly onHostOnlineChange?: (online: boolean) => void;
   private readonly onLanguageChange?: (lang: Language, isRemote: boolean) => void;
   private readonly onLinkedGistChange?: (
     gist: { url: string; filename?: string; owner?: string } | null,
@@ -359,11 +384,15 @@ export class CollabSession {
     mode: 'e2ee-link' | 'e2ee-view',
     isRemote: boolean,
   ) => void;
+  private readonly onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
+    this.isHost = options.isHost === true;
+    this.hostFingerprint = options.hostFingerprint ?? null;
+    this.pinnedHostFingerprint = options.pinnedHostFingerprint ?? null;
     this.roomKey = options.roomKey ?? null;
     this.roomKeyB64 = options.roomKeyB64 ?? null;
     this.requireEncryption = options.requireEncryption ?? true;
@@ -372,9 +401,11 @@ export class CollabSession {
     this.onSyncStateChange = options.onSyncStateChange;
     this.onActiveTransportChange = options.onActiveTransportChange;
     this.onPeersChange = options.onPeersChange;
+    this.onHostOnlineChange = options.onHostOnlineChange;
     this.onLanguageChange = options.onLanguageChange;
     this.onLinkedGistChange = options.onLinkedGistChange;
     this.onLinkAccessModeChange = options.onLinkAccessModeChange;
+    this.onTimedModeChange = options.onTimedModeChange;
     this.onOutputChange = options.onOutputChange;
     this.onDrawingsChange = options.onDrawingsChange;
 
@@ -398,6 +429,10 @@ export class CollabSession {
       name: cleanName,
       color: cleanColor,
       colorLight: `${cleanColor}33`,
+    });
+    this.awareness.setLocalStateField('hostRole', {
+      isHost: this.isHost,
+      ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
     });
 
     // 1. Key-scoped local IndexedDB persistence (never mounted until room key is known)
@@ -429,6 +464,11 @@ export class CollabSession {
           const isRemote = event.transaction.origin === REMOTE_ORIGIN;
           this.onLinkAccessModeChange?.(mode, isRemote);
         }
+      }
+      if (event.keysChanged.has('timedMode') || event.keysChanged.has('timedTtlMs')) {
+        const { enabled, ttlMs } = this.getTimedMode();
+        const isRemote = event.transaction.origin === REMOTE_ORIGIN;
+        this.onTimedModeChange?.(enabled, ttlMs, isRemote);
       }
     };
     this.yMeta.observe(handleMetaChange);
@@ -946,6 +986,7 @@ export class CollabSession {
 
   private emitPeers(): void {
     const peers: PeerUser[] = [];
+    let remoteHostOnline = false;
     this.awareness.getStates().forEach((state, clientId) => {
       const user = state?.user as { name?: string; color?: string } | undefined;
       if (user?.name && user?.color) {
@@ -956,9 +997,48 @@ export class CollabSession {
           isSelf: clientId === this.doc.clientID,
         });
       }
+      if (clientId !== this.doc.clientID) {
+        const hostRole = state?.hostRole as { isHost?: boolean; fp?: string } | undefined;
+        if (hostRole?.isHost === true) {
+          const fpMatches =
+            !this.pinnedHostFingerprint ||
+            !hostRole.fp ||
+            hostRole.fp === this.pinnedHostFingerprint;
+          if (fpMatches) {
+            remoteHostOnline = true;
+          }
+        }
+      }
     });
     peers.sort((a, b) => Number(b.isSelf) - Number(a.isSelf) || a.clientId - b.clientId);
     this.onPeersChange?.(peers);
+
+    const hostOnline = this.isHost || remoteHostOnline;
+    if (hostOnline !== this.lastHostOnline) {
+      this.lastHostOnline = hostOnline;
+      this.onHostOnlineChange?.(hostOnline);
+    }
+  }
+
+  isHostOnline(): boolean {
+    return this.lastHostOnline;
+  }
+
+  updateHostIdentity(isHost: boolean, hostFingerprint?: string | null): void {
+    this.isHost = isHost;
+    if (hostFingerprint !== undefined) {
+      this.hostFingerprint = hostFingerprint;
+    }
+    this.awareness.setLocalStateField('hostRole', {
+      isHost: this.isHost,
+      ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
+    });
+    this.emitPeers();
+  }
+
+  setPinnedHostFingerprint(fp: string | null): void {
+    this.pinnedHostFingerprint = fp;
+    this.emitPeers();
   }
 
   updateLocalUser(name: string, color: string): void {
@@ -968,6 +1048,10 @@ export class CollabSession {
       name: cleanName,
       color: cleanColor,
       colorLight: `${cleanColor}33`,
+    });
+    this.awareness.setLocalStateField('hostRole', {
+      isHost: this.isHost,
+      ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
     });
   }
 
@@ -1025,6 +1109,24 @@ export class CollabSession {
     const raw = this.yMeta.get('linkAccessMode');
     if (raw === 'e2ee-link' || raw === 'e2ee-view') return raw;
     return null;
+  }
+
+  setTimedMode(enabled: boolean, ttlMs = TIMED_MODE_TTL_MS): void {
+    const nextFlag = enabled ? '1' : '0';
+    const nextTtl = String(Math.max(60_000, Math.round(ttlMs)));
+    if (this.yMeta.get('timedMode') !== nextFlag || this.yMeta.get('timedTtlMs') !== nextTtl) {
+      this.doc.transact(() => {
+        this.yMeta.set('timedMode', nextFlag);
+        this.yMeta.set('timedTtlMs', nextTtl);
+      }, LANG_TX_ORIGIN);
+    }
+  }
+
+  getTimedMode(): { enabled: boolean; ttlMs: number } {
+    const enabled = this.yMeta.get('timedMode') === '1';
+    const parsed = Number(this.yMeta.get('timedTtlMs'));
+    const ttlMs = Number.isFinite(parsed) && parsed > 0 ? parsed : TIMED_MODE_TTL_MS;
+    return { enabled, ttlMs };
   }
 
   seedIfEmpty(initialCode: string, initialLanguage: Language): void {
@@ -1329,6 +1431,22 @@ export class CollabSession {
 
   destroy(): void {
     if (this.destroyed) return;
+
+    // Broadcast awareness removal BEFORE setting `destroyed = true` and tearing down transports
+    // so peers immediately observe this client going offline (e.g. Host leaving a Timed Mode room).
+    const ch = this.channel;
+    const rel = this.relay;
+    const direct = this.directTransport;
+    let goodbyeMsg: Uint8Array | null = null;
+    if (this.canTransmit()) {
+      awarenessProtocol.removeAwarenessStates(
+        this.awareness,
+        [this.doc.clientID],
+        'session-destroy',
+      );
+      goodbyeMsg = encodeAwarenessMessage(this.awareness, [this.doc.clientID]);
+    }
+
     this.destroyed = true;
 
     if (this.heartbeatTimer) {
@@ -1344,7 +1462,6 @@ export class CollabSession {
     }
     this.retryUpdateTimers.clear();
 
-    awarenessProtocol.removeAwarenessStates(this.awareness, [this.doc.clientID], 'session-destroy');
     for (const unsub of this.unsubscribers) {
       try {
         unsub();
@@ -1354,19 +1471,48 @@ export class CollabSession {
     }
     this.unsubscribers = [];
 
-    if (this.channel) {
-      this.channel.close();
-      this.channel = null;
-    }
+    this.channel = null;
+    this.relay = null;
+    this.directTransport = null;
 
-    if (this.relay) {
-      this.relay.destroy();
-      this.relay = null;
-    }
+    const closeTransports = () => {
+      if (ch) {
+        try {
+          ch.close();
+        } catch {
+          // ignore
+        }
+      }
+      rel?.destroy();
+      direct?.destroy();
+    };
 
-    if (this.directTransport) {
-      this.directTransport.destroy();
-      this.directTransport = null;
+    if (goodbyeMsg && (ch || rel || direct)) {
+      if (!this.requireEncryption) {
+        try {
+          ch?.postMessage(goodbyeMsg);
+        } catch {
+          // ignore
+        }
+        rel?.publish(goodbyeMsg);
+        if (direct?.isConnected) direct.publish(goodbyeMsg);
+        closeTransports();
+      } else {
+        void this.encodeWire(goodbyeMsg)
+          .then((encoded) => {
+            if (!encoded) return;
+            try {
+              ch?.postMessage(encoded);
+            } catch {
+              // ignore
+            }
+            rel?.publish(encoded);
+            if (direct?.isConnected) direct.publish(encoded);
+          })
+          .finally(closeTransports);
+      }
+    } else {
+      closeTransports();
     }
 
     if (this.indexeddb) {
