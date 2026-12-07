@@ -20,17 +20,21 @@ import type { CollabSession } from '@/lib/collab';
 import { randomId } from '@/lib/crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
+  AUTHOR_LABEL_AUTO_HIDE_MS,
   DEFAULT_CONTENT_METRICS,
   DRAWING_WIDTHS,
   appendPointSimplified,
   buildColorPalette,
   computeArrowHead,
   encodeCompactDrawingDraft,
+  findAuthorLabelAtPoint,
+  getAuthorLabelRemainingMs,
   getStrokeLabelAnchor,
   hitTestStroke,
   hitTestStrokeSegment,
   pointsToSvgPath,
   projectDocPointToLocal,
+  resolveStrokeSeenAt,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
   viewportToDocPoint,
@@ -237,9 +241,19 @@ function renderStrokeElement(
   );
 }
 
+function getAuthorPillGeometry(x: number, y: number, name: string, canDelete: boolean) {
+  const label = name.slice(0, 18);
+  const pillWidth = Math.max(38, label.length * 6.5 + 14) + (canDelete ? 16 : 0);
+  const pillHeight = 18;
+  const offsetX = x + 8;
+  const offsetY = Math.max(4, y - 22);
+  return { label, pillWidth, pillHeight, offsetX, offsetY };
+}
+
 /**
  * Compact Primer-styled author name tag rendered inside the SVG drawing layer.
- * In active draw mode, displays a clickable `×` to delete all strokes by that author.
+ * Auto-hides after a few seconds and reappears on stroke hover (hiding on unhover).
+ * Displays a clickable `×` to delete all strokes by that author when editable.
  */
 function renderAuthorPill(params: {
   key: string;
@@ -247,21 +261,32 @@ function renderAuthorPill(params: {
   y: number;
   name: string;
   color: string;
+  visible?: boolean;
   showCursorDot?: boolean;
   onDeleteAuthor?: () => void;
+  onPointerEnter?: () => void;
+  onPointerLeave?: () => void;
 }) {
-  const label = params.name.slice(0, 18);
+  const isVisible = params.visible ?? true;
   const canDelete = Boolean(params.onDeleteAuthor);
-  const pillWidth = Math.max(38, label.length * 6.5 + 14) + (canDelete ? 16 : 0);
-  const pillHeight = 18;
-  const offsetX = params.x + 8;
-  const offsetY = Math.max(4, params.y - 22);
+  const { label, pillWidth, pillHeight, offsetX, offsetY } = getAuthorPillGeometry(
+    params.x,
+    params.y,
+    params.name,
+    canDelete,
+  );
+  const interactive = isVisible && (canDelete || Boolean(params.onPointerEnter));
 
   return (
     <g
       key={params.key}
-      className={canDelete ? 'pointer-events-auto select-none' : 'pointer-events-none select-none'}
+      className={interactive ? 'pointer-events-auto select-none' : 'pointer-events-none select-none'}
+      style={{ opacity: isVisible ? 1 : 0, transition: 'opacity 160ms ease' }}
+      aria-hidden={!isVisible || undefined}
       data-drawing-author={label}
+      data-visible={isVisible ? 'true' : 'false'}
+      onPointerEnter={isVisible ? params.onPointerEnter : undefined}
+      onPointerLeave={isVisible ? params.onPointerLeave : undefined}
     >
       {params.showCursorDot && (
         <circle
@@ -296,7 +321,7 @@ function renderAuthorPill(params: {
       {canDelete && (
         <g
           role="button"
-          tabIndex={0}
+          tabIndex={isVisible ? 0 : -1}
           aria-label={`Delete all drawings by ${label}`}
           data-delete-drawing-author={label}
           className="cursor-pointer"
@@ -554,11 +579,17 @@ export function DrawingOverlay({
 
   const [draftStroke, setDraftStroke] = useState<DrawingStroke | null>(null);
   const [hoveredEraseId, setHoveredEraseId] = useState<string | null>(null);
+  const [hoveredStrokeLabelId, setHoveredStrokeLabelId] = useState<string | null>(null);
+  const [hoveredPillLabelId, setHoveredPillLabelId] = useState<string | null>(null);
+  const [labelClockMs, setLabelClockMs] = useState<number>(() => Date.now());
   const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
   const [remoteDrafts, setRemoteDrafts] = useState<DrawingStroke[]>([]);
   const [graceDrafts, setGraceDrafts] = useState<Array<{ stroke: DrawingStroke; expiresAt: number }>>([]);
 
   const svgRef = useRef<SVGSVGElement | null>(null);
+  const strokeSeenAtRef = useRef<Map<string, number>>(new Map());
+  const hoveredStrokeLabelIdRef = useRef<string | null>(null);
+  hoveredStrokeLabelIdRef.current = hoveredStrokeLabelId;
   const isDrawingRef = useRef(false);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
   const twoFingerMidRef = useRef<{ x: number; y: number } | null>(null);
@@ -1025,6 +1056,143 @@ export function DrawingOverlay({
   const draftAnchor = draftStroke ? getStrokeLabelAnchor(draftStroke) : null;
   const showCanvas = visible || active;
 
+  // Stamp local arrival timestamps for newly seen strokes so author badges auto-hide
+  // reliably after AUTHOR_LABEL_AUTO_HIDE_MS regardless of peer clock skew.
+  useEffect(() => {
+    const now = Date.now();
+    const seenMap = strokeSeenAtRef.current;
+    let added = false;
+    const activeIds = new Set<string>();
+    for (const s of strokes) {
+      activeIds.add(s.id);
+      if (!seenMap.has(s.id)) {
+        seenMap.set(s.id, resolveStrokeSeenAt(s.createdAt, now));
+        added = true;
+      }
+    }
+    for (const id of seenMap.keys()) {
+      if (!activeIds.has(id)) {
+        seenMap.delete(id);
+      }
+    }
+    if (added) {
+      setLabelClockMs(now);
+    }
+  }, [strokes]);
+
+  // Schedule a single timer for the earliest upcoming author label auto-hide expiration
+  useEffect(() => {
+    if (!showCanvas || authorLabels.length === 0) return;
+    let minRemaining = Infinity;
+    for (const lbl of authorLabels) {
+      const remaining = getAuthorLabelRemainingMs(
+        lbl,
+        strokeSeenAtRef.current,
+        labelClockMs,
+        AUTHOR_LABEL_AUTO_HIDE_MS,
+      );
+      if (remaining > 0 && remaining < minRemaining) {
+        minRemaining = remaining;
+      }
+    }
+    if (!Number.isFinite(minRemaining)) return;
+    const timer = window.setTimeout(() => {
+      setLabelClockMs(Date.now());
+    }, minRemaining + 20);
+    return () => window.clearTimeout(timer);
+  }, [authorLabels, labelClockMs, showCanvas]);
+
+  // Clear hover state if canvas hides or the hovered label was deleted
+  useEffect(() => {
+    if (!showCanvas) {
+      setHoveredStrokeLabelId(null);
+      setHoveredPillLabelId(null);
+      return;
+    }
+    const labelIds = new Set(authorLabels.map((l) => l.id));
+    setHoveredStrokeLabelId((cur) => (cur && labelIds.has(cur) ? cur : null));
+    setHoveredPillLabelId((cur) => (cur && labelIds.has(cur) ? cur : null));
+  }, [authorLabels, showCanvas]);
+
+  // Passive hover detection on the editor container so hovering any stroke reveals
+  // its author badge (and unhovering hides it) in BOTH Draw mode AND normal View/Edit mode
+  // without blocking clicks or text selection in the editor underneath.
+  useEffect(() => {
+    if (!showCanvas || strokes.length === 0) {
+      setHoveredStrokeLabelId(null);
+      return;
+    }
+    const svg = svgRef.current;
+    const host = svg?.parentElement?.parentElement ?? svg?.parentElement;
+    if (!svg || !host) return;
+
+    const handleHostPointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch') return;
+      const rect = svg.getBoundingClientRect();
+      if (
+        e.clientX < rect.left ||
+        e.clientX > rect.right ||
+        e.clientY < rect.top ||
+        e.clientY > rect.bottom
+      ) {
+        setHoveredStrokeLabelId(null);
+        return;
+      }
+
+      const docPt = viewportToDocPoint(
+        e.clientX - rect.left,
+        e.clientY - rect.top,
+        scrollOffset,
+        contentMetrics,
+      );
+      const hitLabelId = findAuthorLabelAtPoint(strokes, authorLabels, docPt, 12);
+      if (hitLabelId) {
+        setHoveredStrokeLabelId(hitLabelId);
+        return;
+      }
+
+      // Keep the currently revealed badge open while moving smoothly from stroke -> pill `×`
+      const currentHoverId = hoveredStrokeLabelIdRef.current;
+      if (currentHoverId) {
+        const currentLabel = authorLabels.find((l) => l.id === currentHoverId);
+        if (currentLabel) {
+          const localX = e.clientX - rect.left - (contentMetrics.originLeft - scrollOffset.left);
+          const localY = e.clientY - rect.top - (contentMetrics.originTop - scrollOffset.top);
+          const pos = projectDocPointToLocal({ x: currentLabel.x, y: currentLabel.y }, contentMetrics);
+          const { pillWidth, pillHeight, offsetX, offsetY } = getAuthorPillGeometry(
+            pos.x,
+            pos.y,
+            currentLabel.authorName,
+            !readOnly,
+          );
+          const minX = Math.min(pos.x, offsetX) - 8;
+          const maxX = Math.max(pos.x, offsetX + pillWidth) + 8;
+          const minY = Math.min(pos.y, offsetY) - 8;
+          const maxY = Math.max(pos.y, offsetY + pillHeight) + 8;
+          if (localX >= minX && localX <= maxX && localY >= minY && localY <= maxY) {
+            return;
+          }
+        }
+      }
+
+      setHoveredStrokeLabelId(null);
+    };
+
+    const handleHostPointerLeave = () => {
+      setHoveredStrokeLabelId(null);
+      setHoveredPillLabelId(null);
+    };
+
+    host.addEventListener('pointermove', handleHostPointerMove, { passive: true });
+    host.addEventListener('pointerleave', handleHostPointerLeave, { passive: true });
+    window.addEventListener('blur', handleHostPointerLeave);
+    return () => {
+      host.removeEventListener('pointermove', handleHostPointerMove);
+      host.removeEventListener('pointerleave', handleHostPointerLeave);
+      window.removeEventListener('blur', handleHostPointerLeave);
+    };
+  }, [authorLabels, contentMetrics, readOnly, scrollOffset, showCanvas, strokes]);
+
   return (
     <>
       {showCanvas && (
@@ -1070,15 +1238,28 @@ export function DrawingOverlay({
               {liveRemoteDrafts.map((s) => renderStrokeElement(s, contentMetrics))}
               {draftStroke && renderStrokeElement(draftStroke, contentMetrics)}
 
-              {/* Author name badges anchored to stroke clusters (rendered unscaled for crisp typography) */}
+              {/* Author name badges anchored to stroke clusters (auto-hide after 3s, reveal on hover) */}
               {authorLabels.map((lbl) => {
                 const pos = projectDocPointToLocal({ x: lbl.x, y: lbl.y }, contentMetrics);
+                const isLabelVisible =
+                  hoveredStrokeLabelId === lbl.id ||
+                  hoveredPillLabelId === lbl.id ||
+                  getAuthorLabelRemainingMs(
+                    lbl,
+                    strokeSeenAtRef.current,
+                    labelClockMs,
+                    AUTHOR_LABEL_AUTO_HIDE_MS,
+                  ) > 0;
                 return renderAuthorPill({
                   key: `lbl-${lbl.id}`,
                   x: pos.x,
                   y: pos.y,
                   name: lbl.authorName,
                   color: lbl.color,
+                  visible: isLabelVisible,
+                  onPointerEnter: () => setHoveredPillLabelId(lbl.id),
+                  onPointerLeave: () =>
+                    setHoveredPillLabelId((cur) => (cur === lbl.id ? null : cur)),
                   onDeleteAuthor: !readOnly
                     ? () => {
                         session.clearDrawingsByAuthor(lbl.authorName);

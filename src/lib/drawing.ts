@@ -161,12 +161,18 @@ export function buildColorPalette(userColor: string): DrawingColorOption[] {
   ];
 }
 
+export const AUTHOR_LABEL_AUTO_HIDE_MS = 3000;
+const RECENT_STROKE_WINDOW_MS = 60_000;
+
 export interface StrokeAuthorLabel {
   id: string;
   x: number;
   y: number;
   authorName: string;
   color: string;
+  createdAt: number;
+  /** All stroke IDs belonging to this spatial cluster so hovering any stroke reveals this badge */
+  strokeIds: string[];
 }
 
 export function getStrokeLabelAnchor(stroke: DrawingStroke): DrawingPoint {
@@ -197,24 +203,103 @@ export function selectStrokeAuthorLabels(
     const s = strokes[i];
     if (!s.authorName || s.points.length === 0) continue;
     const anchor = getStrokeLabelAnchor(s);
-    const tooCloseSameAuthor = placed.some((existing) => {
-      if (existing.authorName !== s.authorName) return false;
-      const dx = existing.x - anchor.x;
-      const dy = existing.y - anchor.y;
+    const existing = placed.find((candidate) => {
+      if (candidate.authorName !== s.authorName) return false;
+      const dx = candidate.x - anchor.x;
+      const dy = candidate.y - anchor.y;
       return dx * dx + dy * dy < minDistSq;
     });
-    if (!tooCloseSameAuthor) {
+    if (existing) {
+      existing.strokeIds.push(s.id);
+      if (s.createdAt > existing.createdAt) {
+        existing.createdAt = s.createdAt;
+      }
+    } else {
       placed.push({
         id: s.id,
         x: anchor.x,
         y: anchor.y,
         authorName: s.authorName,
         color: s.color,
+        createdAt: s.createdAt,
+        strokeIds: [s.id],
       });
     }
   }
 
   return placed.reverse();
+}
+
+/**
+ * Returns the initial local "seenAt" timestamp for a newly observed stroke.
+ * Recent strokes (drawn locally or remotely within 60s, tolerating clock skew)
+ * start a fresh auto-hide countdown; older historical strokes loaded from
+ * persistence start hidden (0) until hovered.
+ */
+export function resolveStrokeSeenAt(strokeCreatedAt: number, now: number): number {
+  if (strokeCreatedAt > 0 && now - strokeCreatedAt > RECENT_STROKE_WINDOW_MS) {
+    return 0;
+  }
+  return now;
+}
+
+/**
+ * Computes remaining milliseconds before an author label auto-hides (0 = hidden).
+ */
+export function getAuthorLabelRemainingMs(
+  label: StrokeAuthorLabel,
+  strokeSeenAt: ReadonlyMap<string, number>,
+  now: number,
+  autoHideMs = AUTHOR_LABEL_AUTO_HIDE_MS,
+): number {
+  let latestSeenAt = 0;
+  for (const id of label.strokeIds) {
+    const seen = strokeSeenAt.get(id);
+    if (seen !== undefined && seen > latestSeenAt) {
+      latestSeenAt = seen;
+    }
+  }
+  if (latestSeenAt === 0) {
+    if (label.createdAt > 0 && now - label.createdAt < autoHideMs) {
+      latestSeenAt = label.createdAt;
+    } else {
+      return 0;
+    }
+  }
+  return Math.max(0, latestSeenAt + autoHideMs - now);
+}
+
+/**
+ * Finds the author label ID whose stroke is currently hovered at `docPoint`.
+ */
+export function findAuthorLabelAtPoint(
+  strokes: readonly DrawingStroke[],
+  labels: readonly StrokeAuthorLabel[],
+  docPoint: DrawingPoint,
+  tolerance = 10,
+): string | null {
+  if (strokes.length === 0 || labels.length === 0) return null;
+  for (let i = strokes.length - 1; i >= 0; i--) {
+    const stroke = strokes[i];
+    if (!hitTestStroke(stroke, docPoint, tolerance)) continue;
+    const direct = labels.find((lbl) => lbl.strokeIds.includes(stroke.id));
+    if (direct) return direct.id;
+    // Fallback to nearest label by same author
+    let bestId: string | null = null;
+    let bestDistSq = Infinity;
+    for (const lbl of labels) {
+      if (lbl.authorName !== stroke.authorName) continue;
+      const dx = lbl.x - docPoint.x;
+      const dy = lbl.y - docPoint.y;
+      const d2 = dx * dx + dy * dy;
+      if (d2 < bestDistSq) {
+        bestDistSq = d2;
+        bestId = lbl.id;
+      }
+    }
+    if (bestId) return bestId;
+  }
+  return null;
 }
 
 export const DRAWING_WIDTHS = [

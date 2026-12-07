@@ -1,14 +1,18 @@
 import { describe, expect, it } from 'vitest';
 import {
+  AUTHOR_LABEL_AUTO_HIDE_MS,
   CANONICAL_CODE_CHAR_WIDTH,
   CANONICAL_CODE_LINE_HEIGHT,
   appendPointSimplified,
   buildColorPalette,
   computeArrowHead,
   docToViewportPoint,
+  findAuthorLabelAtPoint,
+  getAuthorLabelRemainingMs,
   hitTestStroke,
   hitTestStrokeSegment,
   pointsToSvgPath,
+  resolveStrokeSeenAt,
   sanitizeDrawingStroke,
   selectStrokeAuthorLabels,
   viewportToDocPoint,
@@ -195,5 +199,73 @@ describe('drawing geometry, hit-testing & sanitization', () => {
     );
     // Lands dead-center on Audience's wrapped Line 8 (`12 + 9.5 * lh`), NOT 2 lines too high!
     expect(audienceWrappedScreen.y).toBeCloseTo(12 + 9.5 * lh, 1);
+  });
+
+  it('auto-hides author labels after timeout and reveals the owning cluster label on hover', () => {
+    const now = 1_700_000_000_000;
+    const strokes: DrawingStroke[] = [
+      {
+        id: 'old-1',
+        tool: 'pen',
+        color: '#2f81f7',
+        width: 3,
+        points: [
+          { x: 10, y: 10 },
+          { x: 50, y: 10 },
+        ],
+        authorId: 1,
+        authorName: 'Alice',
+        createdAt: now - 120_000, // 2 minutes old (historical)
+      },
+      {
+        id: 'fresh-1',
+        tool: 'pen',
+        color: '#2f81f7',
+        width: 3,
+        points: [
+          { x: 60, y: 15 },
+          { x: 90, y: 15 },
+        ],
+        authorId: 1,
+        authorName: 'Alice',
+        createdAt: now - 500, // fresh stroke in same spatial cluster as old-1
+      },
+      {
+        id: 'bob-1',
+        tool: 'arrow',
+        color: '#3fb950',
+        width: 3,
+        points: [
+          { x: 300, y: 200 },
+          { x: 380, y: 200 },
+        ],
+        authorId: 2,
+        authorName: 'Bob',
+        createdAt: now - 300_000, // 5 minutes old
+      },
+    ];
+
+    const labels = selectStrokeAuthorLabels(strokes, 120);
+    expect(labels.map((l) => l.id)).toEqual(['fresh-1', 'bob-1']);
+    expect(labels[0].strokeIds).toEqual(['fresh-1', 'old-1']);
+
+    const seenAt = new Map<string, number>();
+    for (const s of strokes) {
+      seenAt.set(s.id, resolveStrokeSeenAt(s.createdAt, now));
+    }
+    expect(seenAt.get('old-1')).toBe(0);
+    expect(seenAt.get('fresh-1')).toBe(now);
+    expect(seenAt.get('bob-1')).toBe(0);
+
+    // Alice's cluster has a fresh stroke -> visible immediately, auto-hides after AUTHOR_LABEL_AUTO_HIDE_MS
+    expect(getAuthorLabelRemainingMs(labels[0], seenAt, now)).toBe(AUTHOR_LABEL_AUTO_HIDE_MS);
+    expect(getAuthorLabelRemainingMs(labels[0], seenAt, now + AUTHOR_LABEL_AUTO_HIDE_MS)).toBe(0);
+    // Bob's old stroke starts hidden immediately
+    expect(getAuthorLabelRemainingMs(labels[1], seenAt, now)).toBe(0);
+
+    // Hovering ANY stroke in Alice's cluster (even old-1) reveals Alice's label; unhover returns null
+    expect(findAuthorLabelAtPoint(strokes, labels, { x: 30, y: 12 })).toBe('fresh-1');
+    expect(findAuthorLabelAtPoint(strokes, labels, { x: 340, y: 202 })).toBe('bob-1');
+    expect(findAuthorLabelAtPoint(strokes, labels, { x: 500, y: 500 })).toBeNull();
   });
 });
