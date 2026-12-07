@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpRight,
+  ChevronDown,
+  ChevronUp,
   Eraser,
+  Hand,
   Highlighter,
   LayoutGrid,
   PenTool,
@@ -35,6 +38,89 @@ import {
 } from '@/lib/drawing';
 import type { DrawingPoint, DrawingStroke, DrawingTool } from '@/types';
 
+export type DrawingToolMode = DrawingTool | 'pan';
+
+export interface DrawingToolState {
+  palette: ReturnType<typeof buildColorPalette>;
+  tool: DrawingToolMode;
+  lastDrawTool: DrawingTool;
+  setTool: (next: DrawingToolMode) => void;
+  color: string;
+  selectColor: (hex: string, isUserColor: boolean) => void;
+  width: number;
+  setWidth: (w: number) => void;
+  toolbarCollapsed: boolean;
+  setToolbarCollapsed: (collapsed: boolean) => void;
+}
+
+export function useDrawingToolState(userColor: string, active: boolean): DrawingToolState {
+  const palette = useMemo(() => buildColorPalette(userColor), [userColor]);
+  const [tool, setToolState] = useState<DrawingToolMode>('pen');
+  const [lastDrawTool, setLastDrawTool] = useState<DrawingTool>('pen');
+  const [color, setColor] = useState<string>(() => sanitizeHexColor(userColor).toLowerCase());
+  const [customColorPicked, setCustomColorPicked] = useState(false);
+  const [width, setWidth] = useState<number>(DRAWING_WIDTHS[1].value);
+  const [toolbarCollapsed, setToolbarCollapsed] = useState(false);
+
+  // Follow userColor by default unless the user explicitly picked another swatch
+  useEffect(() => {
+    if (!customColorPicked) {
+      setColor(sanitizeHexColor(userColor).toLowerCase());
+    }
+  }, [customColorPicked, userColor]);
+
+  // Reset collapsed/pan state when freshly entering Draw mode so user can draw right away
+  const prevActiveRef = useRef(active);
+  useEffect(() => {
+    if (active && !prevActiveRef.current) {
+      setToolbarCollapsed(false);
+      setToolState((cur) => (cur === 'pan' ? lastDrawTool : cur));
+    }
+    prevActiveRef.current = active;
+  }, [active, lastDrawTool]);
+
+  const setTool = useCallback((next: DrawingToolMode) => {
+    setToolState(next);
+    if (next !== 'pan') {
+      setLastDrawTool(next);
+    }
+  }, []);
+
+  const selectColor = useCallback(
+    (hex: string, isUserColor: boolean) => {
+      setColor(hex);
+      setCustomColorPicked(!isUserColor);
+      setToolState((cur) => (cur === 'eraser' || cur === 'pan' ? 'pen' : cur));
+      setLastDrawTool((cur) => (cur === 'eraser' ? 'pen' : cur));
+    },
+    [],
+  );
+
+  return {
+    palette,
+    tool,
+    lastDrawTool,
+    setTool,
+    color,
+    selectColor,
+    width,
+    setWidth,
+    toolbarCollapsed,
+    setToolbarCollapsed,
+  };
+}
+
+interface DrawingToolbarProps {
+  session: CollabSession;
+  strokesCount: number;
+  active: boolean;
+  whiteboard: boolean;
+  readOnly: boolean;
+  toolState: DrawingToolState;
+  onToggleWhiteboard: () => void;
+  onExitDrawMode: () => void;
+}
+
 interface DrawingOverlayProps {
   session: CollabSession;
   strokes: DrawingStroke[];
@@ -46,6 +132,8 @@ interface DrawingOverlayProps {
   userColor: string;
   scrollOffset: { left: number; top: number };
   contentMetrics?: DrawingContentMetrics;
+  toolState?: DrawingToolState;
+  onScrollCanvas?: (deltaX: number, deltaY: number) => void;
   onToggleWhiteboard: () => void;
   onExitDrawMode: () => void;
 }
@@ -254,13 +342,193 @@ function renderAuthorPill(params: {
   );
 }
 
-const TOOL_ITEMS: Array<{ id: DrawingTool; label: string; icon: typeof PenTool }> = [
+const TOOL_ITEMS: Array<{ id: DrawingToolMode; label: string; icon: typeof PenTool }> = [
+  { id: 'pan', label: 'Scroll / Pan document (1-finger scroll)', icon: Hand },
   { id: 'pen', label: 'Pen', icon: PenTool },
   { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
   { id: 'arrow', label: 'Arrow', icon: ArrowUpRight },
   { id: 'rect', label: 'Box', icon: Square },
   { id: 'eraser', label: "Eraser (click or drag over anyone's strokes)", icon: Eraser },
 ];
+
+/**
+ * Non-overlapping docked single-row Drawing Toolbar rendered above the editor canvas.
+ * Horizontally scrollable on narrow mobile screens and collapsible so it never blocks
+ * editor content or gets in the way while drawing/scrolling.
+ */
+export function DrawingToolbar({
+  session,
+  strokesCount,
+  active,
+  whiteboard,
+  readOnly,
+  toolState,
+  onToggleWhiteboard,
+  onExitDrawMode,
+}: DrawingToolbarProps) {
+  if (!active || readOnly || toolState.toolbarCollapsed) return null;
+
+  const { palette, tool, setTool, color, selectColor, width, setWidth, setToolbarCollapsed } =
+    toolState;
+
+  return (
+    <div
+      role="toolbar"
+      aria-label="Drawing annotation tools"
+      className="flex shrink-0 items-center justify-between gap-1 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-2 py-1"
+    >
+      <div className="min-w-0 flex-1 overflow-x-auto">
+        <div className="flex min-w-max items-center gap-1">
+          {TOOL_ITEMS.map(({ id, label, icon: Icon }) => (
+          <Tooltip key={id}>
+            <TooltipTrigger asChild>
+              <Button
+                variant="toggle"
+                size="icon"
+                aria-pressed={tool === id}
+                aria-label={label}
+                onClick={() => setTool(id)}
+                className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
+              >
+                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>{label}</TooltipContent>
+          </Tooltip>
+        ))}
+
+        <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
+
+        {/* Primer Color Swatches (first swatch automatically matches userColor) */}
+        <div className="flex items-center gap-1.5 px-1" role="group" aria-label="Stroke color">
+          {palette.map((swatch) => (
+            <Tooltip key={swatch.hex}>
+              <TooltipTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`Color ${swatch.label}`}
+                  aria-pressed={color === swatch.hex}
+                  onClick={() => selectColor(swatch.hex, Boolean(swatch.isUserColor))}
+                  className={`h-4 w-4 rounded-full cursor-pointer transition-transform focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                    color === swatch.hex
+                      ? 'scale-115 ring-2 ring-[var(--fg-default)] ring-offset-1 ring-offset-[var(--bg-canvas-subtle)]'
+                      : 'opacity-80 hover:opacity-100'
+                  }`}
+                  style={{ backgroundColor: swatch.hex }}
+                />
+              </TooltipTrigger>
+              <TooltipContent>{swatch.label}</TooltipContent>
+            </Tooltip>
+          ))}
+        </div>
+
+        <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
+
+        {/* Stroke Width */}
+        <div className="flex items-center gap-0.5" role="group" aria-label="Stroke width">
+          {DRAWING_WIDTHS.map((w) => (
+            <Button
+              key={w.label}
+              variant="toggle"
+              size="sm"
+              aria-pressed={width === w.value}
+              onClick={() => setWidth(w.value)}
+              className="h-[26px] w-[26px] sm:h-[24px] sm:w-[24px] p-0 font-mono text-[11px]"
+            >
+              {w.label}
+            </Button>
+          ))}
+        </div>
+
+        <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="toggle"
+              size="sm"
+              aria-pressed={whiteboard}
+              onClick={onToggleWhiteboard}
+              className="h-[28px] sm:h-[26px] px-2 text-[11.5px]"
+            >
+              <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Board</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>
+            {whiteboard ? 'Switch to Draw Over Code (transparent)' : 'Switch to solid Whiteboard'}
+          </TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={strokesCount === 0}
+              onClick={() => session.undoLastDrawingStroke()}
+              aria-label="Undo last stroke"
+              className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
+            >
+              <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Undo last drawing stroke</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              disabled={strokesCount === 0}
+              onClick={() => session.clearDrawings()}
+              aria-label="Clear all drawings"
+              className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px] text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
+            >
+              <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Clear all room drawings</TooltipContent>
+        </Tooltip>
+        </div>
+      </div>
+
+      <div className="flex shrink-0 items-center gap-1 border-l border-[var(--border-muted)] pl-1.5">
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="ghost"
+              size="icon"
+              onClick={() => setToolbarCollapsed(true)}
+              aria-label="Hide drawing toolbar"
+              className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
+            >
+              <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Hide toolbar (keep drawing)</TooltipContent>
+        </Tooltip>
+
+        <Tooltip>
+          <TooltipTrigger asChild>
+            <Button
+              variant="default"
+              size="sm"
+              onClick={onExitDrawMode}
+              aria-label="Exit draw mode"
+              className="h-[28px] sm:h-[26px] px-2 text-[11.5px]"
+            >
+              <X className="h-3.5 w-3.5" aria-hidden="true" />
+              <span className="hidden sm:inline">Done</span>
+            </Button>
+          </TooltipTrigger>
+          <TooltipContent>Exit draw mode and resume editing</TooltipContent>
+        </Tooltip>
+      </div>
+    </div>
+  );
+}
 
 export function DrawingOverlay({
   session,
@@ -273,14 +541,17 @@ export function DrawingOverlay({
   userColor,
   scrollOffset,
   contentMetrics = DEFAULT_CONTENT_METRICS,
-  onToggleWhiteboard,
+  toolState: externalToolState,
+  onScrollCanvas,
   onExitDrawMode,
 }: DrawingOverlayProps) {
-  const palette = useMemo(() => buildColorPalette(userColor), [userColor]);
-  const [tool, setTool] = useState<DrawingTool>('pen');
-  const [color, setColor] = useState<string>(() => sanitizeHexColor(userColor).toLowerCase());
-  const [customColorPicked, setCustomColorPicked] = useState(false);
-  const [width, setWidth] = useState<number>(DRAWING_WIDTHS[1].value);
+  const internalToolState = useDrawingToolState(userColor, active);
+  const toolState = externalToolState ?? internalToolState;
+  const { tool, lastDrawTool, setTool, color, width, toolbarCollapsed, setToolbarCollapsed } =
+    toolState;
+  const isPanMode = tool === 'pan';
+  const isDrawingInteractive = active && !readOnly && !isPanMode;
+
   const [draftStroke, setDraftStroke] = useState<DrawingStroke | null>(null);
   const [hoveredEraseId, setHoveredEraseId] = useState<string | null>(null);
   const [remoteCursors, setRemoteCursors] = useState<RemoteDrawingCursor[]>([]);
@@ -289,6 +560,8 @@ export function DrawingOverlay({
 
   const svgRef = useRef<SVGSVGElement | null>(null);
   const isDrawingRef = useRef(false);
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const twoFingerMidRef = useRef<{ x: number; y: number } | null>(null);
   const draftRef = useRef<DrawingStroke | null>(null);
   const lastPresenceSentRef = useRef(0);
   const lastPointerPtRef = useRef<DrawingPoint | null>(null);
@@ -316,13 +589,6 @@ export function DrawingOverlay({
       return next.length === prev.length ? prev : next;
     });
   }, [committedIds]);
-
-  // Follow userColor by default unless the user explicitly picked another swatch
-  useEffect(() => {
-    if (!customColorPicked) {
-      setColor(sanitizeHexColor(userColor).toLowerCase());
-    }
-  }, [customColorPicked, userColor]);
 
   // Subscribe to remote peers' live drawing cursors AND live in-progress strokes via Awareness
   useEffect(() => {
@@ -551,8 +817,32 @@ export function DrawingOverlay({
     [strokes],
   );
 
+  const cancelCurrentDraft = useCallback(() => {
+    isDrawingRef.current = false;
+    lastErasePtRef.current = null;
+    draftRef.current = null;
+    setDraftStroke(null);
+    publishDrawingPresence(null, null, false, true);
+  }, [publishDrawingPresence]);
+
   const handlePointerDown = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!active || readOnly || e.button !== 0) return;
+    if (!isDrawingInteractive || e.button !== 0) return;
+
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    // Two-finger gesture on touch screens: cancel any accidental dot and scroll smoothly instead
+    if (activePointersRef.current.size >= 2) {
+      if (isDrawingRef.current) {
+        cancelCurrentDraft();
+      }
+      const pts = Array.from(activePointersRef.current.values());
+      twoFingerMidRef.current = {
+        x: (pts[0].x + pts[1].x) / 2,
+        y: (pts[0].y + pts[1].y) / 2,
+      };
+      e.preventDefault();
+      return;
+    }
+
     const pt = toDocPoint(e.clientX, e.clientY);
     if (!pt) return;
 
@@ -595,7 +885,28 @@ export function DrawingOverlay({
   };
 
   const handlePointerMove = (e: React.PointerEvent<SVGSVGElement>) => {
-    if (!active || readOnly) return;
+    if (!isDrawingInteractive) return;
+
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+    // Two-finger pan scrolls the underlying editor without exiting Draw mode
+    if (activePointersRef.current.size >= 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const nextMid = {
+        x: (pts[0].x + pts[1].x) / 2,
+        y: (pts[0].y + pts[1].y) / 2,
+      };
+      if (twoFingerMidRef.current && onScrollCanvas) {
+        onScrollCanvas(
+          twoFingerMidRef.current.x - nextMid.x,
+          twoFingerMidRef.current.y - nextMid.y,
+        );
+      }
+      twoFingerMidRef.current = nextMid;
+      return;
+    }
+
     const pt = toDocPoint(e.clientX, e.clientY);
     if (!pt) return;
     lastPointerPtRef.current = pt;
@@ -635,7 +946,16 @@ export function DrawingOverlay({
     publishDrawingPresence(pt, updated, true);
   };
 
-  const finishStroke = () => {
+  const finishStroke = (e?: React.PointerEvent<SVGSVGElement>) => {
+    if (e) {
+      activePointersRef.current.delete(e.pointerId);
+      if (activePointersRef.current.size < 2) {
+        twoFingerMidRef.current = null;
+      }
+    } else {
+      activePointersRef.current.clear();
+      twoFingerMidRef.current = null;
+    }
     if (!isDrawingRef.current) return;
     isDrawingRef.current = false;
     lastErasePtRef.current = null;
@@ -681,6 +1001,11 @@ export function DrawingOverlay({
     }
   };
 
+  const handleWheel = (e: React.WheelEvent<SVGSVGElement>) => {
+    if (!isDrawingInteractive || !onScrollCanvas) return;
+    onScrollCanvas(e.deltaX, e.deltaY);
+  };
+
   const liveRemoteDrafts = useMemo(() => {
     const byId = new Map<string, DrawingStroke>();
     for (const item of graceDrafts) {
@@ -705,7 +1030,7 @@ export function DrawingOverlay({
       {showCanvas && (
         <div
           className={`absolute inset-0 z-10 overflow-hidden ${
-            active && !readOnly ? 'pointer-events-auto' : 'pointer-events-none'
+            isDrawingInteractive ? 'pointer-events-auto' : 'pointer-events-none'
           } ${whiteboard && active ? 'bg-[var(--bg-canvas-default)]' : 'bg-transparent'}`}
           style={
             whiteboard && active
@@ -721,19 +1046,20 @@ export function DrawingOverlay({
             ref={svgRef}
             aria-label="Collaborative drawing canvas"
             className={`h-full w-full select-none ${
-              active && !readOnly
+              isDrawingInteractive
                 ? tool === 'eraser'
                   ? 'cursor-cell'
                   : 'cursor-crosshair'
                 : 'pointer-events-none'
             }`}
-            style={{ touchAction: active ? 'none' : 'auto' }}
+            style={{ touchAction: isDrawingInteractive ? 'none' : 'auto' }}
             onPointerDown={handlePointerDown}
             onPointerMove={handlePointerMove}
             onPointerUp={finishStroke}
             onPointerCancel={finishStroke}
             onLostPointerCapture={finishStroke}
             onPointerLeave={handlePointerLeave}
+            onWheel={handleWheel}
           >
             <g
               transform={`translate(${contentMetrics.originLeft - scrollOffset.left}, ${contentMetrics.originTop - scrollOffset.top})`}
@@ -793,95 +1119,42 @@ export function DrawingOverlay({
         </div>
       )}
 
-      {/* Compact Primer Drawing Toolbar (visible only while Draw mode is active) */}
-      {active && !readOnly && (
+      {/* Compact unobtrusive bottom-right restore pill when DrawingToolbar is collapsed */}
+      {active && !readOnly && toolbarCollapsed && (
         <div
           role="toolbar"
-          aria-label="Drawing annotation tools"
-          className="absolute top-2 left-1/2 z-20 -translate-x-1/2 flex flex-wrap items-center justify-center gap-1 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-overlay)] px-2 py-1 shadow-[var(--shadow-overlay)] max-w-[calc(100%-16px)]"
+          aria-label="Collapsed drawing controls"
+          className="absolute bottom-3 right-3 z-20 flex items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-overlay)]/95 px-2 py-1 shadow-[var(--shadow-overlay)] backdrop-blur-[4px]"
         >
-          {TOOL_ITEMS.map(({ id, label, icon: Icon }) => (
-            <Tooltip key={id}>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="toggle"
-                  size="icon"
-                  aria-pressed={tool === id}
-                  aria-label={label}
-                  onClick={() => setTool(id)}
-                  className="h-[26px] w-[26px]"
-                >
-                  <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>{label}</TooltipContent>
-            </Tooltip>
-          ))}
-
-          <Separator orientation="vertical" className="mx-0.5 h-4" />
-
-          {/* Primer Color Swatches (first swatch automatically matches userColor) */}
-          <div className="flex items-center gap-1 px-0.5" role="group" aria-label="Stroke color">
-            {palette.map((swatch) => (
-              <Tooltip key={swatch.hex}>
-                <TooltipTrigger asChild>
-                  <button
-                    type="button"
-                    aria-label={`Color ${swatch.label}`}
-                    aria-pressed={color === swatch.hex}
-                    onClick={() => {
-                      setColor(swatch.hex);
-                      setCustomColorPicked(!swatch.isUserColor);
-                      if (tool === 'eraser') setTool('pen');
-                    }}
-                    className={`h-4 w-4 rounded-full cursor-pointer transition-transform focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-                      color === swatch.hex
-                        ? 'scale-115 ring-2 ring-[var(--fg-default)] ring-offset-1 ring-offset-[var(--bg-overlay)]'
-                        : 'opacity-80 hover:opacity-100'
-                    }`}
-                    style={{ backgroundColor: swatch.hex }}
-                  />
-                </TooltipTrigger>
-                <TooltipContent>{swatch.label}</TooltipContent>
-              </Tooltip>
-            ))}
-          </div>
-
-          <Separator orientation="vertical" className="mx-0.5 h-4" />
-
-          {/* Stroke Width */}
-          <div className="flex items-center gap-0.5" role="group" aria-label="Stroke width">
-            {DRAWING_WIDTHS.map((w) => (
-              <Button
-                key={w.label}
-                variant="toggle"
-                size="sm"
-                aria-pressed={width === w.value}
-                onClick={() => setWidth(w.value)}
-                className="h-[24px] w-[24px] p-0 font-mono text-[11px]"
-              >
-                {w.label}
-              </Button>
-            ))}
-          </div>
-
-          <Separator orientation="vertical" className="mx-0.5 h-4" />
-
           <Tooltip>
             <TooltipTrigger asChild>
               <Button
                 variant="toggle"
                 size="sm"
-                aria-pressed={whiteboard}
-                onClick={onToggleWhiteboard}
-                className="h-[26px] px-2 text-[11.5px]"
+                aria-pressed={!isPanMode}
+                onClick={() => setTool(isPanMode ? lastDrawTool : 'pan')}
+                aria-label={isPanMode ? 'Switch back to drawing' : 'Switch to scroll / pan'}
+                className="h-[26px] rounded-full px-2 text-[11.5px]"
               >
-                <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-                <span className="hidden sm:inline">Board</span>
+                {isPanMode ? (
+                  <>
+                    <Hand className="h-3.5 w-3.5" aria-hidden="true" />
+                    <span>Scroll</span>
+                  </>
+                ) : (
+                  <>
+                    <span
+                      className="h-2.5 w-2.5 rounded-full shrink-0"
+                      style={{ backgroundColor: color }}
+                      aria-hidden="true"
+                    />
+                    <span>Draw</span>
+                  </>
+                )}
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {whiteboard ? 'Switch to Draw Over Code (transparent)' : 'Switch to solid Whiteboard'}
+              {isPanMode ? 'Tap to resume drawing' : 'Tap to scroll document without exiting Draw mode'}
             </TooltipContent>
           </Tooltip>
 
@@ -890,15 +1163,14 @@ export function DrawingOverlay({
               <Button
                 variant="ghost"
                 size="icon"
-                disabled={strokes.length === 0}
-                onClick={() => session.undoLastDrawingStroke()}
-                aria-label="Undo last stroke"
-                className="h-[26px] w-[26px]"
+                onClick={() => setToolbarCollapsed(false)}
+                aria-label="Show drawing toolbar"
+                className="h-[26px] w-[26px] rounded-full"
               >
-                <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
+                <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Undo last drawing stroke</TooltipContent>
+            <TooltipContent>Expand drawing toolbar</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -906,30 +1178,14 @@ export function DrawingOverlay({
               <Button
                 variant="ghost"
                 size="icon"
-                disabled={strokes.length === 0}
-                onClick={() => session.clearDrawings()}
-                aria-label="Clear all drawings"
-                className="h-[26px] w-[26px] text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
-              >
-                <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>Clear all room drawings</TooltipContent>
-          </Tooltip>
-
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Button
-                variant="default"
-                size="sm"
                 onClick={onExitDrawMode}
-                className="h-[26px] px-2 text-[11.5px]"
+                aria-label="Exit draw mode"
+                className="h-[26px] w-[26px] rounded-full"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Done</span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Exit draw mode and resume editing code</TooltipContent>
+            <TooltipContent>Exit draw mode</TooltipContent>
           </Tooltip>
         </div>
       )}

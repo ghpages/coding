@@ -589,6 +589,25 @@
   font-size: inherit;
 }
 
+/* Soft-wrap support on narrow viewports (CodeMirror + Markdown code blocks & long tokens) */
+.cm-editor .cm-content.cm-lineWrapping .cm-line {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.markdown-prose {
+  overflow-wrap: break-word;
+}
+
+[data-line-wrap="on"] .markdown-code-block pre,
+[data-line-wrap="on"] .markdown-code-block pre code,
+[data-line-wrap="on"] .markdown-prose pre,
+[data-line-wrap="on"] .markdown-prose pre code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
 /* GitHub Primer Light & Dark Syntax Highlighting (highlight.js / lowlight) */
 :root {
   --hljs-comment: #57606a;

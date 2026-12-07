@@ -86,6 +86,26 @@ export function App() {
     saveSettings(settings);
   }, [settings]);
 
+  const handleToggleWrap = useCallback(() => {
+    setSettings((prev) => {
+      const next = !prev.lineWrap;
+      showStatus(next ? 'Soft wrap: ON' : 'Soft wrap: OFF');
+      return { ...prev, lineWrap: next };
+    });
+  }, [showStatus]);
+
+  // Global Alt+Z shortcut (VS Code standard) to toggle soft wrap anywhere
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.code === 'KeyZ') {
+        e.preventDefault();
+        handleToggleWrap();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [handleToggleWrap]);
+
   const room = useRoomSession({
     localUser,
     setLocalUser,
@@ -685,8 +705,10 @@ export function App() {
                         isHost={room.role === 'host'}
                         hidden={markdownRawSource}
                         vimEnabled={settings.vimEnabled}
+                        lineWrap={settings.lineWrap}
                         displayFilename={room.uploadedFilename}
                         onCopyCode={room.handleCopyCode}
+                        onToggleWrap={handleToggleWrap}
                         onUploadFile={handleTriggerUpload}
                         onSwitchToSource={() => setMarkdownRawSource(true)}
                         onVimModeChange={setVimMode}
@@ -722,6 +744,7 @@ export function App() {
                     onRun={handleRun}
                     onClear={runtime.handleClear}
                     onCopyCode={room.handleCopyCode}
+                    onToggleWrap={handleToggleWrap}
                     onUploadFile={handleTriggerUpload}
                     onSwitchToMarkdownDoc={
                       room.language === 'markdown'
@@ -846,9 +869,7 @@ export function App() {
               lineNumbers: !prev.relativeLineNumbers ? true : prev.lineNumbers,
             }))
           }
-          onToggleWrap={() =>
-            setSettings((prev) => ({ ...prev, lineWrap: !prev.lineWrap }))
-          }
+          onToggleWrap={handleToggleWrap}
         />
         <GistPublishModal
           open={gistModalOpen}

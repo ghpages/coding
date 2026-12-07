@@ -142,8 +142,13 @@ export function StatusBar({
         <button
           type="button"
           onClick={onToggleWrap}
-          title="Toggle line wrapping (:set wrap!)"
-          className="rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          aria-pressed={settings.lineWrap}
+          title="Toggle soft wrap (Alt+Z · :set wrap!)"
+          className={`rounded-[4px] px-1.5 py-0.5 text-[11.5px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+            settings.lineWrap
+              ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-medium'
+              : 'text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)]'
+          }`}
         >
           {settings.lineWrap ? 'WRAP' : 'NOWRAP'}
         </button>

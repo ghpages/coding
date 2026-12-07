@@ -24,6 +24,13 @@ function detectPreferredTheme(): ThemeMode {
   return 'dark';
 }
 
+function detectPreferredLineWrap(): boolean {
+  if (typeof window !== 'undefined' && typeof window.innerWidth === 'number') {
+    return window.innerWidth < 768;
+  }
+  return false;
+}
+
 export const DEFAULT_SETTINGS: EditorSettings = {
   vimEnabled: false,
   lineNumbers: true,
@@ -419,7 +426,11 @@ export function loadSavedSettings(): EditorSettings {
   } catch {
     // ignore
   }
-  return { ...DEFAULT_SETTINGS, theme: detectPreferredTheme() };
+  return {
+    ...DEFAULT_SETTINGS,
+    theme: detectPreferredTheme(),
+    lineWrap: detectPreferredLineWrap(),
+  };
 }
 
 export function saveSettings(settings: EditorSettings): void {

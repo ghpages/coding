@@ -6,6 +6,7 @@ import {
   STARTER_CODE,
   generateRoomId,
   generateUserName,
+  loadSavedSettings,
   pickPeerColor,
 } from './defaults';
 import type { Language } from '@/types';
@@ -51,5 +52,36 @@ describe('defaults and language metadata', () => {
     const second = pickPeerColor('SwiftOtter');
     expect(first).toBe(second);
     expect(PEER_COLORS).toContain(first);
+  });
+
+  it('defaults lineWrap to true on narrow viewports (<768px) when no saved preference exists', () => {
+    const origWindow = globalThis.window;
+    const origStorage = globalThis.localStorage;
+    try {
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: { getItem: () => null, setItem: () => undefined },
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, 'window', {
+        value: { innerWidth: 390 },
+        configurable: true,
+      });
+      expect(loadSavedSettings().lineWrap).toBe(true);
+
+      Object.defineProperty(globalThis, 'window', {
+        value: { innerWidth: 1280 },
+        configurable: true,
+      });
+      expect(loadSavedSettings().lineWrap).toBe(false);
+    } finally {
+      Object.defineProperty(globalThis, 'window', {
+        value: origWindow,
+        configurable: true,
+      });
+      Object.defineProperty(globalThis, 'localStorage', {
+        value: origStorage,
+        configurable: true,
+      });
+    }
   });
 });

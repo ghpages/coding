@@ -63,8 +63,9 @@ import {
   Trash2,
   Undo2,
   Upload,
+  WrapText,
 } from 'lucide-react';
-import { DrawingOverlay } from '@/components/DrawingOverlay';
+import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -100,6 +101,7 @@ interface CodeEditorProps {
   onRun: () => void;
   onClear: () => void;
   onCopyCode: () => Promise<boolean>;
+  onToggleWrap?: () => void;
   onSwitchToMarkdownDoc?: () => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
@@ -473,6 +475,7 @@ export function CodeEditor({
   onRun,
   onClear,
   onCopyCode,
+  onToggleWrap,
   onSwitchToMarkdownDoc,
   onVimModeChange,
   onCursorChange,
@@ -489,6 +492,7 @@ export function CodeEditor({
   const [whiteboardMode, setWhiteboardMode] = useState(false);
   const [scrollOffset, setScrollOffset] = useState({ left: 0, top: 0 });
   const [contentMetrics, setContentMetrics] = useState<DrawingContentMetrics>(DEFAULT_CONTENT_METRICS);
+  const drawingToolState = useDrawingToolState(userColor, drawMode && !readOnly);
 
   const measureContentMetrics = () => {
     const wrapper = editorBodyRef.current;
@@ -1086,6 +1090,26 @@ export function CodeEditor({
             </Tooltip>
           )}
 
+          {onToggleWrap && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="toggle"
+                  size="icon"
+                  aria-pressed={settings.lineWrap}
+                  onClick={onToggleWrap}
+                  aria-label={settings.lineWrap ? 'Disable soft wrap' : 'Enable soft wrap'}
+                  className="h-[26px] w-[26px]"
+                >
+                  <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                Soft wrap: {settings.lineWrap ? 'On' : 'Off'} (Alt+Z · :set wrap!)
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {!readOnly && onUploadFile && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1136,6 +1160,21 @@ export function CodeEditor({
         </div>
       </div>
 
+      <DrawingToolbar
+        session={session}
+        strokesCount={drawings.length}
+        active={drawMode && !readOnly}
+        whiteboard={whiteboardMode}
+        readOnly={readOnly}
+        toolState={drawingToolState}
+        onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
+        onExitDrawMode={() => {
+          setDrawMode(false);
+          setWhiteboardMode(false);
+          viewRef.current?.focus();
+        }}
+      />
+
       <div ref={editorBodyRef} className="relative flex-1 min-h-0 w-full overflow-hidden">
         <div
           className="h-full w-full overflow-hidden"
@@ -1153,6 +1192,10 @@ export function CodeEditor({
           userColor={userColor}
           scrollOffset={scrollOffset}
           contentMetrics={contentMetrics}
+          toolState={drawingToolState}
+          onScrollCanvas={(dx, dy) => {
+            viewRef.current?.scrollDOM.scrollBy({ left: dx, top: dy });
+          }}
           onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
           onExitDrawMode={() => {
             setDrawMode(false);

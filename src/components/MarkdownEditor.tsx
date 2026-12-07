@@ -36,9 +36,10 @@ import {
   Strikethrough,
   Undo2,
   Upload,
+  WrapText,
   X,
 } from 'lucide-react';
-import { DrawingOverlay } from '@/components/DrawingOverlay';
+import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
 import { HighlightedCodeBlock } from '@/components/markdown/CodeBlockNode';
 import { GitHubGistNode } from '@/components/markdown/GistNode';
 import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
@@ -69,8 +70,10 @@ interface MarkdownEditorProps {
   isHost?: boolean;
   hidden?: boolean;
   vimEnabled: boolean;
+  lineWrap?: boolean;
   displayFilename?: string | null;
   onCopyCode: () => Promise<boolean>;
+  onToggleWrap?: () => void;
   onUploadFile?: () => void;
   onSwitchToSource: () => void;
   onVimModeChange: (mode: VimMode) => void;
@@ -105,8 +108,10 @@ export function MarkdownEditor({
   isHost = false,
   hidden = false,
   vimEnabled,
+  lineWrap = false,
   displayFilename,
   onCopyCode,
+  onToggleWrap,
   onUploadFile,
   onSwitchToSource,
   onVimModeChange,
@@ -133,6 +138,7 @@ export function MarkdownEditor({
   const [drawVisible, setDrawVisible] = useState(true);
   const [scrollPos, setScrollPos] = useState({ left: 0, top: 0 });
   const [contentMetrics, setContentMetrics] = useState<DrawingContentMetrics>(DEFAULT_CONTENT_METRICS);
+  const drawingToolState = useDrawingToolState(userColor, drawEnabled && !readOnly);
 
   // Medium-style left-gutter hover `+` menu state
   const [gutterTop, setGutterTop] = useState<number | null>(null);
@@ -1003,6 +1009,26 @@ export function MarkdownEditor({
             </>
           )}
 
+          {onToggleWrap && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="toggle"
+                  size="icon"
+                  aria-pressed={lineWrap}
+                  onClick={onToggleWrap}
+                  aria-label={lineWrap ? 'Disable soft wrap in code blocks' : 'Enable soft wrap in code blocks'}
+                  className="h-[24px] w-[24px]"
+                >
+                  <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                Soft wrap: {lineWrap ? 'On' : 'Off'} (Alt+Z · :set wrap!)
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {!readOnly && onUploadFile && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1056,8 +1082,26 @@ export function MarkdownEditor({
         </div>
       </div>
 
+      <DrawingToolbar
+        session={session}
+        strokesCount={drawings.length}
+        active={drawEnabled && !readOnly}
+        whiteboard={whiteboardMode}
+        readOnly={readOnly}
+        toolState={drawingToolState}
+        onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
+        onExitDrawMode={() => {
+          setDrawEnabled(false);
+          setWhiteboardMode(false);
+        }}
+      />
+
       {/* Medium-Style Centered Reading & Writing Canvas */}
-      <div ref={canvasWrapperRef} className="relative flex-1 min-h-0 overflow-hidden">
+      <div
+        ref={canvasWrapperRef}
+        data-line-wrap={lineWrap ? 'on' : 'off'}
+        className="relative flex-1 min-h-0 overflow-hidden"
+      >
         <div
           ref={scrollContainerRef}
           onMouseMove={handleCanvasMouseMove}
@@ -1369,6 +1413,10 @@ export function MarkdownEditor({
           userColor={userColor}
           scrollOffset={scrollPos}
           contentMetrics={contentMetrics}
+          toolState={drawingToolState}
+          onScrollCanvas={(dx, dy) => {
+            scrollContainerRef.current?.scrollBy({ left: dx, top: dy });
+          }}
           onToggleWhiteboard={() => setWhiteboardMode((v) => !v)}
           onExitDrawMode={() => {
             setDrawEnabled(false);
