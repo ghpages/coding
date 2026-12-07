@@ -374,4 +374,70 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
 
     session.destroy();
   });
+
+  it('shares a unified UndoManager stack across Markdown Source (yText) and Doc (yMarkdown) while ignoring mirror writes', () => {
+    const session = new CollabSession({
+      roomId: `md-undo-${Date.now()}`,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+
+    const sourceOrigin = { kind: 'cm-source' };
+    const docOrigin = { kind: 'pm-doc' };
+    session.undoManager.addTrackedOrigin(sourceOrigin);
+    session.undoManager.addTrackedOrigin(docOrigin);
+
+    // 1. User edits in Source (yText)
+    session.doc.transact(() => {
+      session.yText.insert(0, '# Title\n');
+    }, sourceOrigin);
+    session.undoManager.stopCapturing();
+
+    // Programmatic Source -> Doc mirror write with addToHistory: false must NOT add an extra undo step
+    session.doc.transact((tr) => {
+      tr.meta.set('addToHistory', false);
+      const p = new Y.XmlElement('heading');
+      p.insert(0, [new Y.XmlText('Title')]);
+      session.yMarkdown.insert(0, [p]);
+    }, docOrigin);
+
+    expect(session.undoManager.undoStack).toHaveLength(1);
+
+    // 2. User edits in Doc (yMarkdown)
+    session.doc.transact((tr) => {
+      tr.meta.set('addToHistory', true);
+      const p = new Y.XmlElement('paragraph');
+      p.insert(0, [new Y.XmlText('Body from Doc')]);
+      session.yMarkdown.insert(session.yMarkdown.length, [p]);
+    }, docOrigin);
+    session.undoManager.stopCapturing();
+
+    // Programmatic Doc -> Source mirror write (MARKDOWN_SYNC_ORIGIN) must NOT add an extra undo step
+    session.doc.transact(() => {
+      session.yText.insert(session.yText.length, '\nBody from Doc\n');
+    }, MARKDOWN_SYNC_ORIGIN);
+
+    expect(session.undoManager.undoStack).toHaveLength(2);
+
+    // 3. First Undo reverts the Doc edit; second Undo reverts the Source edit
+    session.undoManager.undo();
+    expect(session.yMarkdown.length).toBe(1);
+    expect(session.undoManager.undoStack).toHaveLength(1);
+    expect(session.undoManager.redoStack).toHaveLength(1);
+
+    session.undoManager.undo();
+    expect(session.yText.toString()).toBe('\nBody from Doc\n');
+    expect(session.undoManager.undoStack).toHaveLength(0);
+    expect(session.undoManager.redoStack).toHaveLength(2);
+
+    // 4. Redo restores both in order
+    session.undoManager.redo();
+    expect(session.yText.toString()).toBe('# Title\n\nBody from Doc\n');
+    session.undoManager.redo();
+    expect(session.yMarkdown.length).toBe(2);
+
+    session.destroy();
+  });
 });

@@ -1,7 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { Compartment, EditorState, Prec, type Extension } from '@codemirror/state';
 import {
+  Annotation,
+  Compartment,
+  EditorState,
+  Prec,
+  RangeSet,
+  type Extension,
+  type Range,
+} from '@codemirror/state';
+import {
+  Decoration,
+  type DecorationSet,
   EditorView,
+  ViewPlugin,
+  type ViewUpdate,
+  WidgetType,
   crosshairCursor,
   drawSelection,
   dropCursor,
@@ -56,7 +69,7 @@ import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
-import { LANGUAGE_META } from '@/lib/defaults';
+import { LANGUAGE_META, sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
   CANONICAL_CODE_CHAR_WIDTH,
   CANONICAL_CODE_LINE_HEIGHT,
@@ -259,6 +272,151 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
   return [editorTheme, syntaxHighlighting(highlightStyle)];
 }
 
+const docMirrorCursorAnnotation = Annotation.define<boolean>();
+
+class DocMirrorCaretWidget extends WidgetType {
+  constructor(
+    readonly color: string,
+    readonly name: string,
+  ) {
+    super();
+  }
+
+  eq(other: DocMirrorCaretWidget): boolean {
+    return other.color === this.color && other.name === this.name;
+  }
+
+  toDOM(): HTMLElement {
+    const caret = document.createElement('span');
+    caret.className = 'cm-ySelectionCaret';
+    caret.style.backgroundColor = this.color;
+    caret.style.borderColor = this.color;
+    caret.appendChild(document.createTextNode('\u2060'));
+    const dot = document.createElement('div');
+    dot.className = 'cm-ySelectionCaretDot';
+    caret.appendChild(dot);
+    caret.appendChild(document.createTextNode('\u2060'));
+    const info = document.createElement('div');
+    info.className = 'cm-ySelectionInfo';
+    info.textContent = this.name;
+    caret.appendChild(info);
+    caret.appendChild(document.createTextNode('\u2060'));
+    return caret;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+function createDocMirrorSelectionsExtension(session: CollabSession): Extension {
+  const buildDecorations = (view: EditorView): DecorationSet => {
+    const ranges: Array<Range<Decoration>> = [];
+    const docLen = view.state.doc.length;
+
+    session.awareness.getStates().forEach((rawState, clientId) => {
+      if (clientId === session.doc.clientID) return;
+      const aw = rawState as {
+        user?: { name?: string; color?: string };
+        cursor?: { anchor?: unknown; head?: unknown } | null;
+        mdSourceCursor?: { anchor?: unknown; head?: unknown } | null;
+      };
+      if (!aw?.mdSourceCursor?.anchor || !aw?.mdSourceCursor?.head) return;
+
+      // Skip if this peer already has a live yText cursor rendered by y-codemirror
+      if (aw.cursor?.anchor && aw.cursor?.head) {
+        try {
+          const nativeAnchor = Y.createAbsolutePositionFromRelativePosition(
+            Y.createRelativePositionFromJSON(aw.cursor.anchor),
+            session.doc,
+          );
+          if (nativeAnchor?.type === session.yText) return;
+        } catch {
+          // ignore
+        }
+      }
+
+      let anchorAbs: Y.AbsolutePosition | null = null;
+      let headAbs: Y.AbsolutePosition | null = null;
+      try {
+        anchorAbs = Y.createAbsolutePositionFromRelativePosition(
+          Y.createRelativePositionFromJSON(aw.mdSourceCursor.anchor),
+          session.doc,
+        );
+        headAbs = Y.createAbsolutePositionFromRelativePosition(
+          Y.createRelativePositionFromJSON(aw.mdSourceCursor.head),
+          session.doc,
+        );
+      } catch {
+        return;
+      }
+      if (!anchorAbs || !headAbs || anchorAbs.type !== session.yText || headAbs.type !== session.yText) {
+        return;
+      }
+
+      const color = sanitizeHexColor(aw.user?.color, '#2f81f7');
+      const name = sanitizeDisplayName(aw.user?.name, `Peer ${clientId}`);
+      const start = Math.max(0, Math.min(Math.min(anchorAbs.index, headAbs.index), docLen));
+      const end = Math.max(0, Math.min(Math.max(anchorAbs.index, headAbs.index), docLen));
+      const head = Math.max(0, Math.min(headAbs.index, docLen));
+
+      if (start < end) {
+        ranges.push(
+          Decoration.mark({
+            attributes: { style: `background-color: ${color}33` },
+            class: 'cm-ySelection',
+          }).range(start, end),
+        );
+      }
+      ranges.push(
+        Decoration.widget({
+          side: head >= anchorAbs.index ? 1 : -1,
+          widget: new DocMirrorCaretWidget(color, name),
+        }).range(head),
+      );
+    });
+
+    return Decoration.set(ranges, true);
+  };
+
+  return ViewPlugin.fromClass(
+    class {
+      decorations: DecorationSet;
+      private readonly onAwarenessChange: (changes: {
+        added: number[];
+        updated: number[];
+        removed: number[];
+      }) => void;
+
+      constructor(view: EditorView) {
+        this.decorations = buildDecorations(view);
+        this.onAwarenessChange = ({ added, updated, removed }) => {
+          const changed = added.concat(updated, removed);
+          if (changed.some((id) => id !== session.doc.clientID)) {
+            view.dispatch({ annotations: [docMirrorCursorAnnotation.of(true)] });
+          }
+        };
+        session.awareness.on('change', this.onAwarenessChange);
+      }
+
+      update(update: ViewUpdate) {
+        if (
+          update.docChanged ||
+          update.transactions.some((tr) => tr.annotation(docMirrorCursorAnnotation))
+        ) {
+          this.decorations = buildDecorations(update.view);
+        }
+      }
+
+      destroy() {
+        session.awareness.off('change', this.onAwarenessChange);
+        this.decorations = RangeSet.of([]);
+      }
+    },
+    { decorations: (v) => v.decorations },
+  );
+}
+
 function getLanguageExtension(lang: Language): Extension {
   switch (lang) {
     case 'javascript':
@@ -412,6 +570,7 @@ export function CodeEditor({
 
   // Track Y.UndoManager stack state for visible Undo/Redo controls
   useEffect(() => {
+    session.ensureUndoManagerActive();
     const um = session.undoManager;
     const syncStacks = () => {
       setCanUndo(um.undoStack.length > 0);
@@ -499,6 +658,7 @@ export function CodeEditor({
         yCollab(session.yText, session.awareness, {
           undoManager: session.undoManager,
         }),
+        createDocMirrorSelectionsExtension(session),
         EditorView.updateListener.of((update) => {
           if (update.geometryChanged || update.docChanged) {
             measureContentMetricsRef.current();
@@ -593,6 +753,23 @@ export function CodeEditor({
       window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       scroller.removeEventListener('scroll', handleScroll);
+      const prevCursor = session.awareness.getLocalState()?.cursor as
+        | { anchor?: unknown }
+        | null
+        | undefined;
+      if (prevCursor?.anchor) {
+        try {
+          const abs = Y.createAbsolutePositionFromRelativePosition(
+            Y.createRelativePositionFromJSON(prevCursor.anchor),
+            session.doc,
+          );
+          if (abs?.type === session.yText) {
+            session.awareness.setLocalStateField('cursor', null);
+          }
+        } catch {
+          // ignore
+        }
+      }
       view.destroy();
       viewRef.current = null;
     };
@@ -763,7 +940,10 @@ export function CodeEditor({
               <button
                 type="button"
                 aria-pressed="false"
-                onClick={onSwitchToMarkdownDoc}
+                onClick={() => {
+                  session.undoManager.stopCapturing();
+                  onSwitchToMarkdownDoc();
+                }}
                 className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
               >
                 Doc

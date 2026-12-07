@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import Collaboration from '@tiptap/extension-collaboration';
+import Collaboration, { isChangeOrigin } from '@tiptap/extension-collaboration';
 import CollaborationCaret from '@tiptap/extension-collaboration-caret';
 import Image from '@tiptap/extension-image';
 import TaskItem from '@tiptap/extension-task-item';
@@ -9,6 +9,7 @@ import { Markdown } from '@tiptap/markdown';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
+import * as Y from 'yjs';
 import {
   Bold,
   Check,
@@ -40,6 +41,7 @@ import {
 import { DrawingOverlay } from '@/components/DrawingOverlay';
 import { HighlightedCodeBlock } from '@/components/markdown/CodeBlockNode';
 import { GitHubGistNode } from '@/components/markdown/GistNode';
+import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
 import {
   createMarkdownVimController,
   MarkdownVimExtension,
@@ -53,6 +55,7 @@ import { copyText } from '@/lib/clipboard';
 import { MARKDOWN_SYNC_ORIGIN, type CollabSession } from '@/lib/collab';
 import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
+import { mapDocPosToMarkdownOffset } from '@/lib/markdownCursorMap';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import { executeExCommandLine } from '@/lib/vimCommands';
 import type { CursorPosition, DrawingStroke, EditorSettings, Language, VimMode } from '@/types';
@@ -64,6 +67,7 @@ interface MarkdownEditorProps {
   userColor: string;
   readOnly?: boolean;
   isHost?: boolean;
+  hidden?: boolean;
   vimEnabled: boolean;
   displayFilename?: string | null;
   onCopyCode: () => Promise<boolean>;
@@ -99,6 +103,7 @@ export function MarkdownEditor({
   userColor,
   readOnly = false,
   isHost = false,
+  hidden = false,
   vimEnabled,
   displayFilename,
   onCopyCode,
@@ -116,6 +121,8 @@ export function MarkdownEditor({
 }: MarkdownEditorProps) {
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const [localVimMode, setLocalVimMode] = useState<VimMode>(vimEnabled ? 'NORMAL' : 'OFF');
   const [vimBarPrefix, setVimBarPrefix] = useState<null | ':' | '/' | '?'>(null);
   const [vimBarValue, setVimBarValue] = useState('');
@@ -145,11 +152,14 @@ export function MarkdownEditor({
   const gutterMenuRef = useRef<HTMLDivElement | null>(null);
   const vimBarInputRef = useRef<HTMLInputElement | null>(null);
   const syncTimerRef = useRef<number | null>(null);
+  const localSourceSyncTimerRef = useRef<number | null>(null);
   const lastSerializedMdRef = useRef<string>('');
   const applyingExternalRef = useRef(false);
+  const hiddenRef = useRef(hidden);
+  hiddenRef.current = hidden;
 
   const awarenessProvider = useMemo(() => ({ awareness: session.awareness }), [session.awareness]);
-  const xmlFragment = useMemo(() => session.doc.getXmlFragment('markdown'), [session.doc]);
+  const xmlFragment = session.yMarkdown;
 
   const vimCallbacksRef = useRef<MarkdownVimCallbacks>({ readOnly });
   const vimController = useMemo(
@@ -192,6 +202,9 @@ export function MarkdownEditor({
         Collaboration.configure({
           document: session.doc,
           fragment: xmlFragment,
+          yUndoOptions: {
+            undoManager: session.undoManager,
+          },
         }),
         CollaborationCaret.configure({
           provider: awarenessProvider,
@@ -199,6 +212,9 @@ export function MarkdownEditor({
             name: userName,
             color: userColor,
           },
+        }),
+        SourceCursorMirrorExtension.configure({
+          session,
         }),
         MarkdownVimExtension.configure({
           controller: vimController,
@@ -211,13 +227,39 @@ export function MarkdownEditor({
         },
       },
       onSelectionUpdate: ({ editor: ed }) => {
+        if (hiddenRef.current) return;
         onCursorChange(getCursorLineCol(ed.state.doc, ed.state.selection.head));
+        try {
+          const md = session.getCode();
+          const anchorIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.anchor, md);
+          const headIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.head, md);
+          session.awareness.setLocalStateField('mdSourceCursor', {
+            anchor: Y.createRelativePositionFromTypeIndex(session.yText, anchorIdx),
+            head: Y.createRelativePositionFromTypeIndex(session.yText, headIdx),
+          });
+        } catch {
+          // ignore transient awareness position errors
+        }
       },
-      onUpdate: ({ editor: ed }) => {
+      onBlur: () => {
+        if (!hiddenRef.current) {
+          session.awareness.setLocalStateField('mdSourceCursor', null);
+        }
+      },
+      onUpdate: ({ editor: ed, transaction }) => {
         const plain = ed.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
 
-        if (applyingExternalRef.current || readOnly) return;
+        // Ignore programmatic sync writes, readOnly viewers, background hidden syncs,
+        // and remote Yjs Collaboration updates so we never echo or clobber raw Markdown.
+        if (
+          applyingExternalRef.current ||
+          readOnly ||
+          hiddenRef.current ||
+          isChangeOrigin(transaction)
+        ) {
+          return;
+        }
         if (syncTimerRef.current) {
           window.clearTimeout(syncTimerRef.current);
         }
@@ -238,7 +280,7 @@ export function MarkdownEditor({
           } catch {
             // ignore serialization edge cases mid-transaction
           }
-        }, 220);
+        }, 180);
       },
     },
     [session, xmlFragment, awarenessProvider, vimController],
@@ -296,18 +338,31 @@ export function MarkdownEditor({
     },
   };
 
-  // Sync Vim enabled state into ProseMirror plugin & global StatusBar
+  // Sync Vim enabled state into ProseMirror plugin & global StatusBar (only when Doc view is active)
   useEffect(() => {
     const view = editor && !editor.isDestroyed ? editor.view : null;
     vimController.syncEnabled(view, vimEnabled);
     const nextMode = vimController.getPublicMode();
     setLocalVimMode(nextMode);
-    onVimModeChange(nextMode);
+    if (!hidden) {
+      onVimModeChange(nextMode);
+      if (editor && !editor.isDestroyed) {
+        onCursorChange(getCursorLineCol(editor.state.doc, editor.state.selection.head));
+      }
+    } else {
+      session.awareness.setLocalStateField('mdSourceCursor', null);
+    }
     if (!vimEnabled) {
       setVimBarPrefix(null);
       setVimBarValue('');
     }
-  }, [editor, onVimModeChange, vimController, vimEnabled]);
+  }, [editor, hidden, onCursorChange, onVimModeChange, session, vimController, vimEnabled]);
+
+  useEffect(() => {
+    return () => {
+      session.awareness.setLocalStateField('mdSourceCursor', null);
+    };
+  }, [session]);
 
   const handleCloseVimBar = useCallback(() => {
     setVimBarPrefix(null);
@@ -338,6 +393,7 @@ export function MarkdownEditor({
         // ignore serialization edge cases mid-transaction
       }
     }
+    session.undoManager.stopCapturing();
     onSwitchToSource();
   }, [editor, onSwitchToSource, readOnly, session]);
 
@@ -399,6 +455,78 @@ export function MarkdownEditor({
     ],
   );
 
+  // Wire unified Y.UndoManager across Doc (Y.XmlFragment) and Source (Y.Text):
+  // - Track Tiptap's ySyncPluginKey origin on session.undoManager so Doc & Source share one stack
+  // - Mirror Doc-originated undo/redo immediately back to session.yText (even while in Source tab)
+  // - Restore session.undoManager if yUndoPlugin detaches it when switching language away from Markdown
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    session.ensureUndoManagerActive();
+
+    const syncPlugin = editor.state.plugins.find((p) => {
+      const key = (p as unknown as { key?: string }).key;
+      return typeof key === 'string' && key.startsWith('y-sync$');
+    });
+    const syncOrigin = (syncPlugin as unknown as { spec?: { key?: unknown } } | undefined)?.spec
+      ?.key;
+    if (syncOrigin) {
+      session.undoManager.addTrackedOrigin(syncOrigin);
+    }
+
+    const um = session.undoManager;
+    const syncStacks = () => {
+      setCanUndo(um.undoStack.length > 0);
+      setCanRedo(um.redoStack.length > 0);
+    };
+    const handleStackPopped = (event: { changedParentTypes: Map<unknown, unknown> }) => {
+      syncStacks();
+      if (readOnly || editor.isDestroyed) return;
+      // When Undo/Redo reverted a Doc edit in Y.XmlFragment (e.g. triggered from Source tab),
+      // immediately mirror the reverted Doc markdown back to session.yText without polluting UndoManager.
+      if (event.changedParentTypes.has(xmlFragment)) {
+        queueMicrotask(() => {
+          if (editor.isDestroyed) return;
+          if (syncTimerRef.current) {
+            window.clearTimeout(syncTimerRef.current);
+            syncTimerRef.current = null;
+          }
+          try {
+            const md = editor.isEmpty ? '' : editor.getMarkdown().trimEnd() + '\n';
+            const existing = session.getCode();
+            if (md !== existing) {
+              lastSerializedMdRef.current = md;
+              session.doc.transact(() => {
+                session.yText.delete(0, session.yText.length);
+                if (md) session.yText.insert(0, md);
+                session.yMeta.set('mdAuthoritative', 'doc');
+              }, MARKDOWN_SYNC_ORIGIN);
+            }
+            session.markMarkdownDocSynced();
+          } catch {
+            // ignore serialization edge cases mid-undo
+          }
+        });
+      }
+    };
+
+    syncStacks();
+    um.on('stack-item-added', syncStacks);
+    um.on('stack-item-popped', handleStackPopped);
+    um.on('stack-cleared', syncStacks);
+
+    return () => {
+      um.off('stack-item-added', syncStacks);
+      um.off('stack-item-popped', handleStackPopped);
+      um.off('stack-cleared', syncStacks);
+      if (syncOrigin) {
+        um.removeTrackedOrigin(syncOrigin);
+      }
+      queueMicrotask(() => {
+        session.ensureUndoManagerActive();
+      });
+    };
+  }, [editor, readOnly, session, xmlFragment]);
+
   // Keep editable & user presence synced when props change
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
@@ -424,6 +552,10 @@ export function MarkdownEditor({
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
       }
+      if (localSourceSyncTimerRef.current) {
+        window.clearTimeout(localSourceSyncTimerRef.current);
+        localSourceSyncTimerRef.current = null;
+      }
       const md = session.getCode();
       if (!force && xmlFragment.length > 0) {
         const plain = editor.getText().trim();
@@ -440,9 +572,13 @@ export function MarkdownEditor({
               xmlFragment.delete(0, xmlFragment.length);
             }, MARKDOWN_SYNC_ORIGIN);
           }
-          editor.commands.clearContent(false);
+          editor.chain().setMeta('addToHistory', false).clearContent(false).run();
         } else {
-          editor.chain().setContent(md, { contentType: 'markdown', emitUpdate: false }).run();
+          editor
+            .chain()
+            .setMeta('addToHistory', false)
+            .setContent(md, { contentType: 'markdown', emitUpdate: false })
+            .run();
         }
         const plain = editor.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
@@ -495,9 +631,28 @@ export function MarkdownEditor({
         scheduleRemoteSourceSync();
         return;
       }
+      if (readOnly) return;
       const md = session.getCode();
-      if (md === lastSerializedMdRef.current && !session.isLocalMarkdownSourceDirty()) return;
-      loadFromYText(true);
+      if (
+        tr.origin !== session.undoManager &&
+        md === lastSerializedMdRef.current &&
+        !session.isLocalMarkdownSourceDirty()
+      ) {
+        return;
+      }
+      // Undo/Redo on yText should mirror into Doc immediately (zero debounce);
+      // rapid typing/backspacing in MD Source debounces ~100ms for smooth remote streaming.
+      if (hiddenRef.current && tr.origin !== session.undoManager) {
+        if (localSourceSyncTimerRef.current) {
+          window.clearTimeout(localSourceSyncTimerRef.current);
+        }
+        localSourceSyncTimerRef.current = window.setTimeout(() => {
+          localSourceSyncTimerRef.current = null;
+          loadFromYText(true);
+        }, 100);
+      } else {
+        loadFromYText(true);
+      }
     };
     const handleMetaAuthoritative = (ev: { keysChanged: Set<string>; transaction: { origin: unknown } }) => {
       if (
@@ -515,6 +670,10 @@ export function MarkdownEditor({
       cancelled = true;
       window.clearTimeout(seedTimer);
       if (remoteSourceTimer) window.clearTimeout(remoteSourceTimer);
+      if (localSourceSyncTimerRef.current) {
+        window.clearTimeout(localSourceSyncTimerRef.current);
+        localSourceSyncTimerRef.current = null;
+      }
       session.yText.unobserve(handleYTextExternal);
       session.yMeta.unobserve(handleMetaAuthoritative);
       if (syncTimerRef.current) {
@@ -522,7 +681,7 @@ export function MarkdownEditor({
         syncTimerRef.current = null;
       }
     };
-  }, [editor, isHost, readOnly, session, xmlFragment]);
+  }, [editor, hidden, isHost, readOnly, session, xmlFragment]);
 
   // Keep scroll offset & centered article origin synchronized for cross-viewport drawing alignment
   useEffect(() => {
@@ -816,6 +975,7 @@ export function MarkdownEditor({
                   <Button
                     variant="ghost"
                     size="icon"
+                    disabled={!canUndo}
                     onClick={() => editor.chain().focus().undo().run()}
                     aria-label="Undo"
                     className="h-[24px] w-[24px]"
@@ -830,6 +990,7 @@ export function MarkdownEditor({
                   <Button
                     variant="ghost"
                     size="icon"
+                    disabled={!canRedo}
                     onClick={() => editor.chain().focus().redo().run()}
                     aria-label="Redo"
                     className="h-[24px] w-[24px]"

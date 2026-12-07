@@ -659,8 +659,12 @@ export function App() {
                   aria-label="Upload file to edit"
                   onChange={handleFileInputChange}
                 />
-                {room.session &&
-                  (room.language === 'markdown' && !markdownRawSource ? (
+                {room.session && room.language === 'markdown' && (
+                  <div
+                    className={
+                      markdownRawSource ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
+                    }
+                  >
                     <Suspense
                       fallback={
                         <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--fg-muted)]">
@@ -676,6 +680,7 @@ export function App() {
                         userColor={localUser.color}
                         readOnly={room.role === 'viewer'}
                         isHost={room.role === 'host'}
+                        hidden={markdownRawSource}
                         vimEnabled={settings.vimEnabled}
                         displayFilename={room.uploadedFilename}
                         onCopyCode={room.handleCopyCode}
@@ -699,29 +704,31 @@ export function App() {
                         onStatusMessage={showStatus}
                       />
                     </Suspense>
-                  ) : (
-                    <CodeEditor
-                      session={room.session}
-                      language={room.language}
-                      settings={settings}
-                      drawings={room.drawings}
-                      userName={localUser.name}
-                      userColor={localUser.color}
-                      readOnly={room.role === 'viewer'}
-                      displayFilename={room.uploadedFilename}
-                      onRun={handleRun}
-                      onClear={runtime.handleClear}
-                      onCopyCode={room.handleCopyCode}
-                      onUploadFile={handleTriggerUpload}
-                      onSwitchToMarkdownDoc={
-                        room.language === 'markdown'
-                          ? () => setMarkdownRawSource(false)
-                          : undefined
-                      }
-                      onVimModeChange={setVimMode}
-                      onCursorChange={setCursor}
-                    />
-                  ))}
+                  </div>
+                )}
+                {room.session && (room.language !== 'markdown' || markdownRawSource) && (
+                  <CodeEditor
+                    session={room.session}
+                    language={room.language}
+                    settings={settings}
+                    drawings={room.drawings}
+                    userName={localUser.name}
+                    userColor={localUser.color}
+                    readOnly={room.role === 'viewer'}
+                    displayFilename={room.uploadedFilename}
+                    onRun={handleRun}
+                    onClear={runtime.handleClear}
+                    onCopyCode={room.handleCopyCode}
+                    onUploadFile={handleTriggerUpload}
+                    onSwitchToMarkdownDoc={
+                      room.language === 'markdown'
+                        ? () => setMarkdownRawSource(false)
+                        : undefined
+                    }
+                    onVimModeChange={setVimMode}
+                    onCursorChange={setCursor}
+                  />
+                )}
                 {isDraggingFile && room.role !== 'viewer' && (
                   <div
                     className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[var(--bg-canvas-default)]/88 p-4 backdrop-blur-[2px]"

@@ -314,6 +314,7 @@ export class CollabSession {
   readonly roomId: string;
   readonly doc: Y.Doc;
   readonly yText: Y.Text;
+  readonly yMarkdown: Y.XmlFragment;
   readonly yMeta: Y.Map<string>;
   readonly yOutput: Y.Array<ConsoleEntry>;
   readonly yOutputMeta: Y.Map<unknown>;
@@ -379,12 +380,17 @@ export class CollabSession {
 
     this.doc = new Y.Doc();
     this.yText = this.doc.getText('codemirror');
+    this.yMarkdown = this.doc.getXmlFragment('markdown');
     this.yMeta = this.doc.getMap<string>('meta');
     this.yOutput = this.doc.getArray<ConsoleEntry>('output');
     this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
     this.yDrawings = this.doc.getArray<DrawingStroke>('drawings');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
-    this.undoManager = new Y.UndoManager(this.yText);
+    // Unified UndoManager spans BOTH raw code/Markdown source (yText) and WYSIWYG Markdown
+    // (yMarkdown) so Undo/Redo works seamlessly across Doc <-> Source switches.
+    this.undoManager = new Y.UndoManager([this.yText, this.yMarkdown], {
+      captureTransaction: (tr) => tr.meta.get('addToHistory') !== false,
+    });
 
     const cleanName = sanitizeDisplayName(options.userName);
     const cleanColor = sanitizeHexColor(options.userColor);
@@ -1064,6 +1070,19 @@ export class CollabSession {
       this.doc.transact(() => {
         this.yMeta.set('mdAuthoritative', 'doc');
       }, MARKDOWN_SYNC_ORIGIN);
+    }
+  }
+
+  /**
+   * Restores the shared Y.UndoManager if Tiptap's yUndoPlugin detached it on unmount
+   * (e.g. after switching language away from Markdown).
+   */
+  ensureUndoManagerActive(): void {
+    if (this.destroyed) return;
+    const restorable = this.undoManager as Y.UndoManager & { restore?: () => void };
+    if (typeof restorable.restore === 'function') {
+      restorable.restore();
+      restorable.restore = undefined;
     }
   }
 
