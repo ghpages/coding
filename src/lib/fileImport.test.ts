@@ -29,6 +29,11 @@ describe('fileImport', () => {
       matched: true,
       preferRawSource: false,
     });
+    expect(inferLanguageFromFilename('main.swift', 'javascript')).toEqual({
+      language: 'swift',
+      matched: true,
+      preferRawSource: false,
+    });
     expect(inferLanguageFromFilename('NOTES.md', 'javascript')).toEqual({
       language: 'markdown',
       matched: true,

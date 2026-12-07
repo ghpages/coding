@@ -7,6 +7,7 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
   'python',
   'kotlin',
   'dart',
+  'swift',
   'markdown',
 ] as const;
 
@@ -95,6 +96,16 @@ export const LANGUAGE_META: Record<
     localityLabel: 'External API',
     privacySummary:
       'Clicking Run sends your Dart code over HTTPS to Compiler Explorer (godbolt.org, Dart 3.9.4) with automatic failover to Judge0 CE.',
+  },
+  swift: {
+    label: 'Swift',
+    short: 'SWIFT',
+    filename: 'main.swift',
+    runtimeLabel: 'External · Swift 6.4 API',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary:
+      'Clicking Run sends your Swift code over HTTPS to Compiler Explorer (godbolt.org, Swift 6.4.3) with automatic failover to Judge0 CE.',
   },
   markdown: {
     label: 'Markdown',
@@ -207,6 +218,27 @@ void main() {
   final squares = [for (var n = 1; n <= 5; n++) n * n];
   print('Squares: \$squares');
 }
+`,
+  swift: `// coding-pages — Swift 6 via Compiler Explorer API (godbolt.org)
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
+
+struct Task {
+    let id: Int
+    let title: String
+    let done: Bool
+}
+
+let tasks = [
+    Task(id: 1, title: "Edit collaboratively in real time", done: true),
+    Task(id: 2, title: "Compile Swift 6.4 via Compiler Explorer API", done: true),
+    Task(id: 3, title: "Share console output with peers", done: true),
+]
+
+let completed = tasks.filter(\\.done).count
+print("Swift ready — completed \\(completed)/\\(tasks.count) tasks")
+
+let squares = (1...5).map { $0 * $0 }
+print("Squares: \\(squares)")
 `,
   markdown: `# Collaborative Markdown Pad
 

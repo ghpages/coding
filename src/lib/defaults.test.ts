@@ -10,7 +10,7 @@ import {
 } from './defaults';
 import type { Language } from '@/types';
 
-const ALL_LANGUAGES: Language[] = ['javascript', 'typescript', 'python', 'kotlin', 'dart'];
+const ALL_LANGUAGES: Language[] = ['javascript', 'typescript', 'python', 'kotlin', 'dart', 'swift'];
 
 describe('defaults and language metadata', () => {
   it('defines metadata, locality classification, and non-empty starter code for every supported language', () => {
@@ -26,6 +26,7 @@ describe('defaults and language metadata', () => {
     expect(LANGUAGE_META.python.locality).toBe('local');
     expect(LANGUAGE_META.kotlin.locality).toBe('external');
     expect(LANGUAGE_META.dart.locality).toBe('external');
+    expect(LANGUAGE_META.swift.locality).toBe('external');
   });
 
   it('defaults to standard keymap (Vim optional/off) with line numbers and 2-space indentation', () => {

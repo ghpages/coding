@@ -46,6 +46,7 @@ import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
 import { dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
+import { swift } from '@codemirror/legacy-modes/mode/swift';
 import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
 import { yCollab, yUndoManagerKeymap } from 'y-codemirror.next';
@@ -429,6 +430,8 @@ function getLanguageExtension(lang: Language): Extension {
       return StreamLanguage.define(kotlin);
     case 'dart':
       return StreamLanguage.define(dart);
+    case 'swift':
+      return StreamLanguage.define(swift);
     case 'markdown':
       return [];
   }

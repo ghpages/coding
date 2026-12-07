@@ -86,6 +86,9 @@ export function inferLanguageFromFilename(
   if (ext === 'dart') {
     return { language: 'dart', matched: true, preferRawSource: false };
   }
+  if (ext === 'swift') {
+    return { language: 'swift', matched: true, preferRawSource: false };
+  }
   if (ext === 'md' || ext === 'markdown' || ext === 'mdx') {
     return { language: 'markdown', matched: true, preferRawSource: false };
   }

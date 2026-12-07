@@ -61,6 +61,7 @@ function resolveBlockLanguage(fenceLang: string, activeLanguage?: Language): Lan
   if (norm === 'py' || norm === 'python' || norm === 'python3') return 'python';
   if (norm === 'kt' || norm === 'kts' || norm === 'kotlin') return 'kotlin';
   if (norm === 'dart') return 'dart';
+  if (norm === 'swift') return 'swift';
   if ((norm === 'md' || norm === 'markdown') && activeLanguage === 'markdown') return 'markdown';
   return isSupportedLanguage(norm) && norm !== 'markdown' ? norm : undefined;
 }

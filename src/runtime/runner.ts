@@ -3,6 +3,7 @@ import { DartSandbox } from './dartSandbox';
 import { JsSandbox } from './jsSandbox';
 import { runKotlinCode } from './kotlinRunner';
 import { PySandbox } from './pySandbox';
+import { SwiftSandbox } from './swiftSandbox';
 
 export interface RunCallbacks {
   onLog: (level: ConsoleLevel, text: string) => void;
@@ -11,12 +12,13 @@ export interface RunCallbacks {
   onComplete: (result: { ok: boolean; durationMs: number; aborted?: boolean }) => void;
 }
 
-type ActiveKind = 'js' | 'py' | 'dart' | 'kotlin';
+type ActiveKind = 'js' | 'py' | 'dart' | 'swift' | 'kotlin';
 
 export class RuntimeRunner {
   private jsSandbox: JsSandbox | null = null;
   private pySandbox: PySandbox | null = null;
   private dartSandbox: DartSandbox | null = null;
+  private swiftSandbox: SwiftSandbox | null = null;
   private runSeq = 0;
   private activeRun: {
     runId: number;
@@ -44,6 +46,13 @@ export class RuntimeRunner {
       this.dartSandbox = new DartSandbox();
     }
     return this.dartSandbox;
+  }
+
+  private getSwiftSandbox(): SwiftSandbox {
+    if (!this.swiftSandbox) {
+      this.swiftSandbox = new SwiftSandbox();
+    }
+    return this.swiftSandbox;
   }
 
   private finishActiveRun(result: { ok: boolean; durationMs: number; aborted?: boolean }): void {
@@ -139,6 +148,25 @@ export class RuntimeRunner {
       return;
     }
 
+    if (language === 'swift') {
+      this.activeRun = { runId, kind: 'swift', callbacks };
+      void this.getSwiftSandbox().run(runId, code, {
+        onStatus: (status, message) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onRuntimeState(status, message);
+        },
+        onLog: (level, text) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onLog(level, text);
+        },
+        onDone: ({ ok, durationMs }) => {
+          if (this.activeRun?.runId !== runId) return;
+          this.finishActiveRun({ ok, durationMs });
+        },
+      });
+      return;
+    }
+
     // Kotlin via official JetBrains Kotlin Compiler Server API
     const abortController = new AbortController();
     this.activeRun = { runId, kind: 'kotlin', abortController, callbacks };
@@ -172,6 +200,8 @@ export class RuntimeRunner {
       this.pySandbox.stop();
     } else if (active.kind === 'dart' && this.dartSandbox) {
       this.dartSandbox.stop();
+    } else if (active.kind === 'swift' && this.swiftSandbox) {
+      this.swiftSandbox.stop();
     } else if (active.kind === 'kotlin' && active.abortController) {
       active.abortController.abort();
     }
@@ -196,6 +226,10 @@ export class RuntimeRunner {
     if (this.dartSandbox) {
       this.dartSandbox.destroy();
       this.dartSandbox = null;
+    }
+    if (this.swiftSandbox) {
+      this.swiftSandbox.destroy();
+      this.swiftSandbox = null;
     }
   }
 }

@@ -220,6 +220,15 @@
         offlineCapable: false
       },
       {
+        id: 'swift',
+        label: 'Swift',
+        filename: 'main.swift',
+        locality: 'external',
+        engine: 'Compiler Explorer (godbolt.org, Swift 6.4.3) with automatic Judge0 CE failover',
+        leavesBrowser: true,
+        offlineCapable: false
+      },
+      {
         id: 'markdown',
         label: 'Markdown',
         filename: 'README.md',
@@ -556,7 +565,7 @@
             },
             language: {
               type: 'string',
-              enum: ['javascript', 'typescript', 'python', 'kotlin', 'dart', 'markdown'],
+              enum: ['javascript', 'typescript', 'python', 'kotlin', 'dart', 'swift', 'markdown'],
               description: 'Optional language to switch the room to.'
             },
             roomId: {

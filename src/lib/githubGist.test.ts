@@ -82,6 +82,7 @@ describe('githubGist', () => {
     });
     expect(inferLanguageFromGistFile('Main.kt', 'Kotlin')).toBe('kotlin');
     expect(inferLanguageFromGistFile('app.dart', 'Dart')).toBe('dart');
+    expect(inferLanguageFromGistFile('main.swift', 'Swift')).toBe('swift');
     expect(inferLanguageFromGistFile('script.py', 'Python')).toBe('python');
     expect(inferLanguageFromGistFile('index.tsx', 'TypeScript')).toBe('typescript');
     expect(inferLanguageFromGistFile('index.js', 'JavaScript')).toBe('javascript');

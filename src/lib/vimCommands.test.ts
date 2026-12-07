@@ -12,6 +12,7 @@ describe('vim command helpers', () => {
     expect(parseLanguageAlias('kt')).toBe('kotlin');
     expect(parseLanguageAlias('Kotlin')).toBe('kotlin');
     expect(parseLanguageAlias('dart')).toBe('dart');
+    expect(parseLanguageAlias('Swift')).toBe('swift');
     expect(parseLanguageAlias('java')).toBeNull();
   });
 

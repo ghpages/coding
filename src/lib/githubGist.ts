@@ -171,6 +171,9 @@ export function inferLanguageFromGistFile(
   if (lowerFile.endsWith('.dart') || lowerLang === 'dart') {
     return 'dart';
   }
+  if (lowerFile.endsWith('.swift') || lowerLang === 'swift') {
+    return 'swift';
+  }
   if (lowerFile.endsWith('.py') || lowerLang === 'python') {
     return 'python';
   }
