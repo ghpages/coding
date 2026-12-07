@@ -40,6 +40,7 @@ export const MSG_QUERY_AWARENESS = 2;
 const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
 const LANG_TX_ORIGIN = 'collab-lang';
+export const MARKDOWN_SYNC_ORIGIN = 'markdown-wysiwyg-sync';
 const DRAWING_RETRY_DELAY_MS = 350;
 const AWARENESS_HEARTBEAT_MS = 20_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
@@ -342,6 +343,7 @@ export class CollabSession {
   private retrySyncTimer: ReturnType<typeof setTimeout> | null = null;
   private retryUpdateTimers = new Set<ReturnType<typeof setTimeout>>();
   private readOnly = false;
+  private localMarkdownSourceDirty = false;
   private unsubscribers: Array<() => void> = [];
   private destroyed = false;
 
@@ -425,6 +427,30 @@ export class CollabSession {
     };
     this.yMeta.observe(handleMetaChange);
     this.unsubscribers.push(() => this.yMeta.unobserve(handleMetaChange));
+
+    // Track local edits made to yText outside MarkdownEditor (e.g. Raw Source CodeEditor,
+    // MCP patch_code/replace_code, or direct yText mutations) so returning to the Doc tab
+    // immediately syncs the latest Markdown source into Y.XmlFragment.
+    const handleYTextSourceDirty = (_ev: Y.YTextEvent, tr: Y.Transaction) => {
+      if (
+        tr.origin === REMOTE_ORIGIN ||
+        tr.origin === MARKDOWN_SYNC_ORIGIN ||
+        tr.origin === LANG_TX_ORIGIN ||
+        (this.indexeddb && tr.origin === this.indexeddb)
+      ) {
+        return;
+      }
+      if (this.getLanguage() === 'markdown') {
+        this.localMarkdownSourceDirty = true;
+        if (!this.readOnly && this.yMeta.get('mdAuthoritative') !== 'source') {
+          this.doc.transact(() => {
+            this.yMeta.set('mdAuthoritative', 'source');
+          }, MARKDOWN_SYNC_ORIGIN);
+        }
+      }
+    };
+    this.yText.observe(handleYTextSourceDirty);
+    this.unsubscribers.push(() => this.yText.unobserve(handleYTextSourceDirty));
 
     // Observe shared console output & run telemetry synced across peers
     const handleOutputChange = () => {
@@ -1011,6 +1037,10 @@ export class CollabSession {
       this.yText.delete(0, this.yText.length);
       this.yText.insert(0, code);
       this.yMeta.set('language', lang);
+      if (lang === 'markdown') {
+        this.localMarkdownSourceDirty = true;
+        this.yMeta.set('mdAuthoritative', 'source');
+      }
       if (this.doc.share.has('markdown')) {
         const xml = this.doc.getXmlFragment('markdown');
         if (xml.length > 0) {
@@ -1018,6 +1048,23 @@ export class CollabSession {
         }
       }
     }, LANG_TX_ORIGIN);
+  }
+
+  isLocalMarkdownSourceDirty(): boolean {
+    return this.localMarkdownSourceDirty;
+  }
+
+  isMarkdownSourceDirty(): boolean {
+    return this.localMarkdownSourceDirty || this.yMeta.get('mdAuthoritative') === 'source';
+  }
+
+  markMarkdownDocSynced(): void {
+    this.localMarkdownSourceDirty = false;
+    if (!this.readOnly && this.yMeta.get('mdAuthoritative') !== 'doc') {
+      this.doc.transact(() => {
+        this.yMeta.set('mdAuthoritative', 'doc');
+      }, MARKDOWN_SYNC_ORIGIN);
+    }
   }
 
   getCode(): string {

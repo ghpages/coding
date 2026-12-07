@@ -3,6 +3,7 @@ import * as Y from 'yjs';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import {
   CollabSession,
+  MARKDOWN_SYNC_ORIGIN,
   deriveKeyScopedIdbName,
   encodeAwarenessMessage,
   encodeDocUpdateMessage,
@@ -328,5 +329,49 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     expect(dbA).toMatch(/^coding-pages:same-room-id:[0-9a-f]{16}$/);
     expect(dbB).toMatch(/^coding-pages:same-room-id:[0-9a-f]{16}$/);
     expect(dbA).not.toBe(dbB);
+  });
+
+  it('tracks Markdown raw-source edits separately from WYSIWYG mirror writes so Doc tab re-syncs', () => {
+    const session = new CollabSession({
+      roomId: `md-sync-${Date.now()}`,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      requireEncryption: false,
+      enableNetwork: false,
+    });
+
+    // Initial seed in Markdown
+    session.replaceContent('# Hello\n', 'markdown');
+    expect(session.isLocalMarkdownSourceDirty()).toBe(true);
+    expect(session.isMarkdownSourceDirty()).toBe(true);
+
+    // MarkdownEditor finishes initial sync into Y.XmlFragment
+    session.markMarkdownDocSynced();
+    expect(session.isLocalMarkdownSourceDirty()).toBe(false);
+    expect(session.isMarkdownSourceDirty()).toBe(false);
+
+    // WYSIWYG Doc mirror write to yText must NOT mark source dirty
+    session.doc.transact(() => {
+      session.yText.delete(0, session.yText.length);
+      session.yText.insert(0, '# Hello Doc\n');
+    }, MARKDOWN_SYNC_ORIGIN);
+    expect(session.isLocalMarkdownSourceDirty()).toBe(false);
+    expect(session.isMarkdownSourceDirty()).toBe(false);
+
+    // Local edit in MD Source tab (CodeMirror yCollab origin) marks source dirty
+    session.doc.transact(() => {
+      session.yText.insert(session.yText.length, '\nEdited in Source\n');
+    }, 'codemirror-source');
+    expect(session.isLocalMarkdownSourceDirty()).toBe(true);
+    expect(session.isMarkdownSourceDirty()).toBe(true);
+    expect(session.yMeta.get('mdAuthoritative')).toBe('source');
+
+    // Returning to Doc tab syncs & clears dirty flag
+    session.markMarkdownDocSynced();
+    expect(session.isLocalMarkdownSourceDirty()).toBe(false);
+    expect(session.isMarkdownSourceDirty()).toBe(false);
+    expect(session.yMeta.get('mdAuthoritative')).toBe('doc');
+
+    session.destroy();
   });
 });

@@ -50,14 +50,12 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { copyText } from '@/lib/clipboard';
-import type { CollabSession } from '@/lib/collab';
+import { MARKDOWN_SYNC_ORIGIN, type CollabSession } from '@/lib/collab';
 import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import { executeExCommandLine } from '@/lib/vimCommands';
 import type { CursorPosition, DrawingStroke, EditorSettings, Language, VimMode } from '@/types';
-
-const MARKDOWN_SYNC_ORIGIN = 'markdown-wysiwyg-sync';
 
 interface MarkdownEditorProps {
   session: CollabSession;
@@ -233,8 +231,10 @@ export function MarkdownEditor({
               session.doc.transact(() => {
                 session.yText.delete(0, session.yText.length);
                 session.yText.insert(0, md);
+                session.yMeta.set('mdAuthoritative', 'doc');
               }, MARKDOWN_SYNC_ORIGIN);
             }
+            session.markMarkdownDocSynced();
           } catch {
             // ignore serialization edge cases mid-transaction
           }
@@ -317,6 +317,30 @@ export function MarkdownEditor({
     }
   }, [editor]);
 
+  // Flush any debounced Doc -> Source edit immediately before switching to Raw Source
+  const handleSwitchToSource = useCallback(() => {
+    if (syncTimerRef.current && editor && !editor.isDestroyed && !readOnly) {
+      window.clearTimeout(syncTimerRef.current);
+      syncTimerRef.current = null;
+      try {
+        const md = editor.getMarkdown().trimEnd() + '\n';
+        const existing = session.getCode();
+        if (md !== existing) {
+          lastSerializedMdRef.current = md;
+          session.doc.transact(() => {
+            session.yText.delete(0, session.yText.length);
+            session.yText.insert(0, md);
+            session.yMeta.set('mdAuthoritative', 'doc');
+          }, MARKDOWN_SYNC_ORIGIN);
+        }
+        session.markMarkdownDocSynced();
+      } catch {
+        // ignore serialization edge cases mid-transaction
+      }
+    }
+    onSwitchToSource();
+  }, [editor, onSwitchToSource, readOnly, session]);
+
   const handleSubmitVimBar = useCallback(
     (e: React.SyntheticEvent) => {
       e.preventDefault();
@@ -345,7 +369,7 @@ export function MarkdownEditor({
         onUpdateSettings,
         onStatusMessage,
         onToggleMarkdownMode: (mode) => {
-          if (mode === 'source') onSwitchToSource();
+          if (mode === 'source') handleSwitchToSource();
         },
         onUndo: () => {
           if (editor && !editor.isDestroyed) editor.chain().focus().undo().run();
@@ -367,7 +391,7 @@ export function MarkdownEditor({
       onRun,
       onShareSnapshot,
       onStatusMessage,
-      onSwitchToSource,
+      handleSwitchToSource,
       onUpdateSettings,
       vimBarPrefix,
       vimBarValue,
@@ -386,28 +410,43 @@ export function MarkdownEditor({
     editor.chain().updateUser({ name: userName, color: userColor }).run();
   }, [editor, userName, userColor]);
 
-  // Seed Y.XmlFragment from session.yText on initial load, and mirror local external yText updates
-  // (e.g., AI Apply, History Restore, MCP replace_code/patch_code, or Raw Source edits).
-  // Remote peers receive Y.XmlFragment updates directly via Yjs CRDT so they ignore remote yText echoes.
+  // Seed Y.XmlFragment from session.yText on initial load, and mirror local/source yText updates
+  // (e.g., Raw Source tab edits, AI Apply, History Restore, File Upload, or MCP replace/patch).
+  // Also lets the Host mirror remote Raw Source edits into Y.XmlFragment so live Doc viewers stay synced.
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     let cancelled = false;
+    let remoteSourceTimer: number | null = null;
 
     const loadFromYText = (force: boolean) => {
       if (cancelled || editor.isDestroyed) return;
+      if (syncTimerRef.current) {
+        window.clearTimeout(syncTimerRef.current);
+        syncTimerRef.current = null;
+      }
       const md = session.getCode();
       if (!force && xmlFragment.length > 0) {
         const plain = editor.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
         return;
       }
-      if (!md.trim()) return;
+      if (!force && !md.trim()) return;
       applyingExternalRef.current = true;
       try {
         lastSerializedMdRef.current = md;
-        editor.chain().setContent(md, { contentType: 'markdown', emitUpdate: false }).run();
+        if (!md.trim()) {
+          if (xmlFragment.length > 0) {
+            session.doc.transact(() => {
+              xmlFragment.delete(0, xmlFragment.length);
+            }, MARKDOWN_SYNC_ORIGIN);
+          }
+          editor.commands.clearContent(false);
+        } else {
+          editor.chain().setContent(md, { contentType: 'markdown', emitUpdate: false }).run();
+        }
         const plain = editor.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
+        session.markMarkdownDocSynced();
       } finally {
         window.setTimeout(() => {
           applyingExternalRef.current = false;
@@ -415,12 +454,18 @@ export function MarkdownEditor({
       }
     };
 
+    // Immediate sync when returning from MD Source tab (or after local MCP/file edit while unmounted)
+    if (!readOnly && session.isLocalMarkdownSourceDirty()) {
+      loadFromYText(true);
+    }
+
     const runInitialSeed = () => {
       void session.indexeddbReady.then(() => {
         if (cancelled || editor.isDestroyed) return;
         const md = session.getCode();
-        // Collaboration initializes xmlFragment with a single empty paragraph; check editor.isEmpty
-        if (editor.isEmpty && !readOnly && md.trim()) {
+        // Sync if MD Source is authoritative (e.g. edited in Source before reload/switch)
+        // OR if xmlFragment is still empty on initial room load.
+        if (!readOnly && (session.isMarkdownSourceDirty() || (editor.isEmpty && md.trim()))) {
           loadFromYText(true);
         } else {
           const plain = editor.getText().trim();
@@ -431,19 +476,47 @@ export function MarkdownEditor({
 
     const seedTimer = window.setTimeout(runInitialSeed, isHost ? 40 : 900);
 
+    const scheduleRemoteSourceSync = () => {
+      if (cancelled || !isHost || readOnly || editor.isDestroyed) return;
+      if (session.yMeta.get('mdAuthoritative') !== 'source') return;
+      if (remoteSourceTimer) window.clearTimeout(remoteSourceTimer);
+      remoteSourceTimer = window.setTimeout(() => {
+        remoteSourceTimer = null;
+        if (!cancelled && !editor.isDestroyed && session.yMeta.get('mdAuthoritative') === 'source') {
+          loadFromYText(true);
+        }
+      }, 220);
+    };
+
     const handleYTextExternal = (_ev: unknown, tr: { origin: unknown }) => {
-      if (tr.origin === MARKDOWN_SYNC_ORIGIN || tr.origin === 'collab-remote') return;
+      if (tr.origin === MARKDOWN_SYNC_ORIGIN) return;
       if (editor.isDestroyed) return;
+      if (tr.origin === 'collab-remote') {
+        scheduleRemoteSourceSync();
+        return;
+      }
       const md = session.getCode();
-      if (md === lastSerializedMdRef.current) return;
+      if (md === lastSerializedMdRef.current && !session.isLocalMarkdownSourceDirty()) return;
       loadFromYText(true);
     };
+    const handleMetaAuthoritative = (ev: { keysChanged: Set<string>; transaction: { origin: unknown } }) => {
+      if (
+        ev.transaction.origin === 'collab-remote' &&
+        ev.keysChanged.has('mdAuthoritative') &&
+        session.yMeta.get('mdAuthoritative') === 'source'
+      ) {
+        scheduleRemoteSourceSync();
+      }
+    };
     session.yText.observe(handleYTextExternal);
+    session.yMeta.observe(handleMetaAuthoritative);
 
     return () => {
       cancelled = true;
       window.clearTimeout(seedTimer);
+      if (remoteSourceTimer) window.clearTimeout(remoteSourceTimer);
       session.yText.unobserve(handleYTextExternal);
+      session.yMeta.unobserve(handleMetaAuthoritative);
       if (syncTimerRef.current) {
         window.clearTimeout(syncTimerRef.current);
         syncTimerRef.current = null;
@@ -706,7 +779,7 @@ export function MarkdownEditor({
             <button
               type="button"
               aria-pressed="false"
-              onClick={onSwitchToSource}
+              onClick={handleSwitchToSource}
               className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
             >
               Source
