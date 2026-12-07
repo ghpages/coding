@@ -817,10 +817,9 @@
         },
         async execute({ accessMode = 'e2ee-link' } = {}) {
           const roomId = generateRoomId();
-          const base = new URL('./index.html', window.location.href);
+          const base = new URL(`./${roomId}`, window.location.href);
           base.search = '';
           base.hash = '';
-          base.searchParams.set('room', roomId);
           if (accessMode === 'approval') {
             base.searchParams.set('access', 'approval');
           } else {

@@ -36,6 +36,8 @@ jobs:
         run: npm run typecheck && npm run test:coverage
 
       - name: Build app & docs
+        env:
+          VITE_BASE_PATH: /coding/
         run: npm run build
 
       - name: Setup Pages

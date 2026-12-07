@@ -1,11 +1,28 @@
+import { copyFileSync, existsSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { fileURLToPath, URL } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 
+/** Copies dist/index.html -> dist/404.html so GitHub Pages serves path-based room URLs (/coding/<roomId>). */
+function githubPagesSpaFallbackPlugin(): Plugin {
+  return {
+    name: 'github-pages-spa-404',
+    closeBundle() {
+      const distDir = fileURLToPath(new URL('./dist', import.meta.url));
+      const indexHtml = resolve(distDir, 'index.html');
+      const fallbackHtml = resolve(distDir, '404.html');
+      if (existsSync(indexHtml)) {
+        copyFileSync(indexHtml, fallbackHtml);
+      }
+    },
+  };
+}
+
 export default defineConfig({
-  base: './',
-  plugins: [react(), tailwindcss()],
+  base: process.env.VITE_BASE_PATH ?? './',
+  plugins: [react(), tailwindcss(), githubPagesSpaFallbackPlugin()],
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

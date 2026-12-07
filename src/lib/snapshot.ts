@@ -5,6 +5,57 @@ import type { AccessMode, Language, SnapshotPayload, SyncTransportMode } from '.
 const SNAPSHOT_HASH_PREFIX = '#s=';
 const HOST_HASH_PREFIX = '#h=';
 const MANUAL_P2P_HASH_PREFIX = '#p2p=';
+const KNOWN_REPO_BASE = '/coding/';
+const RESERVED_PATH_SEGMENTS = new Set([
+  '',
+  'index.html',
+  'docs.html',
+  'mcp.html',
+  '404.html',
+  'covpages',
+  'assets',
+  'web',
+]);
+
+function getConfiguredBase(): string | undefined {
+  const envBase = (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL;
+  return typeof envBase === 'string' ? envBase : undefined;
+}
+
+/**
+ * Resolves the app root base path (always starts and ends with `/`), e.g.:
+ * - `/coding/` on GitHub Pages project site
+ * - `/` on localhost or a dedicated custom domain
+ */
+export function resolveAppBasePath(
+  pathname: string,
+  configuredBase: string | undefined = getConfiguredBase(),
+): string {
+  if (configuredBase && configuredBase.startsWith('/') && configuredBase !== '/') {
+    const normalized = configuredBase.endsWith('/') ? configuredBase : `${configuredBase}/`;
+    if (pathname === normalized.slice(0, -1) || pathname.startsWith(normalized)) {
+      return normalized;
+    }
+  }
+  if (pathname === '/coding' || pathname.startsWith(KNOWN_REPO_BASE)) {
+    return KNOWN_REPO_BASE;
+  }
+  return '/';
+}
+
+/** Resolves a root-level static asset/page (e.g. `docs.html`, `mcp.html`) safely from any room path. */
+export function resolveAppAssetUrl(
+  asset: string,
+  baseHref = typeof window !== 'undefined' ? window.location.href : 'https://ghpages.github.io/coding/',
+): string {
+  try {
+    const url = new URL(baseHref);
+    const basePath = resolveAppBasePath(url.pathname);
+    return `${basePath}${asset.replace(/^\/+/, '')}`;
+  } catch {
+    return `./${asset.replace(/^\/+/, '')}`;
+  }
+}
 
 const MAX_ENCODED_SNAPSHOT_CHARS = 32_768;
 const MAX_DECOMPRESSED_SNAPSHOT_CHARS = 256_000;
@@ -101,6 +152,7 @@ export function parseGistUrlFromSearch(search: string): string | null {
 
 export function buildSnapshotUrl(baseHref: string, lang: Language, code: string): string {
   const url = new URL(baseHref);
+  url.pathname = resolveAppBasePath(url.pathname);
   url.searchParams.delete('room');
   url.searchParams.delete('access');
   url.searchParams.delete('sync');
@@ -124,7 +176,10 @@ export function buildRoomUrl(
   options?: BuildRoomUrlOptions,
 ): string {
   const url = new URL(baseHref);
-  url.searchParams.set('room', roomId);
+  const basePath = resolveAppBasePath(url.pathname);
+  const cleanRoom = sanitizeRoomId(roomId);
+  url.pathname = `${basePath}${cleanRoom}`;
+  url.searchParams.delete('room');
 
   if (options?.syncMode === 'mqtt' || options?.syncMode === 'nostr') {
     url.searchParams.set('sync', options.syncMode);
@@ -175,4 +230,41 @@ export function parseRoomFromSearch(search: string): string | null {
   if (!room) return null;
   const clean = sanitizeRoomId(room);
   return clean || null;
+}
+
+export function parseRoomFromPath(
+  pathname: string,
+  configuredBase: string | undefined = getConfiguredBase(),
+): string | null {
+  const basePath = resolveAppBasePath(pathname, configuredBase);
+  if (!pathname.startsWith(basePath)) return null;
+  const remainder = pathname.slice(basePath.length).replace(/^\/+|\/+$/g, '');
+  if (!remainder || remainder.includes('/') || remainder.includes('.')) return null;
+  if (RESERVED_PATH_SEGMENTS.has(remainder.toLowerCase())) return null;
+  const clean = sanitizeRoomId(remainder);
+  return clean || null;
+}
+
+/**
+ * Parses roomId from either legacy `?room=<id>` query string or clean `/<id>` path segment.
+ * Legacy `?room=` takes precedence when present so old bookmarks convert seamlessly to `/<id>`.
+ */
+export function parseRoomFromLocation(
+  pathname: string,
+  search: string,
+  configuredBase: string | undefined = getConfiguredBase(),
+): string | null {
+  return parseRoomFromSearch(search) ?? parseRoomFromPath(pathname, configuredBase);
+}
+
+export function parseRoomFromUrl(
+  href: string,
+  configuredBase: string | undefined = getConfiguredBase(),
+): string | null {
+  try {
+    const url = new URL(href);
+    return parseRoomFromLocation(url.pathname, url.search, configuredBase);
+  } catch {
+    return null;
+  }
 }

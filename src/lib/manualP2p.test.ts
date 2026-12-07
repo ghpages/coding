@@ -19,7 +19,7 @@ describe('manualP2p signal encoding', () => {
     };
 
     const url = buildManualP2pOfferUrl('https://ghpages.github.io/coding/index.html', offerSignal);
-    expect(url).toContain('?room=amber-falcon-123456#p2p=');
+    expect(url).toContain('/amber-falcon-123456#p2p=');
     expect(url).not.toContain(key); // compressed inside #p2p= hash, never plaintext in query
 
     const decodedFromUrl = decodeManualP2pSignal(url);

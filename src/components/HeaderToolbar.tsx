@@ -31,6 +31,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
   AccessMode,
@@ -436,7 +437,7 @@ export function HeaderToolbar({
           <Tooltip>
             <TooltipTrigger asChild>
               <Button variant="ghost" size="icon" asChild aria-label="Documentation and guide">
-                <a href="./docs.html" target="_blank" rel="noopener noreferrer">
+                <a href={resolveAppAssetUrl('docs.html')} target="_blank" rel="noopener noreferrer">
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
                 </a>
               </Button>

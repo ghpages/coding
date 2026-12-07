@@ -33,6 +33,7 @@ import {
 import { copyText } from '@/lib/clipboard';
 import { randomId } from '@/lib/crypto';
 import { LANGUAGE_META, isSupportedLanguage } from '@/lib/defaults';
+import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { collapseDiffContext, computeLineDiff } from '@/lib/lineDiff';
 import type { ConsoleEntry, Language } from '@/types';
 
@@ -546,7 +547,7 @@ export function AiTab({
               Connect local <code className="font-mono">ai-proxy</code> for AI chat &amp; 1-click code edits
             </span>
             <a
-              href="./mcp.html"
+              href={resolveAppAssetUrl('mcp.html')}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-[11.5px] text-[var(--accent-fg)] hover:underline"

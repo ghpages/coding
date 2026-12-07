@@ -5,7 +5,7 @@ import {
   unframeWithSender,
 } from './mqttTransport';
 import type { RelayTransport } from './relayTransport';
-import { sanitizeRoomId } from './snapshot';
+import { resolveAppBasePath, sanitizeRoomId } from './snapshot';
 
 export interface ManualP2pSignal {
   v: 1;
@@ -85,7 +85,9 @@ export function decodeManualP2pSignal(raw: string): ManualP2pSignal | null {
 
 export function buildManualP2pOfferUrl(baseHref: string, signal: ManualP2pSignal): string {
   const url = new URL(baseHref);
-  url.searchParams.set('room', signal.roomId);
+  const basePath = resolveAppBasePath(url.pathname);
+  url.pathname = `${basePath}${sanitizeRoomId(signal.roomId)}`;
+  url.searchParams.delete('room');
   url.searchParams.delete('access');
   url.searchParams.delete('sync');
   url.hash = `#p2p=${encodeManualP2pSignal(signal)}`;

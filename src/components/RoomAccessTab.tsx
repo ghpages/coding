@@ -24,6 +24,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { copyText } from '@/lib/clipboard';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
   AccessMode,
@@ -992,10 +993,10 @@ export function RoomAccessTab({
               <Copy className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
               <span>
                 {accessMode === 'approval'
-                  ? `Copy Signed Invite (?room=${roomId})`
+                  ? `Copy Signed Invite (/${roomId})`
                   : accessMode === 'e2ee-view'
-                    ? `Copy View-Only Link (?room=${roomId})`
-                    : `Copy Editable Link (?room=${roomId})`}
+                    ? `Copy View-Only Link (/${roomId})`
+                    : `Copy Editable Link (/${roomId})`}
               </span>
             </Button>
             <Button variant="default" size="sm" onClick={() => void onCopySnapshotLink()}>
@@ -1105,7 +1106,7 @@ export function RoomAccessTab({
             MCP Pages (WebMCP)
           </h2>
           <a
-            href="./mcp.html"
+            href={resolveAppAssetUrl('mcp.html')}
             className="text-[12px] font-medium text-[var(--accent-fg)] hover:underline"
           >
             MCP Page

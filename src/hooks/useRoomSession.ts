@@ -67,9 +67,10 @@ import {
   parseHostFingerprintFromHash,
   parseKeyFromHash,
   parseManualP2pFromHash,
-  parseRoomFromSearch,
+  parseRoomFromLocation,
   parseSnapshotFromHash,
   parseSyncModeFromSearch,
+  resolveAppBasePath,
 } from '@/lib/snapshot';
 import type {
   AccessGateState,
@@ -180,9 +181,22 @@ function resolveInitialRoute(): InitialRoute {
     };
   }
 
-  // 2. Joining or reloading an existing ?room=...
-  const existingRoom = parseRoomFromSearch(window.location.search);
+  // 2. Joining or reloading an existing /<roomId> path or legacy ?room=<roomId> query
+  const existingRoom = parseRoomFromLocation(window.location.pathname, window.location.search);
   if (existingRoom) {
+    // Normalize legacy ?room=<id> (or trailing slash /<id>/) immediately into clean /<id> path
+    try {
+      const currentUrl = new URL(window.location.href);
+      const expectedPath = `${resolveAppBasePath(currentUrl.pathname)}${existingRoom}`;
+      if (currentUrl.searchParams.has('room') || currentUrl.pathname !== expectedPath) {
+        currentUrl.pathname = expectedPath;
+        currentUrl.searchParams.delete('room');
+        window.history.replaceState(null, '', currentUrl.toString());
+      }
+    } catch {
+      // ignore URL normalization errors
+    }
+
     const urlAccessMode = parseAccessModeFromSearch(window.location.search);
     const hashKey = parseKeyFromHash(window.location.hash);
     const hashHostFp = parseHostFingerprintFromHash(window.location.hash);
@@ -1219,7 +1233,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   // Sync room state when user navigates Back/Forward across rooms
   useEffect(() => {
     const handlePopState = () => {
-      const targetRoom = parseRoomFromSearch(window.location.search);
+      const targetRoom = parseRoomFromLocation(window.location.pathname, window.location.search);
       if (!targetRoom || targetRoom === roomId) return;
       void getSession(targetRoom).then((rec) => {
         if (rec) {
