@@ -304,23 +304,20 @@ const NOUNS = [
   'robin',
 ];
 
-// Crockford Base32 (lowercase, excludes visually ambiguous i/l/o/u — 5 bits per char)
-const CROCKFORD_BASE32 = '0123456789abcdefghjkmnpqrstvwxyz';
+// Google Meet-style lowercase letter alphabet (26^10 ≈ 1.41×10^14 combinations, xxx-xxxx-xxx)
+const ROOM_ID_ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
+const ROOM_ID_REJECTION_LIMIT = 234; // largest multiple of 26 below 256 (9 * 26) for zero modulo bias
 
-function encodeCrockfordBase32(bytes: Uint8Array): string {
+function randomRoomLetters(count: number): string {
   let out = '';
-  let buffer = 0;
-  let bitsLeft = 0;
-  for (const byte of bytes) {
-    buffer = (buffer << 8) | byte;
-    bitsLeft += 8;
-    while (bitsLeft >= 5) {
-      bitsLeft -= 5;
-      out += CROCKFORD_BASE32[(buffer >>> bitsLeft) & 0x1f];
+  const buf = new Uint8Array(count * 2);
+  while (out.length < count) {
+    crypto.getRandomValues(buf);
+    for (let i = 0; i < buf.length && out.length < count; i++) {
+      if (buf[i] < ROOM_ID_REJECTION_LIMIT) {
+        out += ROOM_ID_ALPHABET[buf[i] % 26];
+      }
     }
-  }
-  if (bitsLeft > 0) {
-    out += CROCKFORD_BASE32[(buffer << (5 - bitsLeft)) & 0x1f];
   }
   return out;
 }
@@ -351,16 +348,10 @@ export function sanitizeDisplayName(value: unknown, fallback = 'Peer'): string {
 }
 
 export function generateRoomId(): string {
-  // Exact 128-bit CSPRNG with zero modulo bias:
-  // - byte[0]: 4 bits adjective (16) + 4 bits noun (16) = 8 bits
-  // - byte[1..15]: 120 bits -> 24 lowercase Crockford Base32 chars grouped as 4x6
-  // Example: amber-panda-7k3m9p-2qx4v8-n6w2r5-t9h8c4
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  const adj = ADJECTIVES[bytes[0] >>> 4];
-  const noun = NOUNS[bytes[0] & 0x0f];
-  const code = encodeCrockfordBase32(bytes.subarray(1));
-  const grouped = `${code.slice(0, 6)}-${code.slice(6, 12)}-${code.slice(12, 18)}-${code.slice(18, 24)}`;
-  return `${adj}-${noun}-${grouped}`;
+  // Google Meet-style 10-letter code grouped as xxx-xxxx-xxx (12 chars total)
+  // Unbiased CSPRNG over 26^10 (~141 trillion combinations); E2EE uses a separate 256-bit roomKey.
+  const letters = randomRoomLetters(10);
+  return `${letters.slice(0, 3)}-${letters.slice(3, 7)}-${letters.slice(7, 10)}`;
 }
 
 export function generateUserName(): string {

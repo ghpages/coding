@@ -853,7 +853,7 @@ export class AccessController {
       });
 
       // Anyone-with-link mode (Anyone Edit / Anyone View): automatically admit non-revoked
-      // knockers who know the 128-bit roomId (even when #k= was stripped from ?room=...),
+      // knockers who know the roomId (even when #k= was stripped from ?room=...),
       // while keeping explicitly revoked guests blocked in the manual approval queue.
       if (
         this.autoApproveRole &&
@@ -1013,7 +1013,7 @@ export class AccessController {
   /**
    * Configures automatic approval in Anyone-with-link modes (Anyone Edit / Anyone View).
    * Admits all non-revoked guests currently waiting in the pending queue as well as future
-   * knockers who know the 128-bit roomId (even without #k=), while keeping explicitly
+   * knockers who know the roomId (even without #k=), while keeping explicitly
    * revoked guests gated in the manual approval queue.
    */
   setAutoApprove(role: GuestRole | null, roomKeyB64?: string | null): number {

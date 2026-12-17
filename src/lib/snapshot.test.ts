@@ -73,6 +73,7 @@ describe('snapshot encoding & URL helpers', () => {
     expect(parseRoomFromSearch('?foo=bar')).toBeNull();
 
     // Path-based room URLs on GitHub Pages (/coding/) and root domains (/)
+    expect(parseRoomFromPath('/coding/abc-defg-hij')).toBe('abc-defg-hij');
     expect(parseRoomFromPath('/coding/amber-panda-7k3m9p')).toBe('amber-panda-7k3m9p');
     expect(parseRoomFromPath('/coding/amber-panda-7k3m9p/')).toBe('amber-panda-7k3m9p');
     expect(parseRoomFromPath('/demo-room')).toBe('demo-room');
