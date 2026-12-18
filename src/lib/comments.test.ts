@@ -112,6 +112,10 @@ describe('inline comments model & helpers', () => {
     expect(formatRelativeCommentTime(now - 10_000, now, 'zh-TW')).toBe('剛剛');
     expect(formatRelativeCommentTime(now - 5 * 60_000, now, 'zh-TW')).toBe('5 分鐘前');
     expect(formatRelativeCommentTime(now - 3 * 3600_000, now, 'ja')).toBe('3時間前');
+    expect(formatRelativeCommentTime(now - 10_000, now, 'ko')).toBe('방금 전');
+    expect(formatRelativeCommentTime(now - 3 * 3600_000, now, 'ko')).toBe('3시간 전');
+    expect(formatRelativeCommentTime(now - 10_000, now, 'es')).toBe('ahora mismo');
+    expect(formatRelativeCommentTime(now - 5 * 60_000, now, 'es')).toBe('hace 5 min');
   });
 
   it('clamps pending comment ranges safely against document bounds', () => {

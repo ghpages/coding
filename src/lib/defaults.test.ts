@@ -92,7 +92,7 @@ describe('defaults and language metadata', () => {
   });
 
   it('provides localized Markdown starter templates with H1 title and basic examples', () => {
-    for (const locale of ['en', 'zh-TW', 'ja'] as const) {
+    for (const locale of ['en', 'zh-TW', 'ja', 'ko', 'es'] as const) {
       const md = getStarterCode('markdown', locale);
       expect(md).toBe(STARTER_MARKDOWN_BY_LOCALE[locale]);
       expect(md).toMatch(/^#\s+\S+/m);

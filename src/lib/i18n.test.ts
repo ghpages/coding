@@ -25,6 +25,8 @@ describe('i18n multi-language support', () => {
     expect(translate('en', 'status.lnCol', { line: 12, col: 4 })).toBe('Ln 12, Col 4');
     expect(translate('zh-TW', 'status.lnCol', { line: 12, col: 4 })).toBe('第 12 行，第 4 欄');
     expect(translate('ja', 'status.lnCol', { line: 12, col: 4 })).toBe('12 行, 4 列');
+    expect(translate('ko', 'status.lnCol', { line: 12, col: 4 })).toBe('12행 4열');
+    expect(translate('es', 'status.lnCol', { line: 12, col: 4 })).toBe('Lín 12, Col 4');
     expect(translate('zh-TW', 'comments.done', { count: 3 })).toBe('已解決 (3)');
   });
 
@@ -32,6 +34,8 @@ describe('i18n multi-language support', () => {
     expect(resolveLocaleFromNavigator(['zh-TW', 'en-US'])).toBe('zh-TW');
     expect(resolveLocaleFromNavigator(['zh-Hant'])).toBe('zh-TW');
     expect(resolveLocaleFromNavigator(['ja-JP', 'en'])).toBe('ja');
+    expect(resolveLocaleFromNavigator(['ko-KR', 'en'])).toBe('ko');
+    expect(resolveLocaleFromNavigator(['es-ES', 'en'])).toBe('es');
     expect(resolveLocaleFromNavigator(['fr-FR', 'de-DE'])).toBe('en');
     expect(resolveLocaleFromNavigator(undefined)).toBe('en');
   });

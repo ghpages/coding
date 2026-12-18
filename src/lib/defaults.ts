@@ -320,6 +320,50 @@ export function greet(name: string): string {
 
 > 見出しにホバーするとセクションの折りたたみや \`#アンカー\` リンクのコピーができます。左のアウトラインミニマップを長押しドラッグすると素早くスクロールできます。
 `,
+  ko: `# 협업 노트
+
+환영합니다! 여기에 작성한 내용은 **종단간 암호화**로 실시간 동기화되며, 별도 로그인이나 백엔드 데이터베이스 저장이 필요 없습니다.
+
+## 오늘의 안건
+
+- [x] 이 방 링크를 공유해 실시간 공동 편집 시작하기
+- [ ] 문단에 마우스를 올려 오른쪽 댓글 버튼을 누르거나 텍스트를 선택해 인라인 댓글 남기기
+- [ ] 왼쪽 **+** 버튼을 눌러 체크리스트, 코드 블록, 이미지 또는 GitHub Gist 삽입하기
+
+## 코드 예제
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+## 빠른 팁
+
+> 제목에 마우스를 올리면 섹션을 접거나 \`#앵커\` 링크를 복사할 수 있습니다. 왼쪽 개요 미니맵을 길게 눌러 드래그하면 긴 문서를 빠르게 스크롤할 수 있습니다.
+`,
+  es: `# Notas compartidas
+
+¡Bienvenido! Todo lo que escribas aquí se sincroniza en tiempo real con **cifrado de extremo a extremo**, sin registro ni base de datos en servidor.
+
+## Agenda
+
+- [x] Comparte el enlace de esta sala para colaborar en tiempo real
+- [ ] Pasa el cursor sobre cualquier párrafo para añadir un comentario a la derecha
+- [ ] Haz clic en **+** a la izquierda para insertar listas de tareas, bloques de código, imágenes o GitHub Gists
+
+## Ejemplo de código
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+## Consejos rápidos
+
+> Pasa el cursor sobre cualquier encabezado para contraer su sección o copiar un enlace \`#ancla\`. Mantén pulsado y arrastra el minimapa izquierdo para desplazarte rápido por documentos largos.
+`,
 };
 
 const ALL_STARTER_TRIMMED: ReadonlySet<string> = new Set([
