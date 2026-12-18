@@ -6,6 +6,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
+import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
 import StarterKit from '@tiptap/starter-kit';
@@ -63,6 +64,10 @@ import {
 } from '@/components/markdown/HeadingSectionExtension';
 import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
 import {
+  AuthorAttributionPopover,
+  AuthorBarsIcon,
+} from '@/components/AuthorAttributionPopover';
+import {
   createMarkdownVimController,
   MarkdownVimExtension,
 } from '@/components/markdown/VimExtension';
@@ -74,6 +79,9 @@ import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
 import {
   computeYMarkdownBlockAttributions,
+  formatAuthorAttributionTooltip,
+  resolveAuthorBarsVisible,
+  type AuthorBarsPref,
   type LineAuthorAttribution,
 } from '@/lib/authorAttribution';
 import { copyText } from '@/lib/clipboard';
@@ -119,9 +127,11 @@ interface MarkdownEditorProps {
   hidden?: boolean;
   vimEnabled: boolean;
   lineWrap?: boolean;
+  authorBarsPref?: AuthorBarsPref;
   displayFilename?: string | null;
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
+  onToggleAuthorBars?: (currentlyVisible: boolean) => void;
   onUploadFile?: () => void;
   onSwitchToSource: () => void;
   onVimModeChange: (mode: VimMode) => void;
@@ -209,9 +219,11 @@ export function MarkdownEditor({
   hidden = false,
   vimEnabled,
   lineWrap = false,
+  authorBarsPref = 'auto',
   displayFilename,
   onCopyCode,
   onToggleWrap,
+  onToggleAuthorBars,
   onUploadFile,
   onSwitchToSource,
   onVimModeChange,
@@ -256,6 +268,22 @@ export function MarkdownEditor({
     () => new Map(),
   );
   const [distinctDocAuthors, setDistinctDocAuthors] = useState(0);
+  const [authorBars, setAuthorBars] = useState<
+    Array<{
+      blockIndex: number;
+      top: number;
+      height: number;
+      left: number;
+      primaryColor: string;
+      secondaryColor?: string;
+      tooltip: string;
+      attribution: LineAuthorAttribution;
+    }>
+  >([]);
+  const [hoveredAuthorBar, setHoveredAuthorBar] = useState<{
+    blockIndex: number;
+    anchorY: number | null;
+  } | null>(null);
   const [isCompactOutline, setIsCompactOutline] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 840 : false,
   );
@@ -506,8 +534,11 @@ export function MarkdownEditor({
   };
 
   // Sync Vim enabled state into ProseMirror plugin & global StatusBar (only when Doc view is active)
+  const prevVimEnabledRef = useRef(vimEnabled);
   useEffect(() => {
     const view = editor && !editor.isDestroyed ? editor.view : null;
+    const vimToggled = prevVimEnabledRef.current !== vimEnabled;
+    prevVimEnabledRef.current = vimEnabled;
     vimController.syncEnabled(view, vimEnabled);
     const nextMode = vimController.getPublicMode();
     setLocalVimMode(nextMode);
@@ -515,6 +546,18 @@ export function MarkdownEditor({
       onVimModeChange(nextMode);
       if (editor && !editor.isDestroyed) {
         onCursorChange(getCursorLineCol(editor.state.doc, editor.state.selection.head));
+        // If user clicked the Vim toggle button in the toolbar, return focus to the editor
+        // so typing or Vim keys work immediately without an extra click.
+        if (vimToggled && !readOnly && view) {
+          const active = document.activeElement;
+          if (!active || active === document.body || active.tagName === 'BUTTON') {
+            try {
+              view.dom.focus({ preventScroll: true });
+            } catch {
+              view.focus();
+            }
+          }
+        }
       }
     } else {
       session.awareness.setLocalStateField('mdSourceCursor', null);
@@ -523,7 +566,7 @@ export function MarkdownEditor({
       setVimBarPrefix(null);
       setVimBarValue('');
     }
-  }, [editor, hidden, onCursorChange, onVimModeChange, session, vimController, vimEnabled]);
+  }, [editor, hidden, onCursorChange, onVimModeChange, readOnly, session, vimController, vimEnabled]);
 
   useEffect(() => {
     return () => {
@@ -732,6 +775,7 @@ export function MarkdownEditor({
         return;
       }
       if (!force && !md.trim()) return;
+      const hadFocus = Boolean(!editor.isDestroyed && editor.view.hasFocus());
       applyingExternalRef.current = true;
       try {
         lastSerializedMdRef.current = md;
@@ -754,6 +798,13 @@ export function MarkdownEditor({
         const nextOutline = extractOutlineFromDoc(editor.state.doc);
         setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
         session.markMarkdownDocSynced();
+        if (hadFocus && !editor.isDestroyed && !editor.view.hasFocus()) {
+          try {
+            editor.view.dom.focus({ preventScroll: true });
+          } catch {
+            // ignore focus errors
+          }
+        }
       } finally {
         window.setTimeout(() => {
           applyingExternalRef.current = false;
@@ -805,6 +856,15 @@ export function MarkdownEditor({
         return;
       }
       if (readOnly) return;
+      // IndexedDB hydration already populates yMarkdown directly via Yjs CRDT; never clobber an
+      // active/hydrated Doc editor unless yMarkdown is still empty or MD Source is authoritative.
+      if (
+        session.isIndexeddbOrigin(tr.origin) &&
+        xmlFragment.length > 0 &&
+        !session.isMarkdownSourceDirty()
+      ) {
+        return;
+      }
       const md = session.getCode();
       if (
         tr.origin !== session.undoManager &&
@@ -1132,9 +1192,13 @@ export function MarkdownEditor({
     };
   }, [session]);
 
-  const showBlockAttribution = distinctDocAuthors > 1 || peerCount > 1;
+  const showBlockAttribution = resolveAuthorBarsVisible(
+    authorBarsPref,
+    distinctDocAuthors,
+    peerCount,
+  );
 
-  // Sync collapsible heading sections + multi-author block stripes into ProseMirror Decorations
+  // Sync collapsible heading sections + attributed block markers into ProseMirror Decorations
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     try {
@@ -1142,7 +1206,6 @@ export function MarkdownEditor({
         collapsedSlugs: collapsedHeadingSlugs,
         blockAttributions,
         showAttribution: showBlockAttribution,
-        locale,
         highlightSlug: highlightHeadingSlug,
       });
       tr.setMeta('addToHistory', false);
@@ -1155,8 +1218,117 @@ export function MarkdownEditor({
     collapsedHeadingSlugs,
     editor,
     highlightHeadingSlug,
+    showBlockAttribution,
+  ]);
+
+  // Measure attributed top-level blocks and place author color bars in the outer left gutter
+  // (completely outside .markdown-prose so list bullets, blockquotes, borders, and code blocks never overlap)
+  useEffect(() => {
+    if (!showBlockAttribution || blockAttributions.size === 0 || !editor || editor.isDestroyed) {
+      setAuthorBars((prev) => (prev.length === 0 ? prev : []));
+      setHoveredAuthorBar(null);
+      return;
+    }
+
+    let rafId: number | null = null;
+    const measureBars = () => {
+      rafId = null;
+      const article = articleWrapRef.current;
+      if (!article) return;
+      const proseEl = article.querySelector('.ProseMirror') as HTMLElement | null;
+      if (!proseEl) return;
+      const wrapRect = article.getBoundingClientRect();
+      const proseRect = proseEl.getBoundingClientRect();
+      const barLeft = Math.max(0, Math.round((proseRect.left - wrapRect.left - 9) * 10) / 10);
+
+      const taggedEls = proseEl.querySelectorAll(':scope > [data-md-block-idx]');
+      const next: Array<{
+        blockIndex: number;
+        top: number;
+        height: number;
+        left: number;
+        primaryColor: string;
+        secondaryColor?: string;
+        tooltip: string;
+        attribution: LineAuthorAttribution;
+      }> = [];
+
+      for (let i = 0; i < taggedEls.length; i += 1) {
+        const el = taggedEls[i] as HTMLElement;
+        if (el.classList.contains('md-section-hidden')) continue;
+        const idx = Number(el.getAttribute('data-md-block-idx'));
+        if (!Number.isFinite(idx)) continue;
+        const attr = blockAttributions.get(idx);
+        if (!attr) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height <= 0) continue;
+        const bottomInset = el.tagName === 'H2' ? 7 : 4;
+        next.push({
+          blockIndex: idx,
+          top: Math.max(0, Math.round((rect.top - wrapRect.top + 2) * 10) / 10),
+          height: Math.max(14, Math.round((rect.height - bottomInset) * 10) / 10),
+          left: barLeft,
+          primaryColor: attr.primary.color,
+          secondaryColor: attr.secondary?.color,
+          tooltip: formatAuthorAttributionTooltip(attr, locale),
+          attribution: attr,
+        });
+      }
+
+      setAuthorBars((prev) => {
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (p, idx) =>
+              p.blockIndex === next[idx].blockIndex &&
+              p.top === next[idx].top &&
+              p.height === next[idx].height &&
+              p.left === next[idx].left &&
+              p.primaryColor === next[idx].primaryColor &&
+              p.secondaryColor === next[idx].secondaryColor &&
+              p.tooltip === next[idx].tooltip &&
+              p.attribution.authorCount === next[idx].attribution.authorCount &&
+              p.attribution.contributors.length === next[idx].attribution.contributors.length,
+          )
+        ) {
+          return prev;
+        }
+        return next;
+      });
+    };
+
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(measureBars);
+    };
+
+    schedule();
+    editor.on('update', schedule);
+    editor.on('transaction', schedule);
+    let ro: ResizeObserver | null = null;
+    const article = articleWrapRef.current;
+    const proseEl = article?.querySelector('.ProseMirror') as HTMLElement | null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(schedule);
+      if (article) ro.observe(article);
+      if (proseEl) ro.observe(proseEl);
+    }
+    article?.addEventListener('transitionend', schedule);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      editor.off('update', schedule);
+      editor.off('transaction', schedule);
+      article?.removeEventListener('transitionend', schedule);
+      ro?.disconnect();
+    };
+  }, [
+    blockAttributions,
+    collapsedHeadingSlugs,
+    editor,
+    lineWrap,
     locale,
     showBlockAttribution,
+    showDocLineNumbers,
   ]);
 
   const computeCurrentSections = useCallback(() => {
@@ -1190,12 +1362,14 @@ export function MarkdownEditor({
       setActiveHeadingIndex(item.headingIndex);
 
       const sections = computeCurrentSections();
+      let expandedCount = 0;
       if (typeof item.blockIndex === 'number') {
         const toExpand = findAncestorSectionsToExpand(
           sections,
           item.blockIndex,
           collapsedHeadingSlugs,
         );
+        expandedCount = toExpand.length;
         if (toExpand.length > 0) {
           setCollapsedHeadingSlugs((prev) => {
             const next = new Set(prev);
@@ -1205,27 +1379,53 @@ export function MarkdownEditor({
         }
       }
 
-      window.requestAnimationFrame(() => {
-        const article = articleWrapRef.current;
-        if (article) {
-          const targetEl = article.querySelector(
-            `[data-heading-slug="${CSS.escape(slug)}"]`,
-          ) as HTMLElement | null;
-          if (targetEl) {
-            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
-          }
-        }
-        flashHeadingHighlight(slug);
-      });
-
+      // Move cursor & focus WITHOUT letting ProseMirror/browser scroll fight our smooth scroll-to-top
       if (shouldFocus && editor && !editor.isDestroyed && !readOnly && typeof item.pos === 'number') {
         try {
-          const safePos = Math.min(item.pos + 1, editor.state.doc.content.size);
-          editor.chain().focus().setTextSelection(safePos).run();
+          const safePos = Math.max(1, Math.min(item.pos + 1, editor.state.doc.content.size));
+          const sel = TextSelection.near(editor.state.doc.resolve(safePos));
+          editor.view.dispatch(editor.state.tr.setSelection(sel));
+          try {
+            editor.view.dom.focus({ preventScroll: true });
+          } catch {
+            editor.view.focus();
+          }
         } catch {
           // ignore transient position mismatch during concurrent edits
         }
       }
+
+      const scrollToTarget = () => {
+        const article = articleWrapRef.current;
+        const container = scrollContainerRef.current;
+        if (article) {
+          const targetEl = article.querySelector(
+            `[data-heading-slug="${CSS.escape(slug)}"]`,
+          ) as HTMLElement | null;
+          if (targetEl && container) {
+            const containerRect = container.getBoundingClientRect();
+            const targetRect = targetEl.getBoundingClientRect();
+            const desiredTop = Math.max(
+              0,
+              Math.round(container.scrollTop + (targetRect.top - containerRect.top) - 20),
+            );
+            container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+          } else if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+        flashHeadingHighlight(slug);
+      };
+
+      // Wait an extra animation frame when expanding collapsed ancestor sections so ProseMirror
+      // removes `.md-section-hidden` before we measure `targetEl.getBoundingClientRect()`.
+      window.requestAnimationFrame(() => {
+        if (expandedCount > 0) {
+          window.requestAnimationFrame(scrollToTarget);
+        } else {
+          scrollToTarget();
+        }
+      });
     },
     [
       collapsedHeadingSlugs,
@@ -1236,6 +1436,41 @@ export function MarkdownEditor({
       readOnly,
     ],
   );
+
+  // Never let the cursor get trapped inside a collapsed (display:none) heading section
+  // (e.g. pressing `o` or `Enter` on a collapsed heading inserts a block inside that section).
+  useEffect(() => {
+    if (!editor || editor.isDestroyed || collapsedHeadingSlugs.size === 0) return;
+    const ensureCursorVisible = () => {
+      try {
+        const { head } = editor.state.selection;
+        const $head = editor.state.doc.resolve(head);
+        if ($head.depth < 1) return;
+        const topBlockIdx = $head.index(0);
+        const sections = computeCurrentSections();
+        const toExpand = findAncestorSectionsToExpand(
+          sections,
+          topBlockIdx,
+          collapsedHeadingSlugs,
+        );
+        if (toExpand.length > 0) {
+          setCollapsedHeadingSlugs((prev) => {
+            const next = new Set(prev);
+            for (const key of toExpand) next.delete(key);
+            return next;
+          });
+        }
+      } catch {
+        // ignore transient doc positions
+      }
+    };
+    editor.on('selectionUpdate', ensureCursorVisible);
+    editor.on('update', ensureCursorVisible);
+    return () => {
+      editor.off('selectionUpdate', ensureCursorVisible);
+      editor.off('update', ensureCursorVisible);
+    };
+  }, [collapsedHeadingSlugs, computeCurrentSections, editor]);
 
   const handleToggleCollapseHeading = useCallback((slug: string) => {
     setCollapsedHeadingSlugs((prev) => {
@@ -1873,6 +2108,28 @@ export function MarkdownEditor({
             </TooltipContent>
           </Tooltip>
 
+          {onToggleAuthorBars && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant={showBlockAttribution ? 'toggle' : 'ghost'}
+                  size="icon"
+                  aria-pressed={showBlockAttribution}
+                  onClick={() => onToggleAuthorBars(showBlockAttribution)}
+                  aria-label={
+                    showBlockAttribution ? t('author.toggleHide') : t('author.toggleShow')
+                  }
+                  className="h-[24px] w-[24px]"
+                >
+                  <AuthorBarsIcon className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {showBlockAttribution ? t('author.toggleHide') : t('author.toggleShow')}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {onToggleWrap && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -2002,9 +2259,93 @@ export function MarkdownEditor({
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
             className={`relative w-full max-w-[740px] pr-10 sm:pr-11 transition-[padding] duration-150 ${
-              showDocLineNumbers ? 'pl-14 sm:pl-16' : 'pl-9 sm:pl-11'
+              showDocLineNumbers ? 'pl-[68px] sm:pl-[74px]' : 'pl-10 sm:pl-12'
             }`}
           >
+            {/* Collaborative Multi-Author Left-Gutter Color Bars (rendered outside .markdown-prose so they never overlap bullets, borders, or text) */}
+            {showBlockAttribution && authorBars.length > 0 && (() => {
+              const hoveredBar =
+                hoveredAuthorBar !== null
+                  ? authorBars.find((b) => b.blockIndex === hoveredAuthorBar.blockIndex) ?? null
+                  : null;
+              const popoverTop = hoveredBar
+                ? Math.max(
+                    hoveredBar.top,
+                    Math.min(
+                      hoveredBar.top + Math.max(0, hoveredBar.height - 24),
+                      hoveredAuthorBar?.anchorY ?? hoveredBar.top,
+                    ),
+                  )
+                : 0;
+              const updateHoverFromPointer = (
+                blockIndex: number,
+                e: React.MouseEvent<HTMLDivElement>,
+              ) => {
+                const wrapRect = articleWrapRef.current?.getBoundingClientRect();
+                const anchorY = wrapRect
+                  ? Math.max(0, Math.round(e.clientY - wrapRect.top - 14))
+                  : null;
+                setHoveredAuthorBar({ blockIndex, anchorY });
+              };
+              return (
+                <>
+                  <div className="pointer-events-none absolute inset-0 z-10">
+                    {authorBars.map((bar) => (
+                      <div
+                        key={`author-bar-${bar.blockIndex}`}
+                        role="button"
+                        tabIndex={-1}
+                        aria-label={bar.tooltip}
+                        onMouseEnter={(e) => updateHoverFromPointer(bar.blockIndex, e)}
+                        onMouseMove={(e) => updateHoverFromPointer(bar.blockIndex, e)}
+                        onMouseLeave={() =>
+                          setHoveredAuthorBar((cur) =>
+                            cur?.blockIndex === bar.blockIndex ? null : cur,
+                          )
+                        }
+                        onFocus={() =>
+                          setHoveredAuthorBar({ blockIndex: bar.blockIndex, anchorY: bar.top })
+                        }
+                        onBlur={() =>
+                          setHoveredAuthorBar((cur) =>
+                            cur?.blockIndex === bar.blockIndex ? null : cur,
+                          )
+                        }
+                        style={{
+                          top: `${bar.top}px`,
+                          left: `${Math.max(0, bar.left - 4)}px`,
+                          height: `${bar.height}px`,
+                        }}
+                        className="md-author-bar-hit pointer-events-auto absolute flex w-[11px] cursor-default justify-center"
+                      >
+                        <span
+                          className={
+                            bar.secondaryColor
+                              ? 'md-author-bar md-author-bar-multi'
+                              : 'md-author-bar'
+                          }
+                          style={
+                            {
+                              '--author-primary': bar.primaryColor,
+                              ...(bar.secondaryColor
+                                ? { '--author-secondary': bar.secondaryColor }
+                                : {}),
+                            } as React.CSSProperties
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                  {hoveredBar && (
+                    <AuthorAttributionPopover
+                      attribution={hoveredBar.attribution}
+                      top={popoverTop}
+                      left={hoveredBar.left + 10}
+                    />
+                  )}
+                </>
+              );
+            })()}
             {/* Collapsible Heading Section Chevrons & Hover Anchor Link Buttons (placed left of `+` so `+` never disappears) */}
             {!drawEnabled &&
               headingControls.map((hc) => {

@@ -69,6 +69,10 @@ import {
   Upload,
   WrapText,
 } from 'lucide-react';
+import {
+  AuthorAttributionPopover,
+  AuthorBarsIcon,
+} from '@/components/AuthorAttributionPopover';
 import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -79,6 +83,8 @@ import { useI18n } from '@/hooks/useI18n';
 import {
   computeYTextLineAttributions,
   formatAuthorAttributionTooltip,
+  resolveAuthorBarsVisible,
+  type AuthorBarsPref,
   type LineAuthorAttribution,
 } from '@/lib/authorAttribution';
 import { LANGUAGE_META, sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
@@ -109,12 +115,14 @@ interface CodeEditorProps {
   userColor: string;
   readOnly?: boolean;
   peerCount?: number;
+  authorBarsPref?: AuthorBarsPref;
   displayFilename?: string | null;
   onUploadFile?: () => void;
   onRun: () => void;
   onClear: () => void;
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
+  onToggleAuthorBars?: (currentlyVisible: boolean) => void;
   onSwitchToMarkdownDoc?: () => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
@@ -496,12 +504,19 @@ const authorGutterField = StateField.define<AuthorGutterState>({
 });
 
 class AuthorBarMarker extends GutterMarker {
+  readonly lineNo: number;
   readonly primaryColor: string;
   readonly secondaryColor: string | null;
   readonly tooltip: string;
 
-  constructor(primaryColor: string, secondaryColor: string | null, tooltip: string) {
+  constructor(
+    lineNo: number,
+    primaryColor: string,
+    secondaryColor: string | null,
+    tooltip: string,
+  ) {
     super();
+    this.lineNo = lineNo;
     this.primaryColor = primaryColor;
     this.secondaryColor = secondaryColor;
     this.tooltip = tooltip;
@@ -510,6 +525,7 @@ class AuthorBarMarker extends GutterMarker {
   eq(other: GutterMarker): boolean {
     return (
       other instanceof AuthorBarMarker &&
+      other.lineNo === this.lineNo &&
       other.primaryColor === this.primaryColor &&
       other.secondaryColor === this.secondaryColor &&
       other.tooltip === this.tooltip
@@ -523,7 +539,7 @@ class AuthorBarMarker extends GutterMarker {
     if (this.secondaryColor) {
       el.style.setProperty('--author-secondary', this.secondaryColor);
     }
-    el.title = this.tooltip;
+    el.dataset.authorLine = String(this.lineNo);
     el.setAttribute('aria-label', this.tooltip);
     return el;
   }
@@ -541,6 +557,7 @@ function createAuthorAttributionGutter(): Extension {
         const attr = st.lines.get(lineNo);
         if (!attr) return null;
         return new AuthorBarMarker(
+          lineNo,
           attr.primary.color,
           attr.secondary?.color ?? null,
           formatAuthorAttributionTooltip(attr, st.locale),
@@ -564,12 +581,14 @@ export function CodeEditor({
   userColor,
   readOnly = false,
   peerCount = 1,
+  authorBarsPref = 'auto',
   displayFilename,
   onUploadFile,
   onRun,
   onClear,
   onCopyCode,
   onToggleWrap,
+  onToggleAuthorBars,
   onSwitchToMarkdownDoc,
   onVimModeChange,
   onCursorChange,
@@ -590,7 +609,16 @@ export function CodeEditor({
   const [whiteboardMode, setWhiteboardMode] = useState(false);
   const [scrollOffset, setScrollOffset] = useState({ left: 0, top: 0 });
   const [contentMetrics, setContentMetrics] = useState<DrawingContentMetrics>(DEFAULT_CONTENT_METRICS);
+  const [distinctCodeAuthors, setDistinctCodeAuthors] = useState(0);
+  const latestAuthorLinesRef = useRef<Map<number, LineAuthorAttribution>>(new Map());
+  const [hoveredAuthorLine, setHoveredAuthorLine] = useState<{
+    lineNo: number;
+    top: number;
+    left: number;
+    attribution: LineAuthorAttribution;
+  } | null>(null);
   const drawingToolState = useDrawingToolState(userColor, drawMode && !readOnly);
+  const showAuthorGutter = resolveAuthorBarsVisible(authorBarsPref, distinctCodeAuthors, peerCount);
 
   const measureContentMetrics = () => {
     const wrapper = editorBodyRef.current;
@@ -948,7 +976,7 @@ export function CodeEditor({
     return () => window.cancelAnimationFrame(rafId);
   }, [settings.lineNumbers, settings.relativeLineNumbers]);
 
-  // Live-sync multi-author per-line color bars in CodeMirror gutter (shown when >1 author or >1 peer)
+  // Live-sync multi-author per-line color bars in CodeMirror gutter
   useEffect(() => {
     let rafId: number | null = null;
     const syncAuthorGutter = () => {
@@ -959,7 +987,12 @@ export function CodeEditor({
         (cid) => session.resolveAuthorByClientId(cid),
         (cid, clock) => session.getItemEditOrder(cid, clock),
       );
-      const visible = distinctAuthors > 1 || peerCount > 1;
+      latestAuthorLinesRef.current = lines;
+      setDistinctCodeAuthors(distinctAuthors);
+      const visible = resolveAuthorBarsVisible(authorBarsPref, distinctAuthors, peerCount);
+      if (!visible) {
+        setHoveredAuthorLine(null);
+      }
       view.dispatch({
         effects: setAuthorGutterEffect.of({ lines, visible, locale }),
       });
@@ -981,7 +1014,44 @@ export function CodeEditor({
       session.yAuthors.unobserve(schedule);
       session.awareness.off('change', schedule);
     };
-  }, [locale, peerCount, session]);
+  }, [authorBarsPref, locale, peerCount, session]);
+
+  // Show rich multi-author popover when hovering a CodeMirror gutter color bar
+  useEffect(() => {
+    const body = editorBodyRef.current;
+    if (!body || !showAuthorGutter) {
+      setHoveredAuthorLine(null);
+      return;
+    }
+    const handlePointerOver = (e: PointerEvent) => {
+      const target = (e.target as HTMLElement | null)?.closest<HTMLElement>('.cm-author-bar[data-author-line]');
+      if (!target) {
+        setHoveredAuthorLine(null);
+        return;
+      }
+      const lineNo = Number(target.dataset.authorLine);
+      if (!Number.isFinite(lineNo)) return;
+      const attr = latestAuthorLinesRef.current.get(lineNo);
+      if (!attr) return;
+      const bodyRect = body.getBoundingClientRect();
+      const barRect = target.getBoundingClientRect();
+      setHoveredAuthorLine({
+        lineNo,
+        top: Math.max(4, Math.min(bodyRect.height - 76, Math.round(barRect.top - bodyRect.top))),
+        left: Math.round(barRect.right - bodyRect.left + 8),
+        attribution: attr,
+      });
+    };
+    const handlePointerLeave = () => {
+      setHoveredAuthorLine(null);
+    };
+    body.addEventListener('pointerover', handlePointerOver);
+    body.addEventListener('pointerleave', handlePointerLeave);
+    return () => {
+      body.removeEventListener('pointerover', handlePointerOver);
+      body.removeEventListener('pointerleave', handlePointerLeave);
+    };
+  }, [showAuthorGutter]);
 
   useEffect(() => {
     const view = viewRef.current;
@@ -1239,6 +1309,26 @@ export function CodeEditor({
             </Tooltip>
           )}
 
+          {onToggleAuthorBars && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant={showAuthorGutter ? 'toggle' : 'ghost'}
+                  size="icon"
+                  aria-pressed={showAuthorGutter}
+                  onClick={() => onToggleAuthorBars(showAuthorGutter)}
+                  aria-label={showAuthorGutter ? t('author.toggleHide') : t('author.toggleShow')}
+                  className="h-[26px] w-[26px]"
+                >
+                  <AuthorBarsIcon className="h-3.5 w-3.5" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>
+                {showAuthorGutter ? t('author.toggleHide') : t('author.toggleShow')}
+              </TooltipContent>
+            </Tooltip>
+          )}
+
           {onToggleWrap && (
             <Tooltip>
               <TooltipTrigger asChild>
@@ -1332,6 +1422,13 @@ export function CodeEditor({
           ref={containerRef}
           aria-label="Collaborative code editor"
         />
+        {hoveredAuthorLine && showAuthorGutter && (
+          <AuthorAttributionPopover
+            attribution={hoveredAuthorLine.attribution}
+            top={hoveredAuthorLine.top}
+            left={hoveredAuthorLine.left}
+          />
+        )}
         <DrawingOverlay
           session={session}
           strokes={drawings}

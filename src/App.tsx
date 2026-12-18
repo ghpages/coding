@@ -28,6 +28,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { useRoomSession } from '@/hooks/useRoomSession';
 import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRuntimeExecution';
 import { useSplitPane } from '@/hooks/useSplitPane';
+import type { AuthorBarsPref } from '@/lib/authorAttribution';
 import { randomId } from '@/lib/crypto';
 import {
   LANGUAGE_META,
@@ -56,6 +57,18 @@ export function App() {
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
+  const [authorBarsPref, setAuthorBarsPref] = useState<AuthorBarsPref>(() => {
+    try {
+      const saved =
+        typeof localStorage !== 'undefined'
+          ? localStorage.getItem('coding-pages:author-bars')
+          : null;
+      if (saved === 'on' || saved === 'off') return saved;
+    } catch {
+      // ignore storage errors
+    }
+    return 'auto';
+  });
   const [gistModalOpen, setGistModalOpen] = useState(false);
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const [pendingMcpConfirm, setPendingMcpConfirm] = useState<{
@@ -96,6 +109,20 @@ export function App() {
       return { ...prev, lineWrap: next };
     });
   }, [showStatus, t]);
+
+  const handleToggleAuthorBars = useCallback(
+    (currentlyVisible: boolean) => {
+      const next: AuthorBarsPref = currentlyVisible ? 'off' : 'on';
+      setAuthorBarsPref(next);
+      try {
+        localStorage.setItem('coding-pages:author-bars', next);
+      } catch {
+        // ignore storage errors
+      }
+      showStatus(next === 'on' ? t('author.toggleShow') : t('author.toggleHide'));
+    },
+    [showStatus, t],
+  );
 
   // Global Alt+Z shortcut (VS Code standard) to toggle soft wrap anywhere
   useEffect(() => {
@@ -728,9 +755,11 @@ export function App() {
                         hidden={markdownRawSource}
                         vimEnabled={settings.vimEnabled}
                         lineWrap={settings.lineWrap}
+                        authorBarsPref={authorBarsPref}
                         displayFilename={room.uploadedFilename}
                         onCopyCode={room.handleCopyCode}
                         onToggleWrap={handleToggleWrap}
+                        onToggleAuthorBars={handleToggleAuthorBars}
                         onUploadFile={handleTriggerUpload}
                         onSwitchToSource={() => setMarkdownRawSource(true)}
                         onVimModeChange={setVimMode}
@@ -764,11 +793,13 @@ export function App() {
                     userColor={localUser.color}
                     readOnly={room.role === 'viewer'}
                     peerCount={Math.max(1, room.peers.length)}
+                    authorBarsPref={authorBarsPref}
                     displayFilename={room.uploadedFilename}
                     onRun={handleRun}
                     onClear={runtime.handleClear}
                     onCopyCode={room.handleCopyCode}
                     onToggleWrap={handleToggleWrap}
+                    onToggleAuthorBars={handleToggleAuthorBars}
                     onUploadFile={handleTriggerUpload}
                     onSwitchToMarkdownDoc={
                       room.language === 'markdown'

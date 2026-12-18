@@ -12,6 +12,11 @@ export interface VimRegister {
 export interface TextBlockInfo {
   index: number;
   nodePos: number;
+  /** Start/end of the owning ProseMirror textblock node's inner content (equals start/end for single-line blocks) */
+  nodeStart: number;
+  nodeEnd: number;
+  /** True when this visual line belongs to a `codeBlock` node (which uses `\n` newlines internally) */
+  isCodeBlock: boolean;
   start: number;
   end: number;
   text: string;
@@ -75,31 +80,62 @@ export function collectTextBlocks(doc: ProseMirrorNode): TextBlockInfo[] {
   const blocks: TextBlockInfo[] = [];
   doc.descendants((node, pos) => {
     if (!node.isTextblock) return true;
-    const start = pos + 1;
-    const end = start + node.content.size;
-    let text = '';
-    const offsetToPos: number[] = [];
+    const nodeStart = pos + 1;
+    const nodeEnd = nodeStart + node.content.size;
+    const isCodeBlock = node.type.name === 'codeBlock';
+    let fullText = '';
+    const fullOffsetToPos: number[] = [];
 
     node.forEach((child, childOffset) => {
       if (child.isText && child.text) {
         for (let i = 0; i < child.text.length; i += 1) {
-          offsetToPos.push(start + childOffset + i);
+          fullOffsetToPos.push(nodeStart + childOffset + i);
         }
-        text += child.text;
+        fullText += child.text;
       } else {
-        offsetToPos.push(start + childOffset);
-        text += ' ';
+        fullOffsetToPos.push(nodeStart + childOffset);
+        fullText += ' ';
       }
     });
-    offsetToPos.push(end);
+    fullOffsetToPos.push(nodeEnd);
+
+    // Split multi-line code blocks on `\n` so every Vim motion/operator (`j`/`k`/`dd`/`o`/`O`/`$`/`0`/`p`/`J`)
+    // works line-by-line inside fenced code blocks just like a native code editor.
+    if (isCodeBlock && fullText.includes('\n')) {
+      let lineStartIdx = 0;
+      for (let i = 0; i <= fullText.length; i += 1) {
+        if (i === fullText.length || fullText.charCodeAt(i) === 10 /* '\n' */) {
+          const lineText = fullText.slice(lineStartIdx, i);
+          const lineOffsets = fullOffsetToPos.slice(lineStartIdx, i + 1);
+          const lineStartPos = lineOffsets[0];
+          const lineEndPos = lineOffsets[lineOffsets.length - 1];
+          blocks.push({
+            index: blocks.length,
+            nodePos: pos,
+            nodeStart,
+            nodeEnd,
+            isCodeBlock: true,
+            start: lineStartPos,
+            end: lineEndPos,
+            text: lineText,
+            offsetToPos: lineOffsets,
+          });
+          lineStartIdx = i + 1;
+        }
+      }
+      return false;
+    }
 
     blocks.push({
       index: blocks.length,
       nodePos: pos,
-      start,
-      end,
-      text,
-      offsetToPos,
+      nodeStart,
+      nodeEnd,
+      isCodeBlock,
+      start: nodeStart,
+      end: nodeEnd,
+      text: fullText,
+      offsetToPos: fullOffsetToPos,
     });
     return false;
   });
@@ -325,14 +361,14 @@ function getTargetBlockBounds(
   doc: ProseMirrorNode,
   block: TextBlockInfo,
 ): { from: number; to: number } {
-  const $pos = doc.resolve(block.start);
+  const $pos = doc.resolve(block.nodeStart);
   for (let d = $pos.depth; d >= 1; d -= 1) {
     const n = $pos.node(d);
     if (n.type.name === 'listItem' || n.type.name === 'taskItem') {
       return { from: $pos.before(d), to: $pos.after(d) };
     }
   }
-  return { from: block.nodePos, to: block.end + 1 };
+  return { from: block.nodePos, to: block.nodeEnd + 1 };
 }
 
 function deleteBlockRange(
@@ -350,25 +386,55 @@ function deleteBlockRange(
     .join('\n');
 
   const tr = state.tr;
+  const first = blocks[clampedStart];
+  const last = blocks[clampedEnd];
+
   if (enterInsert) {
-    const first = blocks[clampedStart];
-    const last = blocks[clampedEnd];
     tr.delete(first.start, last.end);
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(first.start, tr.doc.content.size))));
     return { tr, yanked };
+  }
+
+  // Deleting a subset of lines inside the same codeBlock: delete line(s) + adjacent `\n`
+  // so the codeBlock stays intact instead of removing the whole fenced block.
+  if (first.isCodeBlock && last.isCodeBlock && first.nodePos === last.nodePos) {
+    const coversWholeCodeBlock = first.start === first.nodeStart && last.end === last.nodeEnd;
+    if (!coversWholeCodeBlock) {
+      if (last.end < last.nodeEnd) {
+        // Remove selected line(s) plus trailing `\n`
+        tr.delete(first.start, last.end + 1);
+        const nextPos = Math.min(first.start, tr.doc.content.size);
+        tr.setSelection(TextSelection.near(tr.doc.resolve(nextPos)));
+      } else {
+        // Removing trailing line(s) of codeBlock: remove preceding `\n` + line(s)
+        const delFrom = Math.max(first.nodeStart, first.start - 1);
+        tr.delete(delFrom, last.end);
+        const prevLine = clampedStart > 0 ? blocks[clampedStart - 1] : null;
+        const nextPos = prevLine && prevLine.nodePos === first.nodePos ? prevLine.start : delFrom;
+        tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(nextPos, tr.doc.content.size))));
+      }
+      return { tr, yanked };
+    }
   }
 
   // Delete entire blocks if at least one block remains; otherwise clear text inside remaining block
   if (clampedStart === 0 && clampedEnd === blocks.length - 1) {
-    const first = blocks[0];
-    const last = blocks[blocks.length - 1];
     tr.delete(first.start, last.end);
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(first.start, tr.doc.content.size))));
     return { tr, yanked };
   }
 
-  const firstBounds = getTargetBlockBounds(state.doc, blocks[clampedStart]);
-  const lastBounds = getTargetBlockBounds(state.doc, blocks[clampedEnd]);
+  // If selection starts or ends mid-codeBlock across block boundaries, fall back to text deletion
+  const partialCodeStart = first.isCodeBlock && first.start > first.nodeStart;
+  const partialCodeEnd = last.isCodeBlock && last.end < last.nodeEnd;
+  if (partialCodeStart || partialCodeEnd) {
+    tr.delete(first.start, last.end);
+    tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(first.start, tr.doc.content.size))));
+    return { tr, yanked };
+  }
+
+  const firstBounds = getTargetBlockBounds(state.doc, first);
+  const lastBounds = getTargetBlockBounds(state.doc, last);
   const delFrom = firstBounds.from;
   const delTo = lastBounds.to;
 
@@ -377,8 +443,6 @@ function deleteBlockRange(
     const nextPos = Math.max(1, Math.min(delFrom + 1, tr.doc.content.size));
     tr.setSelection(TextSelection.near(tr.doc.resolve(nextPos)));
   } catch {
-    const first = blocks[clampedStart];
-    const last = blocks[clampedEnd];
     tr.delete(first.start, last.end);
     tr.setSelection(TextSelection.near(tr.doc.resolve(Math.min(first.start, tr.doc.content.size))));
   }
@@ -391,6 +455,16 @@ function openNewLine(
   above: boolean,
 ): Transaction {
   const tr = state.tr;
+
+  // Inside a codeBlock, `o` / `O` opens a new line inside the code block (`\n`) rather than breaking out
+  if (block.isCodeBlock) {
+    const insertPos = above ? block.start : block.end;
+    tr.insertText('\n', insertPos);
+    const cursorPos = above ? insertPos : insertPos + 1;
+    tr.setSelection(TextSelection.create(tr.doc, Math.min(cursorPos, tr.doc.content.size)));
+    return tr;
+  }
+
   const paragraphType = state.schema.nodes.paragraph;
   if (!paragraphType) return tr;
 
@@ -424,6 +498,19 @@ function putRegister(
   if (!register.text) return null;
   const tr = state.tr;
   const paragraphType = state.schema.nodes.paragraph;
+
+  if (register.linewise && current.block.isCodeBlock) {
+    if (before) {
+      const insertPos = current.block.start;
+      tr.insertText(`${register.text}\n`, insertPos);
+      tr.setSelection(TextSelection.create(tr.doc, Math.min(insertPos, tr.doc.content.size)));
+    } else {
+      const insertPos = current.block.end;
+      tr.insertText(`\n${register.text}`, insertPos);
+      tr.setSelection(TextSelection.create(tr.doc, Math.min(insertPos + 1, tr.doc.content.size)));
+    }
+    return tr;
+  }
 
   if (register.linewise && paragraphType) {
     const lines = register.text.split('\n');
@@ -689,6 +776,20 @@ export function handleMarkdownVimKeyDown(
     const dir = vim.pendingOperator;
     resetPending(vim);
     if (!cb.readOnly && key === dir) {
+      if (current.block.isCodeBlock) {
+        if (dir === '>') {
+          const tr = state.tr.insertText('  ', current.block.start);
+          tr.setSelection(TextSelection.create(tr.doc, current.block.start + 2));
+          return { handled: true, tr };
+        }
+        const match = /^(?:\t| {1,2})/.exec(current.block.text);
+        if (match) {
+          const tr = state.tr.delete(current.block.start, current.block.start + match[0].length);
+          tr.setSelection(TextSelection.create(tr.doc, current.block.start));
+          return { handled: true, tr };
+        }
+        return { handled: true };
+      }
       if (dir === '>') cb.onIndentList?.();
       else cb.onOutdentList?.();
     }
@@ -1021,7 +1122,22 @@ export function handleMarkdownVimKeyDown(
       const sep = current.block.text.length > 0 && nextBlock.text.length > 0 ? ' ' : '';
       const tr = state.tr;
       const joinPos = current.block.end;
-      tr.delete(nextBlock.nodePos, nextBlock.end + 1);
+      if (
+        current.block.isCodeBlock &&
+        nextBlock.isCodeBlock &&
+        current.block.nodePos === nextBlock.nodePos
+      ) {
+        const leadingSpaces = nextBlock.text.length - nextBlock.text.trimStart().length;
+        tr.insertText(sep, joinPos, nextBlock.start + leadingSpaces);
+        tr.setSelection(TextSelection.create(tr.doc, Math.min(joinPos, tr.doc.content.size)));
+        return { handled: true, tr };
+      }
+      if (nextBlock.isCodeBlock && nextBlock.end < nextBlock.nodeEnd) {
+        // Joining a paragraph with the first line of a multi-line codeBlock
+        tr.delete(nextBlock.start, nextBlock.end + 1);
+      } else {
+        tr.delete(nextBlock.nodePos, nextBlock.nodeEnd + 1);
+      }
       if (nextBlock.text.length > 0 || sep) {
         tr.insertText(`${sep}${nextBlock.text.trimStart()}`, joinPos);
       }

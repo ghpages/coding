@@ -1,11 +1,7 @@
 import { Extension } from '@tiptap/core';
 import { Plugin, PluginKey } from '@tiptap/pm/state';
 import { Decoration, DecorationSet } from '@tiptap/pm/view';
-import {
-  formatAuthorAttributionTooltip,
-  type LineAuthorAttribution,
-} from '@/lib/authorAttribution';
-import type { AppLocale } from '@/lib/i18n';
+import type { LineAuthorAttribution } from '@/lib/authorAttribution';
 import {
   allocateUniqueHeadingSlug,
   cleanHeadingText,
@@ -17,7 +13,6 @@ export interface HeadingDecorationsState {
   collapsedSlugs: ReadonlySet<string>;
   blockAttributions: ReadonlyMap<number, LineAuthorAttribution>;
   showAttribution: boolean;
-  locale: AppLocale;
   highlightSlug: string | null;
 }
 
@@ -29,7 +24,6 @@ const DEFAULT_PLUGIN_STATE: HeadingDecorationsState = {
   collapsedSlugs: new Set(),
   blockAttributions: new Map(),
   showAttribution: false,
-  locale: 'en',
   highlightSlug: null,
 };
 
@@ -38,7 +32,8 @@ const DEFAULT_PLUGIN_STATE: HeadingDecorationsState = {
  * 1. Collapsible heading sections (hiding child top-level blocks with `.md-section-hidden`
  *    and marking collapsed headings with `.md-heading-collapsed` + `data-collapsed-count`).
  * 2. Subtle jump-to-heading highlight pulse (`.md-heading-jump-highlight`).
- * 3. Collaborative per-block author color attribution bars (`.md-author-line` / `.md-author-line-multi`).
+ * 3. Tagging attributed top-level blocks with `data-md-block-idx` so the outer left-gutter
+ *    overlay can render non-overlapping author color bars without altering prose layout.
  */
 export const HeadingSectionExtension = Extension.create({
   name: 'headingSectionDecorations',
@@ -64,7 +59,6 @@ export const HeadingSectionExtension = Extension.create({
               collapsedSlugs,
               blockAttributions,
               showAttribution,
-              locale,
               highlightSlug,
             } = pluginState;
 
@@ -144,13 +138,8 @@ export const HeadingSectionExtension = Extension.create({
               }
 
               if (showAttribution && !hiddenBlocks.has(blk.index)) {
-                const attr = blockAttributions.get(blk.index);
-                if (attr) {
-                  classes.push(attr.secondary ? 'md-author-line md-author-line-multi' : 'md-author-line');
-                  attrs.style = attr.secondary
-                    ? `--author-primary: ${attr.primary.color}; --author-secondary: ${attr.secondary.color};`
-                    : `--author-primary: ${attr.primary.color};`;
-                  attrs.title = formatAuthorAttributionTooltip(attr, locale);
+                if (blockAttributions.has(blk.index)) {
+                  attrs['data-md-block-idx'] = String(blk.index);
                 }
               }
 

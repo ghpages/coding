@@ -145,6 +145,7 @@ export interface MarkdownVimExtensionOptions {
 
 export const MarkdownVimExtension = Extension.create<MarkdownVimExtensionOptions>({
   name: 'markdownVim',
+  priority: 1000,
 
   addOptions() {
     return {
@@ -162,6 +163,17 @@ export const MarkdownVimExtension = Extension.create<MarkdownVimExtensionOptions
         props: {
           handleKeyDown(view, event) {
             if (!controller.state.enabled) return false;
+            const target = event.target as HTMLElement | null;
+            if (
+              target &&
+              (target.tagName === 'INPUT' ||
+                target.tagName === 'TEXTAREA' ||
+                target.tagName === 'SELECT' ||
+                target.tagName === 'BUTTON' ||
+                target.closest('[contenteditable="false"]'))
+            ) {
+              return false;
+            }
             const prevMode = controller.state.mode;
             const result = handleMarkdownVimKeyDown(
               view.state,

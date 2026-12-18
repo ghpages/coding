@@ -17,6 +17,7 @@ const testSchema = new Schema({
     doc: { content: 'block+' },
     paragraph: { group: 'block', content: 'inline*' },
     heading: { group: 'block', content: 'inline*', attrs: { level: { default: 1 } } },
+    codeBlock: { group: 'block', content: 'text*', code: true, marks: '' },
     text: { group: 'inline' },
   },
 });
@@ -222,5 +223,69 @@ describe('markdownVim ProseMirror keymap engine', () => {
 
     expect(executeExCommandLine('set novim', handlers)).toBe(true);
     expect(settings.vimEnabled).toBe(false);
+  });
+
+  it('supports full line-by-line Vim navigation and editing inside multi-line codeBlock nodes', () => {
+    const doc = testSchema.nodes.doc.create(null, [
+      testSchema.nodes.paragraph.create(null, testSchema.text('intro')),
+      testSchema.nodes.codeBlock.create(
+        null,
+        testSchema.text('const a = 1;\nconst b = 2;\nreturn a + b;'),
+      ),
+      testSchema.nodes.paragraph.create(null, testSchema.text('outro')),
+    ]);
+    let state = EditorState.create({ doc, schema: testSchema });
+    const initialBlocks = collectTextBlocks(state.doc);
+    // 1 intro + 3 code lines + 1 outro = 5 visual lines
+    expect(initialBlocks.map((b) => b.text)).toEqual([
+      'intro',
+      'const a = 1;',
+      'const b = 2;',
+      'return a + b;',
+      'outro',
+    ]);
+
+    // Place cursor on line 2 (`const a = 1;`)
+    state = state.apply(
+      state.tr.setSelection(TextSelection.create(state.doc, initialBlocks[1].start)),
+    );
+
+    // Move down to `const b = 2;`, open new line below (`o`) inside code block
+    const opened = pressKeys(state, ['j', 'o']);
+    expect(opened.vim.mode).toBe('INSERT');
+    expect(opened.state.doc.childCount).toBe(3); // still 1 codeBlock, did NOT break out to paragraph
+    expect(opened.lines).toEqual([
+      'intro',
+      'const a = 1;',
+      'const b = 2;',
+      '',
+      'return a + b;',
+      'outro',
+    ]);
+
+    // Delete single line (`dd`) inside codeBlock -> removes only that code line, keeps codeBlock intact
+    const deleted = pressKeys(state, ['j', 'd', 'd']);
+    expect(deleted.state.doc.childCount).toBe(3);
+    expect(deleted.lines).toEqual(['intro', 'const a = 1;', 'return a + b;', 'outro']);
+
+    // Yank + put (`yyp`) duplicates a line inside the codeBlock
+    const duped = pressKeys(state, ['y', 'y', 'p']);
+    expect(duped.state.doc.childCount).toBe(3);
+    expect(duped.lines).toEqual([
+      'intro',
+      'const a = 1;',
+      'const a = 1;',
+      'const b = 2;',
+      'return a + b;',
+      'outro',
+    ]);
+
+    // Indent (`>>`), outdent (`<<`), and join (`J`) inside codeBlock
+    const indented = pressKeys(state, ['>', '>']);
+    expect(indented.lines[1]).toBe('  const a = 1;');
+
+    const joined = pressKeys(state, ['J']);
+    expect(joined.state.doc.childCount).toBe(3);
+    expect(joined.lines).toEqual(['intro', 'const a = 1; const b = 2;', 'return a + b;', 'outro']);
   });
 });

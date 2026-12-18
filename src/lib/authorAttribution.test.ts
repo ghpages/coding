@@ -4,6 +4,7 @@ import {
   computeYMarkdownBlockAttributions,
   computeYTextLineAttributions,
   formatAuthorAttributionTooltip,
+  resolveAuthorBarsVisible,
   type AuthorDirectoryEntry,
 } from './authorAttribution';
 
@@ -112,5 +113,49 @@ describe('multi-author per-line & per-block CRDT attribution', () => {
     expect(blocks.get(1)?.authorCount).toBe(1);
     expect(blocks.get(1)?.primary.name).toBe('Bob');
     expect(blocks.get(1)?.secondary).toBeNull();
+    expect(blocks.get(0)?.contributors.map((c) => c.name)).toEqual(['Alice', 'Bob']);
+    expect(blocks.get(1)?.contributors.map((c) => c.name)).toEqual(['Bob']);
+  });
+
+  it('lists all co-authors on a line and resolves visibility preference cleanly', () => {
+    const docA = new Y.Doc();
+    docA.clientID = 1;
+    const docB = new Y.Doc();
+    docB.clientID = 2;
+    const docC = new Y.Doc();
+    docC.clientID = 3;
+
+    docA.getText('codemirror').insert(0, 'function collaborativeEdit()');
+    Y.applyUpdate(docB, Y.encodeStateAsUpdate(docA));
+    docB.getText('codemirror').insert(docB.getText('codemirror').length, ' { return true; }');
+    Y.applyUpdate(docC, Y.encodeStateAsUpdate(docB));
+    docC.getText('codemirror').insert(docC.getText('codemirror').length, ' // ok');
+    Y.applyUpdate(docA, Y.encodeStateAsUpdate(docC));
+
+    const directory = new Map<number, AuthorDirectoryEntry>([
+      [1, { name: 'Alice', color: '#2f81f7', updatedAt: 1000 }],
+      [2, { name: 'Bob', color: '#3fb950', updatedAt: 2000 }],
+      [3, { name: 'Carol', color: '#d29922', updatedAt: 3000 }],
+    ]);
+
+    const { lines, distinctAuthors } = computeYTextLineAttributions(
+      docA.getText('codemirror'),
+      (cid) => directory.get(cid) ?? null,
+      (cid, clock) => cid * 1000 + clock,
+    );
+
+    expect(distinctAuthors).toBe(3);
+    const line1 = lines.get(1);
+    expect(line1?.authorCount).toBe(3);
+    expect(line1?.contributors.map((c) => c.name)).toEqual(['Alice', 'Bob', 'Carol']);
+    expect(line1?.primary.name).toBe('Alice');
+    expect(line1?.lastEditor.name).toBe('Carol');
+    expect(line1?.secondary?.name).toBe('Carol');
+
+    expect(resolveAuthorBarsVisible('auto', 1, 1)).toBe(false);
+    expect(resolveAuthorBarsVisible('auto', 2, 1)).toBe(true);
+    expect(resolveAuthorBarsVisible('auto', 1, 2)).toBe(true);
+    expect(resolveAuthorBarsVisible('on', 1, 1)).toBe(true);
+    expect(resolveAuthorBarsVisible('off', 3, 4)).toBe(false);
   });
 });

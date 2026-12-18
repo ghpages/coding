@@ -329,6 +329,7 @@ export function MarkdownOutlineSidebar({
                     <li key={item.id}>
                       <button
                         type="button"
+                        onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onSelectItem(item);
                         }}
@@ -414,6 +415,7 @@ export function MarkdownOutlineSidebar({
                 <li key={item.id}>
                   <button
                     type="button"
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={() => {
                       onSelectItem(item);
                       if (isCompact) onCollapse();

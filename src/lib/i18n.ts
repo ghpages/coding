@@ -290,6 +290,12 @@ const EN_MESSAGES = {
   // Collaborative Multi-Author Line/Block Attribution
   'author.singleTooltip': 'Author: {name}',
   'author.multiTooltip': 'Most: {primary} ({percent}%) · Last edit: {last}',
+  'author.toggleShow': 'Show author color markers',
+  'author.toggleHide': 'Hide author color markers',
+  'author.popoverTitleSingle': 'Author',
+  'author.popoverTitleMulti': 'Authors ({count})',
+  'author.badgeMost': 'Most',
+  'author.badgeLast': 'Last',
 
   // Collapsible Heading Sections & Anchor Links
   'heading.collapse': 'Collapse section',
@@ -530,6 +536,12 @@ const ZH_TW_MESSAGES: Record<TranslationKey, string> = {
   // Collaborative Multi-Author Line/Block Attribution
   'author.singleTooltip': '撰寫者：{name}',
   'author.multiTooltip': '最多：{primary}（{percent}%）· 最後編輯：{last}',
+  'author.toggleShow': '顯示作者顏色標記',
+  'author.toggleHide': '隱藏作者顏色標記',
+  'author.popoverTitleSingle': '撰寫者',
+  'author.popoverTitleMulti': '撰寫者（{count} 位）',
+  'author.badgeMost': '最多',
+  'author.badgeLast': '最後編輯',
 
   // Collapsible Heading Sections & Anchor Links
   'heading.collapse': '摺疊章節',
@@ -769,6 +781,12 @@ const JA_MESSAGES: Record<TranslationKey, string> = {
   // Collaborative Multi-Author Line/Block Attribution
   'author.singleTooltip': '編集者：{name}',
   'author.multiTooltip': '最多：{primary}（{percent}%）· 最終編集：{last}',
+  'author.toggleShow': '編集者カラーバーを表示',
+  'author.toggleHide': '編集者カラーバーを隠す',
+  'author.popoverTitleSingle': '編集者',
+  'author.popoverTitleMulti': '編集者（{count} 人）',
+  'author.badgeMost': '最多',
+  'author.badgeLast': '最終',
 
   // Collapsible Heading Sections & Anchor Links
   'heading.collapse': 'セクションを折りたたむ',

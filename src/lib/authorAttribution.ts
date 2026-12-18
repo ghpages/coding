@@ -16,13 +16,27 @@ export interface AuthorContribution {
   lastOrder: number;
 }
 
+export type AuthorBarsPref = 'auto' | 'on' | 'off';
+
+export function resolveAuthorBarsVisible(
+  pref: AuthorBarsPref,
+  distinctAuthors: number,
+  peerCount: number,
+): boolean {
+  if (pref === 'on') return true;
+  if (pref === 'off') return false;
+  return distinctAuthors > 1 || peerCount > 1;
+}
+
 export interface LineAuthorAttribution {
   /** Author who contributed the most characters to this line/block */
   primary: AuthorContribution;
   /** Author who made the most recent edit on this line/block */
   lastEditor: AuthorContribution;
-  /** Secondary bar color shown on the bottom 35% when multiple authors co-edited this line/block */
+  /** Secondary bar color shown on the bottom 32% when multiple authors co-edited this line/block */
   secondary: AuthorContribution | null;
+  /** All distinct authors who contributed to this line/block, ordered by contribution share desc */
+  contributors: AuthorContribution[];
   /** Total distinct authors who contributed to this line/block */
   authorCount: number;
 }
@@ -92,6 +106,7 @@ function finalizeBucket(bucket: MutableBucket): LineAuthorAttribution | null {
     primary,
     lastEditor,
     secondary,
+    contributors: byMost,
     authorCount: entries.length,
   };
 }

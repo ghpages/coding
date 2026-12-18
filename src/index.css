@@ -779,7 +779,7 @@
 .markdown-prose:focus .pm-vim-cursor,
 .markdown-prose:focus-within .pm-vim-cursor {
   background-color: var(--accent-emphasis);
-  color: var(--fg-on-emphasis);
+  color: var(--fg-on-emphasis) !important;
   border-radius: 2px;
 }
 
@@ -844,9 +844,9 @@
 [data-doc-line-numbers="on"] .markdown-prose > *::before {
   content: counter(md-doc-line);
   position: absolute;
-  left: -2.6rem;
+  left: -2.65rem;
   top: 0.2em;
-  width: 2rem;
+  width: 1.75rem;
   text-align: right;
   font-family: var(--font-mono);
   font-size: 11px;
@@ -915,20 +915,24 @@
   animation: md-heading-pulse 1.5s ease-out;
 }
 
-/* Multi-author collaborative per-block color stripe in Markdown Doc mode
-   (uses background-image so it never collides with ::before line numbers or ::after fold counts) */
-.markdown-prose > .md-author-line {
-  position: relative;
-  padding-left: 10px;
-  margin-left: -10px;
-  background-image: linear-gradient(var(--author-primary), var(--author-primary));
-  background-repeat: no-repeat;
-  background-position: 0 2px;
-  background-size: 3px calc(100% - 4px);
+/* Multi-author collaborative per-block color bar in Markdown Doc left gutter overlay
+   (rendered outside .markdown-prose so it never alters padding/margin or overlaps list bullets/borders) */
+.md-author-bar {
+  display: block;
+  width: 3px;
+  height: 100%;
+  border-radius: 2px;
+  background-color: var(--author-primary);
+  transition: transform 120ms ease, opacity 120ms ease;
 }
 
-.markdown-prose > .md-author-line.md-author-line-multi {
-  background-image: linear-gradient(
+.md-author-bar-hit:hover .md-author-bar,
+.md-author-bar-hit:focus-visible .md-author-bar {
+  transform: scaleX(1.45);
+}
+
+.md-author-bar.md-author-bar-multi {
+  background: linear-gradient(
     to bottom,
     var(--author-primary) 0%,
     var(--author-primary) 62%,
@@ -941,12 +945,12 @@
 
 /* Multi-author collaborative per-line color gutter in CodeMirror */
 .cm-author-gutter {
-  width: 6px;
-  min-width: 6px;
+  width: 8px;
+  min-width: 8px;
 }
 
 .cm-author-gutter .cm-gutterElement {
-  padding: 0 1px !important;
+  padding: 0 2px !important;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -959,6 +963,12 @@
   min-height: 14px;
   border-radius: 2px;
   background-color: var(--author-primary);
+  cursor: default;
+  transition: transform 120ms ease;
+}
+
+.cm-author-bar:hover {
+  transform: scaleX(1.45);
 }
 
 .cm-author-bar.cm-author-bar-multi {

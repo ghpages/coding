@@ -354,7 +354,7 @@ export class CollabSession {
   readonly yAuthors: Y.Map<AuthorDirectoryEntry>;
   readonly awareness: awarenessProtocol.Awareness;
   readonly undoManager: Y.UndoManager;
-  readonly indexeddbReady: Promise<void>;
+  indexeddbReady: Promise<void>;
 
   private localUserName: string;
   private localUserColor: string;
@@ -686,6 +686,10 @@ export class CollabSession {
     this.readOnly = readOnly;
   }
 
+  isIndexeddbOrigin(origin: unknown): boolean {
+    return Boolean(this.indexeddb && origin === this.indexeddb);
+  }
+
   /**
    * Best-effort wipe for any legacy MQTT RETAIN=1 `/state` topic left by older clients.
    * Document snapshots stay strictly in the browser (IndexedDB / URL snapshots); MQTT RETAIN
@@ -752,7 +756,7 @@ export class CollabSession {
 
     if (key) {
       if (nextKeyB64) {
-        void this.attachIndexeddb(nextKeyB64, rotated);
+        this.indexeddbReady = this.attachIndexeddb(nextKeyB64, rotated);
       }
       if (this.networkEnabled) {
         void this.ensureMqttRelay();

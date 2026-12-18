@@ -445,6 +445,7 @@ export function HeaderToolbar({
                     variant="toggle"
                     size="sm"
                     aria-pressed={settings.vimEnabled}
+                    onMouseDown={(e) => e.preventDefault()}
                     onClick={onToggleVim}
                     className="px-2"
                   >
