@@ -138,6 +138,10 @@ describe('snapshot encoding & URL helpers', () => {
       `https://ghpages.github.io/coding/demo-room?access=approval#h=${sampleHostFp}`,
     );
     expect(parseHostFingerprintFromHash(`#h=${sampleHostFp}`)).toBe(sampleHostFp);
+    expect(parseKeyFromHash(`#quick-tips&k=${sampleKey}&h=${sampleHostFp}`)).toBe(sampleKey);
+    expect(parseHostFingerprintFromHash(`#quick-tips&k=${sampleKey}&h=${sampleHostFp}`)).toBe(
+      sampleHostFp,
+    );
     expect(parseHostFingerprintFromHash('#h=bad')).toBeNull();
     expect(parseAccessModeFromSearch('?access=approval')).toBe('approval');
 

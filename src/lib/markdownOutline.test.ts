@@ -94,20 +94,29 @@ describe('markdownOutline', () => {
     expect(findAncestorSectionsToExpand(sections, 6, collapsed)).toEqual([]);
   });
 
-  it('preserves E2EE #k= and #h= hash parameters when building & parsing section anchor links', () => {
+  it('uses clean #<slug> heading anchors while preserving E2EE #k= and #h= hash parameters', () => {
+    const bare = buildSectionLinkUrl(
+      'https://ghpages.github.io/coding/abc-defg-hij',
+      'quick-tips',
+    );
+    expect(bare).toBe('https://ghpages.github.io/coding/abc-defg-hij#quick-tips');
+    expect(parseSectionSlugFromHash(new URL(bare).hash)).toBe('quick-tips');
+
     const withKeys = buildSectionLinkUrl(
       'https://ghpages.github.io/coding/abc-defg-hij#k=SECRET_KEY&h=HOST_FP',
       'system-design',
     );
-    expect(withKeys).toContain('k=SECRET_KEY');
-    expect(withKeys).toContain('h=HOST_FP');
+    expect(withKeys).toBe(
+      'https://ghpages.github.io/coding/abc-defg-hij#system-design&k=SECRET_KEY&h=HOST_FP',
+    );
     expect(parseSectionSlugFromHash(new URL(withKeys).hash)).toBe('system-design');
 
-    const bare = buildSectionLinkUrl(
+    const unicode = buildSectionLinkUrl(
       'https://ghpages.github.io/coding/abc-defg-hij',
       '系統架構',
     );
-    expect(parseSectionSlugFromHash(new URL(bare).hash)).toBe('系統架構');
+    expect(parseSectionSlugFromHash(new URL(unicode).hash)).toBe('系統架構');
+    expect(parseSectionSlugFromHash('#s=compressedSnapshot')).toBeNull();
   });
 
   it('auto-shows outline on desktop only when items exist, and respects manual open/close', () => {

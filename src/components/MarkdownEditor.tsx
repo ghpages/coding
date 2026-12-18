@@ -1293,6 +1293,12 @@ export function MarkdownEditor({
 
   const handleJumpToOutlineItem = useCallback(
     (item: MarkdownOutlineItem) => {
+      try {
+        const nextUrl = buildSectionLinkUrl(window.location.href, item.slug);
+        window.history.replaceState(null, '', nextUrl);
+      } catch {
+        // ignore history API restriction
+      }
       jumpToHeadingBySlug(item.slug, true);
     },
     [jumpToHeadingBySlug],

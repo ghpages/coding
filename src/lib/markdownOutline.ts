@@ -202,33 +202,56 @@ export function findAncestorSectionsToExpand(
 }
 
 /**
- * Parses `sec=<slug>` from a URL hash while peacefully coexisting with E2EE `#k=...&h=...` params.
+ * Parses a heading anchor slug from a URL hash:
+ * - Standard anchor format: `#quick-tips` or `#quick-tips&k=...&h=...`
+ * - Ignores `#s=...` snapshots and `#p2p=...` manual offers
+ * - Backward-compatible with legacy `#sec=...` / `&sec=...`
  */
 export function parseSectionSlugFromHash(hash: string): string | null {
   const raw = hash.startsWith('#') ? hash.slice(1) : hash;
-  if (!raw) return null;
-  const params = new URLSearchParams(raw);
-  const sec = params.get('sec');
-  if (sec && sec.trim()) {
-    return sec.trim();
+  if (!raw || raw.startsWith('s=') || raw.startsWith('p2p=')) return null;
+
+  for (const part of raw.split('&')) {
+    if (!part) continue;
+    if (!part.includes('=')) {
+      try {
+        const decoded = decodeURIComponent(part).trim();
+        if (decoded) return decoded;
+      } catch {
+        return part.trim() || null;
+      }
+    }
   }
-  return null;
+
+  const params = new URLSearchParams(raw);
+  const legacy = params.get('sec');
+  return legacy && legacy.trim() ? legacy.trim() : null;
 }
 
 /**
- * Builds a jumpable section URL containing `sec=<slug>` in the hash while preserving
- * any existing `#k=` / `#h=` E2EE room parameters untouched.
+ * Builds a clean `#<slug>` heading anchor URL (e.g. `/abc-defg-hij#quick-tips`),
+ * preserving any existing E2EE `#k=` / `#h=` hash parameters as `#<slug>&k=...&h=...`.
  */
 export function buildSectionLinkUrl(currentHref: string, slug: string): string {
+  const encodedSlug = encodeURIComponent(slug);
   try {
     const url = new URL(currentHref);
     const raw = url.hash.startsWith('#') ? url.hash.slice(1) : url.hash;
-    const params = new URLSearchParams(raw);
-    params.set('sec', slug);
-    url.hash = `#${params.toString()}`;
+    const preservedParams: string[] = [];
+    if (raw && !raw.startsWith('s=') && !raw.startsWith('p2p=')) {
+      for (const part of raw.split('&')) {
+        if (part.startsWith('k=') || part.startsWith('h=')) {
+          preservedParams.push(part);
+        }
+      }
+    }
+    url.hash =
+      preservedParams.length > 0
+        ? `#${encodedSlug}&${preservedParams.join('&')}`
+        : `#${encodedSlug}`;
     return url.toString();
   } catch {
-    return `#sec=${encodeURIComponent(slug)}`;
+    return `#${encodedSlug}`;
   }
 }
 
