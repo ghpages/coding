@@ -1386,7 +1386,7 @@ export function MarkdownEditor({
           nextControls.push({
             slug: item.slug,
             text: item.text,
-            top: Math.max(0, Math.round(rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 11)),
+            top: Math.max(0, Math.round(rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 12)),
             collapsed: collapsedHeadingSlugs.has(item.slug),
             childCount: sec?.childCount ?? 0,
             hidden: blockHidden,
@@ -1985,7 +1985,7 @@ export function MarkdownEditor({
             setHoverCommentTrigger(null);
             setHoveredHeadingSlug(null);
           }}
-          className="h-full overflow-y-auto overflow-x-hidden px-4 sm:px-8 py-6 sm:py-9"
+          className="h-full overflow-y-auto overflow-x-hidden pl-12 pr-4 sm:pl-14 sm:pr-8 py-6 sm:py-9"
         >
           <div
             className={`mx-auto flex items-start justify-center gap-5 transition-[max-width] duration-150 ${
@@ -1999,7 +1999,7 @@ export function MarkdownEditor({
               showDocLineNumbers ? 'pl-14 sm:pl-16' : 'pl-9 sm:pl-11'
             }`}
           >
-            {/* Collapsible Heading Section Chevrons & Hover Anchor Link Buttons */}
+            {/* Collapsible Heading Section Chevrons & Hover Anchor Link Buttons (placed left of `+` so `+` never disappears) */}
             {!drawEnabled &&
               headingControls.map((hc) => {
                 if (hc.hidden) return null;
@@ -2012,8 +2012,31 @@ export function MarkdownEditor({
                   <div
                     key={`hctl-${hc.slug}`}
                     style={{ top: `${hc.top}px` }}
-                    className="pointer-events-auto absolute left-0 z-20 flex items-center gap-0.5"
+                    className={`pointer-events-auto absolute z-20 flex items-center gap-0.5 ${
+                      readOnly ? 'left-0' : 'right-full mr-1'
+                    }`}
                   >
+                    {showLink && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => void handleCopyHeadingLink(hc.slug, hc.text)}
+                            aria-label={t('heading.copyLink')}
+                            className="inline-flex h-[24px] w-[24px] items-center justify-center rounded-[5px] border border-transparent bg-[var(--bg-canvas-default)]/90 text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--bg-canvas-subtle)] hover:text-[var(--accent-fg)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            {copiedHeadingSlug === hc.slug ? (
+                              <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                            ) : (
+                              <LinkIcon className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">{t('heading.copyLink')}</TooltipContent>
+                      </Tooltip>
+                    )}
+
                     {showFold && (
                       <Tooltip>
                         <TooltipTrigger asChild>
@@ -2023,7 +2046,7 @@ export function MarkdownEditor({
                             onClick={() => handleToggleCollapseHeading(hc.slug)}
                             aria-label={hc.collapsed ? t('heading.expand') : t('heading.collapse')}
                             aria-expanded={!hc.collapsed}
-                            className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                            className={`inline-flex h-[24px] w-[24px] items-center justify-center rounded-[5px] border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
                               hc.collapsed
                                 ? 'border-[var(--accent-muted)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                                 : 'border-transparent bg-[var(--bg-canvas-default)]/90 text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:text-[var(--fg-default)]'
@@ -2036,30 +2059,9 @@ export function MarkdownEditor({
                             )}
                           </button>
                         </TooltipTrigger>
-                        <TooltipContent side="left">
+                        <TooltipContent side="top">
                           {hc.collapsed ? t('heading.expand') : t('heading.collapse')}
                         </TooltipContent>
-                      </Tooltip>
-                    )}
-
-                    {showLink && (
-                      <Tooltip>
-                        <TooltipTrigger asChild>
-                          <button
-                            type="button"
-                            onMouseDown={(e) => e.preventDefault()}
-                            onClick={() => void handleCopyHeadingLink(hc.slug, hc.text)}
-                            aria-label={t('heading.copyLink')}
-                            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border border-transparent bg-[var(--bg-canvas-default)]/90 text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--bg-canvas-subtle)] hover:text-[var(--accent-fg)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-                          >
-                            {copiedHeadingSlug === hc.slug ? (
-                              <Check className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
-                            ) : (
-                              <LinkIcon className="h-3 w-3" aria-hidden="true" />
-                            )}
-                          </button>
-                        </TooltipTrigger>
-                        <TooltipContent side="top">{t('heading.copyLink')}</TooltipContent>
                       </Tooltip>
                     )}
                   </div>
@@ -2111,7 +2113,7 @@ export function MarkdownEditor({
               </div>
             )}
             {/* Medium-style Hover Left-Gutter `+` Button & Compact Floating Insert Toolbar */}
-            {!readOnly && !drawEnabled && editor && gutterTop !== null && (gutterOpen || !hoveredHeadingSlug) && (
+            {!readOnly && !drawEnabled && editor && gutterTop !== null && (
               <div
                 ref={gutterMenuRef}
                 style={{ top: `${gutterTop}px` }}
