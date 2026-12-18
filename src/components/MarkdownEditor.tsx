@@ -98,7 +98,11 @@ import {
 import { randomId } from '@/lib/crypto';
 import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
-import { mapDocPosToMarkdownOffset } from '@/lib/markdownCursorMap';
+import {
+  mapDocPosToMarkdownOffset,
+  mapMarkdownOffsetToDocPos,
+  type MarkdownViewSyncState,
+} from '@/lib/markdownCursorMap';
 import {
   allocateUniqueHeadingSlug,
   buildSectionLinkUrl,
@@ -128,12 +132,13 @@ interface MarkdownEditorProps {
   vimEnabled: boolean;
   lineWrap?: boolean;
   authorBarsPref?: AuthorBarsPref;
+  syncFromSource?: MarkdownViewSyncState | null;
   displayFilename?: string | null;
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
   onToggleAuthorBars?: (currentlyVisible: boolean) => void;
   onUploadFile?: () => void;
-  onSwitchToSource: () => void;
+  onSwitchToSource: (sync?: MarkdownViewSyncState) => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
   onRun: () => void;
@@ -220,6 +225,7 @@ export function MarkdownEditor({
   vimEnabled,
   lineWrap = false,
   authorBarsPref = 'auto',
+  syncFromSource = null,
   displayFilename,
   onCopyCode,
   onToggleWrap,
@@ -582,7 +588,7 @@ export function MarkdownEditor({
     }
   }, [editor]);
 
-  // Flush any debounced Doc -> Source edit immediately before switching to Raw Source
+  // Flush any debounced Doc -> Source edit immediately and capture cursor + scroll progress
   const handleSwitchToSource = useCallback(() => {
     if (syncTimerRef.current && editor && !editor.isDestroyed && !readOnly) {
       window.clearTimeout(syncTimerRef.current);
@@ -603,8 +609,78 @@ export function MarkdownEditor({
         // ignore serialization edge cases mid-transaction
       }
     }
+
+    let sync: MarkdownViewSyncState | undefined;
+    if (editor && !editor.isDestroyed) {
+      try {
+        const md = session.getCode();
+        const { anchor, head } = editor.state.selection;
+        const anchorOffset = mapDocPosToMarkdownOffset(editor.state.doc, anchor, md);
+        const headOffset = mapDocPosToMarkdownOffset(editor.state.doc, head, md);
+
+        const container = scrollContainerRef.current;
+        const maxScroll = container
+          ? Math.max(0, container.scrollHeight - container.clientHeight)
+          : 0;
+        const scrollRatio =
+          container && maxScroll > 0
+            ? Math.max(0, Math.min(1, container.scrollTop / maxScroll))
+            : 0;
+
+        let cursorViewportRatio: number | null = null;
+        let topOffset = Math.round(scrollRatio * md.length);
+
+        if (container) {
+          const containerRect = container.getBoundingClientRect();
+          if (containerRect.height > 0) {
+            try {
+              const coords = editor.view.coordsAtPos(head);
+              if (coords.bottom >= containerRect.top && coords.top <= containerRect.bottom) {
+                cursorViewportRatio = Math.max(
+                  0.04,
+                  Math.min(0.92, (coords.top - containerRect.top) / containerRect.height),
+                );
+              }
+            } catch {
+              // ignore transient coords error
+            }
+
+            const proseRoot = articleWrapRef.current?.querySelector('.ProseMirror');
+            if (proseRoot) {
+              const children = Array.from(proseRoot.children) as HTMLElement[];
+              for (const child of children) {
+                if (child.classList.contains('md-section-hidden')) continue;
+                const rect = child.getBoundingClientRect();
+                if (rect.height <= 0) continue;
+                if (rect.bottom >= containerRect.top + 8) {
+                  try {
+                    const domPos = editor.view.posAtDOM(child, 0);
+                    topOffset = mapDocPosToMarkdownOffset(editor.state.doc, domPos, md);
+                  } catch {
+                    // fall back to scrollRatio
+                  }
+                  break;
+                }
+              }
+            }
+          }
+        }
+
+        sync = {
+          anchorOffset,
+          headOffset,
+          topOffset,
+          scrollRatio,
+          cursorViewportRatio,
+          seq: 0,
+        };
+      } catch {
+        // ignore mapping errors
+      }
+    }
+
     session.undoManager.stopCapturing();
-    onSwitchToSource();
+    onSwitchToSource(sync);
   }, [editor, onSwitchToSource, readOnly, session]);
 
   const handleSubmitVimBar = useCallback(
@@ -915,6 +991,141 @@ export function MarkdownEditor({
       }
     };
   }, [editor, hidden, isHost, readOnly, session, xmlFragment]);
+
+  // When returning from Raw Source -> Preview (Doc), restore exact cursor position and scroll progress
+  const lastAppliedSourceSyncSeqRef = useRef(0);
+  useEffect(() => {
+    if (hidden || !editor || editor.isDestroyed || !syncFromSource) return;
+    if (lastAppliedSourceSyncSeqRef.current === syncFromSource.seq) return;
+    lastAppliedSourceSyncSeqRef.current = syncFromSource.seq;
+
+    let cancelled = false;
+    let raf1: number | null = null;
+    let raf2: number | null = null;
+
+    const applySelectionAndScroll = () => {
+      if (cancelled || editor.isDestroyed) return;
+      const md = session.getCode();
+      const doc = editor.state.doc;
+      const maxPos = Math.max(1, doc.content.size);
+      const anchorPos = Math.max(
+        1,
+        Math.min(mapMarkdownOffsetToDocPos(md, syncFromSource.anchorOffset, doc), maxPos),
+      );
+      const headPos = Math.max(
+        1,
+        Math.min(mapMarkdownOffsetToDocPos(md, syncFromSource.headOffset, doc), maxPos),
+      );
+
+      // Auto-expand any collapsed heading containing the synced cursor
+      try {
+        const $head = doc.resolve(headPos);
+        if ($head.depth >= 1 && collapsedHeadingSlugs.size > 0) {
+          const topBlockIdx = $head.index(0);
+          const freshHeadings = extractOutlineFromDoc(doc)
+            .filter((item): item is MarkdownOutlineItem & { blockIndex: number } =>
+              typeof item.blockIndex === 'number',
+            )
+            .map((item) => ({
+              id: item.id,
+              slug: item.slug,
+              level: item.level,
+              headingIndex: item.headingIndex,
+              blockIndex: item.blockIndex,
+            }));
+          const sections = computeHeadingSections(freshHeadings, doc.childCount);
+          const toExpand = findAncestorSectionsToExpand(sections, topBlockIdx, collapsedHeadingSlugs);
+          if (toExpand.length > 0) {
+            setCollapsedHeadingSlugs((prev) => {
+              const next = new Set(prev);
+              for (const slug of toExpand) next.delete(slug);
+              return next;
+            });
+          }
+        }
+      } catch {
+        // ignore transient resolution errors
+      }
+
+      try {
+        const sel =
+          anchorPos === headPos
+            ? TextSelection.near(doc.resolve(headPos))
+            : TextSelection.create(doc, anchorPos, headPos);
+        editor.view.dispatch(editor.state.tr.setSelection(sel));
+        onCursorChange(getCursorLineCol(doc, sel.head));
+        if (!readOnly) {
+          try {
+            editor.view.dom.focus({ preventScroll: true });
+          } catch {
+            editor.view.focus();
+          }
+        }
+      } catch {
+        // ignore transient selection mismatch
+      }
+
+      const alignScroll = () => {
+        if (cancelled || editor.isDestroyed) return;
+        const container = scrollContainerRef.current;
+        if (!container) return;
+        const containerRect = container.getBoundingClientRect();
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        if (containerRect.height <= 0 || maxScroll <= 0) return;
+
+        try {
+          if (syncFromSource.cursorViewportRatio !== null) {
+            const safeHead = Math.max(1, Math.min(headPos, editor.state.doc.content.size));
+            const coords = editor.view.coordsAtPos(safeHead);
+            const desiredTop = Math.max(
+              0,
+              Math.min(
+                maxScroll,
+                Math.round(
+                  container.scrollTop +
+                    (coords.top - containerRect.top) -
+                    syncFromSource.cursorViewportRatio * containerRect.height,
+                ),
+              ),
+            );
+            container.scrollTop = desiredTop;
+            return;
+          }
+
+          const topPos = Math.max(
+            1,
+            Math.min(
+              mapMarkdownOffsetToDocPos(md, syncFromSource.topOffset, editor.state.doc),
+              editor.state.doc.content.size,
+            ),
+          );
+          const coords = editor.view.coordsAtPos(topPos);
+          const desiredTop = Math.max(
+            0,
+            Math.min(
+              maxScroll,
+              Math.round(container.scrollTop + (coords.top - containerRect.top) - 16),
+            ),
+          );
+          container.scrollTop = desiredTop;
+        } catch {
+          container.scrollTop = Math.round(syncFromSource.scrollRatio * maxScroll);
+        }
+      };
+
+      // Wait two frames so unhiding (`display: none` -> visible) & any expanded sections finish layout
+      raf1 = window.requestAnimationFrame(() => {
+        raf2 = window.requestAnimationFrame(alignScroll);
+      });
+    };
+
+    applySelectionAndScroll();
+    return () => {
+      cancelled = true;
+      if (raf1 !== null) window.cancelAnimationFrame(raf1);
+      if (raf2 !== null) window.cancelAnimationFrame(raf2);
+    };
+  }, [collapsedHeadingSlugs, editor, hidden, onCursorChange, readOnly, session, syncFromSource]);
 
   const outlineVisible = shouldShowOutlineSidebar(
     outlinePref,

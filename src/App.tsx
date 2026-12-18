@@ -30,6 +30,7 @@ import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRunti
 import { useSplitPane } from '@/hooks/useSplitPane';
 import type { AuthorBarsPref } from '@/lib/authorAttribution';
 import { randomId } from '@/lib/crypto';
+import type { MarkdownViewSyncState } from '@/lib/markdownCursorMap';
 import {
   LANGUAGE_META,
   loadOrCreateLocalUser,
@@ -57,6 +58,8 @@ export function App() {
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
+  const [markdownViewSync, setMarkdownViewSync] = useState<MarkdownViewSyncState | null>(null);
+  const markdownSyncSeqRef = useRef(0);
   const [authorBarsPref, setAuthorBarsPref] = useState<AuthorBarsPref>(() => {
     try {
       const saved =
@@ -325,10 +328,11 @@ export function App() {
     if (room.language === 'markdown') {
       setMarkdownRawSource(false);
     }
+    setMarkdownViewSync(null);
     runtime.setRuntimeState('idle');
     runtime.setRuntimeDetail('');
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [room.language]);
+  }, [room.language, room.roomId]);
 
   useEffect(() => {
     return registerVimCommands({
@@ -756,12 +760,19 @@ export function App() {
                         vimEnabled={settings.vimEnabled}
                         lineWrap={settings.lineWrap}
                         authorBarsPref={authorBarsPref}
+                        syncFromSource={markdownViewSync}
                         displayFilename={room.uploadedFilename}
                         onCopyCode={room.handleCopyCode}
                         onToggleWrap={handleToggleWrap}
                         onToggleAuthorBars={handleToggleAuthorBars}
                         onUploadFile={handleTriggerUpload}
-                        onSwitchToSource={() => setMarkdownRawSource(true)}
+                        onSwitchToSource={(sync) => {
+                          if (sync) {
+                            markdownSyncSeqRef.current += 1;
+                            setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
+                          }
+                          setMarkdownRawSource(true);
+                        }}
                         onVimModeChange={setVimMode}
                         onCursorChange={setCursor}
                         onRun={handleRun}
@@ -794,6 +805,7 @@ export function App() {
                     readOnly={room.role === 'viewer'}
                     peerCount={Math.max(1, room.peers.length)}
                     authorBarsPref={authorBarsPref}
+                    initialMarkdownSync={room.language === 'markdown' ? markdownViewSync : null}
                     displayFilename={room.uploadedFilename}
                     onRun={handleRun}
                     onClear={runtime.handleClear}
@@ -803,7 +815,13 @@ export function App() {
                     onUploadFile={handleTriggerUpload}
                     onSwitchToMarkdownDoc={
                       room.language === 'markdown'
-                        ? () => setMarkdownRawSource(false)
+                        ? (sync) => {
+                            if (sync) {
+                              markdownSyncSeqRef.current += 1;
+                              setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
+                            }
+                            setMarkdownRawSource(false);
+                          }
                         : undefined
                     }
                     onVimModeChange={setVimMode}

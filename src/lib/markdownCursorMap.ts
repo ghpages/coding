@@ -1,3 +1,18 @@
+export interface MarkdownViewSyncState {
+  /** Raw Markdown character offset of selection anchor */
+  anchorOffset: number;
+  /** Raw Markdown character offset of selection head (active cursor) */
+  headOffset: number;
+  /** Raw Markdown character offset of the block/line at the top of the viewport */
+  topOffset: number;
+  /** 0..1 scroll progress fallback */
+  scrollRatio: number;
+  /** 0..1 vertical position of cursor within viewport when visible, or null if off-screen */
+  cursorViewportRatio: number | null;
+  /** Monotonic sequence id so repeated switches re-apply reliably */
+  seq: number;
+}
+
 export interface ProseMirrorNodeLike {
   isText: boolean;
   isTextblock: boolean;

@@ -96,6 +96,7 @@ import {
   type DrawingContentMetrics,
 } from '@/lib/drawing';
 import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
+import type { MarkdownViewSyncState } from '@/lib/markdownCursorMap';
 import type { CollabSession } from '@/lib/collab';
 import type {
   CursorPosition,
@@ -116,6 +117,7 @@ interface CodeEditorProps {
   readOnly?: boolean;
   peerCount?: number;
   authorBarsPref?: AuthorBarsPref;
+  initialMarkdownSync?: MarkdownViewSyncState | null;
   displayFilename?: string | null;
   onUploadFile?: () => void;
   onRun: () => void;
@@ -123,7 +125,7 @@ interface CodeEditorProps {
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
   onToggleAuthorBars?: (currentlyVisible: boolean) => void;
-  onSwitchToMarkdownDoc?: () => void;
+  onSwitchToMarkdownDoc?: (sync?: MarkdownViewSyncState) => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
 }
@@ -582,6 +584,7 @@ export function CodeEditor({
   readOnly = false,
   peerCount = 1,
   authorBarsPref = 'auto',
+  initialMarkdownSync = null,
   displayFilename,
   onUploadFile,
   onRun,
@@ -619,6 +622,8 @@ export function CodeEditor({
   } | null>(null);
   const drawingToolState = useDrawingToolState(userColor, drawMode && !readOnly);
   const showAuthorGutter = resolveAuthorBarsVisible(authorBarsPref, distinctCodeAuthors, peerCount);
+  const initialMarkdownSyncRef = useRef(initialMarkdownSync);
+  initialMarkdownSyncRef.current = initialMarkdownSync;
 
   const measureContentMetrics = () => {
     const wrapper = editorBodyRef.current;
@@ -860,10 +865,57 @@ export function CodeEditor({
     const view = new EditorView({ state, parent: container });
     viewRef.current = view;
 
-    const initialPos = Y.createRelativePositionFromTypeIndex(session.yText, 0);
+    const mdSync = initialMarkdownSyncRef.current;
+    let initialAnchorIdx = 0;
+    let initialHeadIdx = 0;
+    let syncRaf1: number | null = null;
+    let syncRaf2: number | null = null;
+
+    if (mdSync && view.state.doc.length > 0) {
+      const docLen = view.state.doc.length;
+      initialAnchorIdx = Math.max(0, Math.min(mdSync.anchorOffset, docLen));
+      initialHeadIdx = Math.max(0, Math.min(mdSync.headOffset, docLen));
+      view.dispatch({
+        selection: { anchor: initialAnchorIdx, head: initialHeadIdx },
+      });
+      const syncedLine = view.state.doc.lineAt(initialHeadIdx);
+      onCursorChangeRef.current({
+        line: syncedLine.number,
+        col: initialHeadIdx - syncedLine.from + 1,
+      });
+      if (!readOnly) {
+        view.focus();
+      }
+      syncRaf1 = window.requestAnimationFrame(() => {
+        syncRaf2 = window.requestAnimationFrame(() => {
+          const scrollerEl = view.scrollDOM;
+          const clientH = scrollerEl.clientHeight;
+          const maxScroll = Math.max(0, scrollerEl.scrollHeight - clientH);
+          if (clientH <= 0 || maxScroll <= 0) return;
+          try {
+            if (mdSync.cursorViewportRatio !== null) {
+              const block = view.lineBlockAt(Math.min(initialHeadIdx, view.state.doc.length));
+              scrollerEl.scrollTop = Math.max(
+                0,
+                Math.min(maxScroll, Math.round(block.top - mdSync.cursorViewportRatio * clientH)),
+              );
+            } else {
+              const topPos = Math.max(0, Math.min(mdSync.topOffset, view.state.doc.length));
+              const block = view.lineBlockAt(topPos);
+              scrollerEl.scrollTop = Math.max(0, Math.min(maxScroll, Math.round(block.top)));
+            }
+          } catch {
+            scrollerEl.scrollTop = Math.round(mdSync.scrollRatio * maxScroll);
+          }
+        });
+      });
+    }
+
+    const initialAnchorRel = Y.createRelativePositionFromTypeIndex(session.yText, initialAnchorIdx);
+    const initialHeadRel = Y.createRelativePositionFromTypeIndex(session.yText, initialHeadIdx);
     session.awareness.setLocalStateField('cursor', {
-      anchor: initialPos,
-      head: initialPos,
+      anchor: initialAnchorRel,
+      head: initialHeadRel,
     });
 
     const scroller = view.scrollDOM;
@@ -891,6 +943,8 @@ export function CodeEditor({
 
     return () => {
       fontsCancelled = true;
+      if (syncRaf1 !== null) window.cancelAnimationFrame(syncRaf1);
+      if (syncRaf2 !== null) window.cancelAnimationFrame(syncRaf2);
       window.cancelAnimationFrame(rafId);
       resizeObserver?.disconnect();
       scroller.removeEventListener('scroll', handleScroll);
@@ -1163,8 +1217,45 @@ export function CodeEditor({
                 type="button"
                 aria-pressed="false"
                 onClick={() => {
+                  let sync: MarkdownViewSyncState | undefined;
+                  const view = viewRef.current;
+                  if (view) {
+                    try {
+                      const sel = view.state.selection.main;
+                      const scroller = view.scrollDOM;
+                      const clientH = scroller.clientHeight;
+                      const maxScroll = Math.max(0, scroller.scrollHeight - clientH);
+                      const scrollRatio =
+                        maxScroll > 0
+                          ? Math.max(0, Math.min(1, scroller.scrollTop / maxScroll))
+                          : 0;
+                      let cursorViewportRatio: number | null = null;
+                      const headBlock = view.lineBlockAt(sel.head);
+                      if (
+                        clientH > 0 &&
+                        headBlock.bottom >= scroller.scrollTop &&
+                        headBlock.top <= scroller.scrollTop + clientH
+                      ) {
+                        cursorViewportRatio = Math.max(
+                          0.04,
+                          Math.min(0.92, (headBlock.top - scroller.scrollTop) / clientH),
+                        );
+                      }
+                      const topOffset = view.lineBlockAtHeight(scroller.scrollTop).from;
+                      sync = {
+                        anchorOffset: sel.anchor,
+                        headOffset: sel.head,
+                        topOffset,
+                        scrollRatio,
+                        cursorViewportRatio,
+                        seq: 0,
+                      };
+                    } catch {
+                      // ignore transient view geometry errors
+                    }
+                  }
                   session.undoManager.stopCapturing();
-                  onSwitchToMarkdownDoc();
+                  onSwitchToMarkdownDoc(sync);
                 }}
                 className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
               >
