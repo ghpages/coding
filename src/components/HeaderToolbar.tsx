@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   Check,
@@ -34,7 +34,7 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
-import { LANGUAGE_META } from '@/lib/defaults';
+import { LANGUAGE_META, PEER_COLORS } from '@/lib/defaults';
 import { APP_LOCALES, type AppLocale } from '@/lib/i18n';
 import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { formatTimedRemaining } from '@/lib/timedMode';
@@ -59,6 +59,7 @@ interface HeaderToolbarProps {
   runtimeState: RuntimeState;
   settings: EditorSettings;
   userName: string;
+  userColor: string;
   accessMode: AccessMode;
   timedMode?: boolean;
   hostOnline?: boolean;
@@ -79,6 +80,7 @@ interface HeaderToolbarProps {
   onSwitchSession: (session: SessionRecord) => void;
   onDeleteSession: (roomId: string) => Promise<void>;
   onRenameUser: (name: string) => void;
+  onChangeUserColor: (color: string) => void;
   onToggleVim: () => void;
   onToggleTheme: () => void;
   onToggleInfoTab: () => void;
@@ -94,6 +96,7 @@ export function HeaderToolbar({
   runtimeState,
   settings,
   userName,
+  userColor,
   accessMode,
   timedMode = false,
   hostOnline = true,
@@ -114,6 +117,7 @@ export function HeaderToolbar({
   onSwitchSession,
   onDeleteSession,
   onRenameUser,
+  onChangeUserColor,
   onToggleVim,
   onToggleTheme,
   onToggleInfoTab,
@@ -123,10 +127,36 @@ export function HeaderToolbar({
   const { copied: roomCopied, trigger: handleCopyRoom } = useCopyFeedback(onCopyRoomLink);
   const { copied: snapCopied, trigger: handleCopySnapshot } = useCopyFeedback(onCopySnapshotLink);
   const currentLocaleOption = APP_LOCALES.find((opt) => opt.code === locale) ?? APP_LOCALES[0];
-  const [editingName, setEditingName] = useState(false);
+  const [editingProfile, setEditingProfile] = useState(false);
   const [draftName, setDraftName] = useState(userName);
+  const profilePopoverRef = useRef<HTMLDivElement | null>(null);
 
   const isRunning = runtimeState === 'running' || runtimeState === 'loading';
+
+  useEffect(() => {
+    setDraftName(userName);
+  }, [userName]);
+
+  useEffect(() => {
+    if (!editingProfile) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      if (profilePopoverRef.current && !profilePopoverRef.current.contains(e.target as Node)) {
+        setEditingProfile(false);
+      }
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDraftName(userName);
+        setEditingProfile(false);
+      }
+    };
+    document.addEventListener('pointerdown', handlePointerDown);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
+  }, [editingProfile, userName]);
 
   const commitName = () => {
     const trimmed = draftName.trim().slice(0, 24);
@@ -135,7 +165,7 @@ export function HeaderToolbar({
     } else {
       setDraftName(userName);
     }
-    setEditingName(false);
+    setEditingProfile(false);
   };
 
   const syncDotClass =
@@ -258,41 +288,44 @@ export function HeaderToolbar({
           </Badge>
         )}
 
-        {/* Peer presence pills on wide desktop */}
+        {/* Self profile trigger + peer presence pills + floating Name & Color popover */}
         {!isLockedOut && (
-          <div
-            className="hidden xl:flex items-center gap-1.5 pl-1 min-w-0 overflow-hidden"
-            aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
-          >
-            {peers.slice(0, 3).map((peer) =>
-              peer.isSelf && editingName ? (
-                <Input
-                  key={peer.clientId}
-                  value={draftName}
-                  onChange={(e) => setDraftName(e.target.value)}
-                  onBlur={commitName}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') commitName();
-                    if (e.key === 'Escape') {
-                      setDraftName(userName);
-                      setEditingName(false);
-                    }
-                  }}
-                  aria-label="Your display name"
-                  autoFocus
-                  maxLength={24}
-                  className="h-[24px] w-[120px] rounded-full px-2.5 text-[11.5px]"
-                />
-              ) : (
+          <div ref={profilePopoverRef} className="relative flex items-center gap-1.5 pl-0.5 sm:pl-1 shrink-0">
+            {/* Compact self color-dot profile button on < xl screens */}
+            <button
+              type="button"
+              onClick={() => {
+                setDraftName(userName);
+                setEditingProfile((v) => !v);
+              }}
+              aria-expanded={editingProfile}
+              title={t('header.renameSelfTooltip', { name: userName })}
+              aria-label={t('header.renameSelfTooltip', { name: userName })}
+              className="xl:hidden inline-flex h-[24px] w-[24px] shrink-0 items-center justify-center rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1"
+            >
+              <span
+                className="h-2.5 w-2.5 rounded-full shrink-0"
+                style={{ backgroundColor: userColor }}
+                aria-hidden="true"
+              />
+            </button>
+
+            {/* Full peer presence pills on wide desktop (xl+) */}
+            <div
+              className="hidden xl:flex items-center gap-1.5 min-w-0"
+              aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
+            >
+              {peers.slice(0, 3).map((peer) => (
                 <button
                   key={peer.clientId}
                   type="button"
                   onClick={() => {
                     if (peer.isSelf) {
                       setDraftName(userName);
-                      setEditingName(true);
+                      setEditingProfile((v) => !v);
                     }
                   }}
+                  aria-expanded={peer.isSelf ? editingProfile : undefined}
                   title={
                     peer.isSelf ? t('header.renameSelfTooltip', { name: peer.name }) : peer.name
                   }
@@ -307,7 +340,7 @@ export function HeaderToolbar({
                 >
                   <span
                     className="h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: peer.color }}
+                    style={{ backgroundColor: peer.isSelf ? userColor : peer.color }}
                     aria-hidden="true"
                   />
                   {peer.isSelf && role === 'host' && (
@@ -315,12 +348,105 @@ export function HeaderToolbar({
                   )}
                   <span className="max-w-[84px] truncate">{peer.name}</span>
                 </button>
-              ),
-            )}
-            {peers.length > 3 && (
-              <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums shrink-0">
-                +{peers.length - 3}
-              </span>
+              ))}
+              {peers.length > 3 && (
+                <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums shrink-0">
+                  +{peers.length - 3}
+                </span>
+              )}
+            </div>
+
+            {editingProfile && (
+              <form
+                role="dialog"
+                aria-label={t('profile.displayName')}
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  commitName();
+                }}
+                className="absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-1.5 w-[248px] max-w-[calc(100vw-20px)] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-overlay)] p-3 shadow-[var(--shadow-overlay)] space-y-2.5"
+              >
+                <div className="space-y-1">
+                  <label
+                    htmlFor="header-profile-name"
+                    className="block text-[11px] font-semibold text-[var(--fg-muted)]"
+                  >
+                    {t('profile.displayName')}
+                  </label>
+                  <div className="flex items-center gap-1.5">
+                    <Input
+                      id="header-profile-name"
+                      value={draftName}
+                      onChange={(e) => setDraftName(e.target.value)}
+                      autoFocus
+                      maxLength={24}
+                      className="h-[28px] flex-1 px-2 text-[12px]"
+                    />
+                    <Button type="submit" variant="accent" size="sm" className="h-[28px] px-2.5 text-[11.5px]">
+                      {t('profile.save')}
+                    </Button>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <span className="block text-[11px] font-semibold text-[var(--fg-muted)]">
+                    {t('profile.color')}
+                  </span>
+                  <div
+                    className="flex flex-wrap items-center gap-1.5"
+                    role="radiogroup"
+                    aria-label={t('profile.color')}
+                  >
+                    {PEER_COLORS.map((swatch) => {
+                      const selected = userColor.toLowerCase() === swatch.toLowerCase();
+                      return (
+                        <button
+                          key={swatch}
+                          type="button"
+                          role="radio"
+                          aria-checked={selected}
+                          aria-label={swatch}
+                          onClick={() => onChangeUserColor(swatch)}
+                          style={{ backgroundColor: swatch }}
+                          className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-full cursor-pointer transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2 ${
+                            selected
+                              ? 'ring-2 ring-[var(--fg-default)] ring-offset-2 ring-offset-[var(--bg-overlay)]'
+                              : ''
+                          }`}
+                        >
+                          {selected && (
+                            <Check className="h-3 w-3 text-white drop-shadow-xs" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                    <label
+                      title={t('profile.customColor')}
+                      aria-label={t('profile.customColor')}
+                      className={`relative inline-flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--border-default)] cursor-pointer overflow-hidden transition-transform hover:scale-110 ${
+                        !PEER_COLORS.some((c) => c.toLowerCase() === userColor.toLowerCase())
+                          ? 'ring-2 ring-[var(--fg-default)] ring-offset-2 ring-offset-[var(--bg-overlay)]'
+                          : ''
+                      }`}
+                      style={{
+                        background: !PEER_COLORS.some(
+                          (c) => c.toLowerCase() === userColor.toLowerCase(),
+                        )
+                          ? userColor
+                          : 'conic-gradient(#f78166, #d29922, #3fb950, #39c5cf, #2f81f7, #a371f7, #db61a2, #f78166)',
+                      }}
+                    >
+                      <input
+                        type="color"
+                        value={userColor}
+                        onChange={(e) => onChangeUserColor(e.target.value)}
+                        aria-label={t('profile.customColor')}
+                        className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                      />
+                    </label>
+                  </div>
+                </div>
+              </form>
             )}
           </div>
         )}

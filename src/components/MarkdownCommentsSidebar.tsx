@@ -227,19 +227,31 @@ function NewCommentComposerCard({
           textarea.focus();
         }
       }
-      // Keep scroll position untouched unless the composer card actually overflows the viewport
+      // Keep scroll position untouched unless the composer card is right at the viewport edge
+      // and slightly clipped (never jump far off-screen to a stacked card below).
       const card = formRef.current;
       const scroller = findVerticalScrollContainer(card);
       if (card && scroller) {
         const cardRect = card.getBoundingClientRect();
         const scrollerRect = scroller.getBoundingClientRect();
         const margin = 12;
-        if (cardRect.bottom > scrollerRect.bottom - margin) {
+        const maxGentleNudge = 260;
+        if (
+          cardRect.bottom > scrollerRect.bottom - margin &&
+          cardRect.top < scrollerRect.bottom
+        ) {
           const delta = Math.ceil(cardRect.bottom - (scrollerRect.bottom - margin));
-          scroller.scrollBy({ top: delta, behavior: 'smooth' });
-        } else if (cardRect.top < scrollerRect.top + margin) {
+          if (delta > 0 && delta <= maxGentleNudge) {
+            scroller.scrollBy({ top: delta, behavior: 'smooth' });
+          }
+        } else if (
+          cardRect.top < scrollerRect.top + margin &&
+          cardRect.bottom > scrollerRect.top
+        ) {
           const delta = Math.floor(cardRect.top - (scrollerRect.top + margin));
-          scroller.scrollBy({ top: delta, behavior: 'smooth' });
+          if (delta < 0 && Math.abs(delta) <= maxGentleNudge) {
+            scroller.scrollBy({ top: delta, behavior: 'smooth' });
+          }
         }
       }
     });

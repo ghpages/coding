@@ -1169,7 +1169,10 @@ export class CollabSession {
       isHost: this.isHost,
       ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
     });
-    if (!this.readOnly && this.authorDirectoryRegistered) {
+    if (
+      !this.readOnly &&
+      (this.authorDirectoryRegistered || this.yAuthors.has(String(this.doc.clientID)))
+    ) {
       this.registerLocalAuthorIdentity();
     }
   }

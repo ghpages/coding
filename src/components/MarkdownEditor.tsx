@@ -1271,7 +1271,20 @@ export function MarkdownEditor({
       if (readOnly) return;
       setGutterOpen(false);
       setLinkPromptOpen(false);
-      setPendingCommentTarget(target);
+      // Re-measure anchor top live from the current ProseMirror position so a stale
+      // hover/selection offset never places the composer card at an unexpected spot below.
+      let freshTop = target.top;
+      if (editor && !editor.isDestroyed && articleWrapRef.current) {
+        try {
+          const safeFrom = Math.max(1, Math.min(target.from, editor.state.doc.content.size));
+          const coords = editor.view.coordsAtPos(safeFrom);
+          const wrapRect = articleWrapRef.current.getBoundingClientRect();
+          freshTop = Math.max(0, Math.round(coords.top - wrapRect.top - 4));
+        } catch {
+          // keep provided top
+        }
+      }
+      setPendingCommentTarget({ ...target, top: freshTop });
       if (isCompactComments) {
         setCommentsDrawerFilter('open');
         setCommentsDrawerOpen(true);
@@ -1280,7 +1293,7 @@ export function MarkdownEditor({
         setCommentsPref('auto');
       }
     },
-    [isCompactComments, readOnly],
+    [editor, isCompactComments, readOnly],
   );
 
   const handleCancelPendingComment = useCallback(() => {

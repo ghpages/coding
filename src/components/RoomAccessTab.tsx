@@ -22,8 +22,9 @@ import { ApprovalActions } from '@/components/ApprovalActions';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useI18n } from '@/hooks/useI18n';
 import { copyText } from '@/lib/clipboard';
-import { LANGUAGE_META } from '@/lib/defaults';
+import { LANGUAGE_META, PEER_COLORS } from '@/lib/defaults';
 import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
@@ -57,6 +58,7 @@ const VIM_EX_COMMANDS: Array<{ cmd: string; desc: string }> = [
 interface RoomAccessTabProps {
   roomId: string;
   userName: string;
+  userColor: string;
   peers: PeerUser[];
   accessMode: AccessMode;
   timedMode: boolean;
@@ -77,6 +79,7 @@ interface RoomAccessTabProps {
   onCopyRoomLink: () => Promise<boolean>;
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
+  onChangeUserColor: (color: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onToggleTimedMode: (enabled: boolean) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
@@ -107,6 +110,7 @@ function formatSessionAge(ts: number): string {
 export function RoomAccessTab({
   roomId,
   userName,
+  userColor,
   peers,
   accessMode,
   timedMode,
@@ -127,6 +131,7 @@ export function RoomAccessTab({
   onCopyRoomLink,
   onCopySnapshotLink,
   onRenameUser,
+  onChangeUserColor,
   onChangeAccessMode,
   onToggleTimedMode,
   onChangeSyncMode,
@@ -144,6 +149,7 @@ export function RoomAccessTab({
   onDeleteSession,
   onClearAllLocalSessions,
 }: RoomAccessTabProps) {
+  const { t } = useI18n();
   const [nameInput, setNameInput] = useState(userName);
   const [renamingRoomId, setRenamingRoomId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -1005,23 +1011,74 @@ export function RoomAccessTab({
             </Button>
           </div>
 
-          <form onSubmit={handleRenameSubmit} className="flex items-center gap-2">
-            <label
-              htmlFor="peer-display-name"
-              className="text-[12px] text-[var(--fg-muted)] whitespace-nowrap"
-            >
-              Display name
-            </label>
-            <Input
-              id="peer-display-name"
-              value={nameInput}
-              onChange={(e) => setNameInput(e.target.value)}
-              maxLength={24}
-              className="max-w-[180px]"
-            />
-            <Button type="submit" variant="default" size="sm">
-              Save
-            </Button>
+          <form onSubmit={handleRenameSubmit} className="space-y-2.5">
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="peer-display-name"
+                className="text-[12px] text-[var(--fg-muted)] whitespace-nowrap"
+              >
+                {t('profile.displayName')}
+              </label>
+              <Input
+                id="peer-display-name"
+                value={nameInput}
+                onChange={(e) => setNameInput(e.target.value)}
+                maxLength={24}
+                className="max-w-[180px]"
+              />
+              <Button type="submit" variant="default" size="sm">
+                {t('profile.save')}
+              </Button>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-[12px] text-[var(--fg-muted)] whitespace-nowrap">
+                {t('profile.color')}
+              </span>
+              <div className="flex flex-wrap items-center gap-1.5" role="radiogroup" aria-label={t('profile.color')}>
+                {PEER_COLORS.map((swatch) => {
+                  const selected = userColor.toLowerCase() === swatch.toLowerCase();
+                  return (
+                    <button
+                      key={swatch}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={swatch}
+                      onClick={() => onChangeUserColor(swatch)}
+                      style={{ backgroundColor: swatch }}
+                      className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-full cursor-pointer transition-transform hover:scale-110 focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-2 ${
+                        selected ? 'ring-2 ring-[var(--fg-default)] ring-offset-2 ring-offset-[var(--bg-canvas-default)]' : ''
+                      }`}
+                    >
+                      {selected && <Check className="h-3 w-3 text-white drop-shadow-xs" aria-hidden="true" />}
+                    </button>
+                  );
+                })}
+                <label
+                  title={t('profile.customColor')}
+                  aria-label={t('profile.customColor')}
+                  className={`relative inline-flex h-[22px] w-[22px] items-center justify-center rounded-full border border-[var(--border-default)] cursor-pointer overflow-hidden transition-transform hover:scale-110 ${
+                    !PEER_COLORS.some((c) => c.toLowerCase() === userColor.toLowerCase())
+                      ? 'ring-2 ring-[var(--fg-default)] ring-offset-2 ring-offset-[var(--bg-canvas-default)]'
+                      : ''
+                  }`}
+                  style={{
+                    background: !PEER_COLORS.some((c) => c.toLowerCase() === userColor.toLowerCase())
+                      ? userColor
+                      : 'conic-gradient(#f78166, #d29922, #3fb950, #39c5cf, #2f81f7, #a371f7, #db61a2, #f78166)',
+                  }}
+                >
+                  <input
+                    type="color"
+                    value={userColor}
+                    onChange={(e) => onChangeUserColor(e.target.value)}
+                    aria-label={t('profile.customColor')}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+              </div>
+            </div>
           </form>
 
           <p className="text-[12px] leading-relaxed text-[var(--fg-muted)] m-0">

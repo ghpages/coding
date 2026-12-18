@@ -53,6 +53,7 @@ interface ConsolePanelProps {
   lastRunOk: boolean | null;
   roomId: string;
   userName: string;
+  userColor: string;
   peers: PeerUser[];
   accessMode: AccessMode;
   timedMode: boolean;
@@ -77,6 +78,7 @@ interface ConsolePanelProps {
   onCopyRoomLink: () => Promise<boolean>;
   onCopySnapshotLink: () => Promise<boolean>;
   onRenameUser: (name: string) => void;
+  onChangeUserColor: (color: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onToggleTimedMode: (enabled: boolean) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
@@ -111,6 +113,7 @@ export function ConsolePanel({
   lastRunOk,
   roomId,
   userName,
+  userColor,
   peers,
   accessMode,
   timedMode,
@@ -135,6 +138,7 @@ export function ConsolePanel({
   onCopyRoomLink,
   onCopySnapshotLink,
   onRenameUser,
+  onChangeUserColor,
   onChangeAccessMode,
   onToggleTimedMode,
   onChangeSyncMode,
@@ -388,6 +392,7 @@ export function ConsolePanel({
           <RoomAccessTab
             roomId={roomId}
             userName={userName}
+            userColor={userColor}
             peers={peers}
             accessMode={accessMode}
             timedMode={timedMode}
@@ -408,6 +413,7 @@ export function ConsolePanel({
             onCopyRoomLink={onCopyRoomLink}
             onCopySnapshotLink={onCopySnapshotLink}
             onRenameUser={onRenameUser}
+            onChangeUserColor={onChangeUserColor}
             onChangeAccessMode={onChangeAccessMode}
             onToggleTimedMode={onToggleTimedMode}
             onChangeSyncMode={onChangeSyncMode}

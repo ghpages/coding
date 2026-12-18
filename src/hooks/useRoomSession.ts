@@ -28,9 +28,14 @@ import {
 import {
   DEFAULT_LANGUAGE,
   LANGUAGE_META,
+  arePeerColorsTooClose,
   generateRoomId,
   getStarterCode,
+  hasCustomUserColor,
   isStarterCode,
+  markUserColorCustomized,
+  pickDistinctPeerColor,
+  sanitizeHexColor,
   saveLocalUserName,
 } from '@/lib/defaults';
 import { EditHistoryTracker } from '@/lib/editHistory';
@@ -562,7 +567,40 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         if (active) setActiveSyncTransport(activeTransport);
       },
       onPeersChange: (nextPeers) => {
-        if (active) setPeers(nextPeers);
+        if (!active) return;
+        setPeers(nextPeers);
+
+        // If user hasn't explicitly chosen a custom color, automatically re-pick a
+        // maximally distinct color when colliding with (or visually close to) an existing peer.
+        if (!hasCustomUserColor() && nextPeers.length > 1) {
+          const selfPeer = nextPeers.find((p) => p.isSelf);
+          const remotePeers = nextPeers.filter((p) => !p.isSelf);
+          if (selfPeer && remotePeers.length > 0) {
+            const localColor = localUserRef.current.color;
+            // Deterministic tie-breaker: Host keeps priority over guests; otherwise lower clientId keeps priority
+            const collidesWithPriorityPeer = remotePeers.some(
+              (p) =>
+                arePeerColorsTooClose(localColor, p.color) &&
+                (roleRef.current !== 'host' || p.clientId < selfPeer.clientId),
+            );
+            if (collidesWithPriorityPeer) {
+              const usedColors = remotePeers.map((p) => p.color);
+              const distinctColor = pickDistinctPeerColor(
+                usedColors,
+                `${localUserRef.current.name}:${selfPeer.clientId}`,
+              );
+              if (distinctColor.toLowerCase() !== localColor.toLowerCase()) {
+                setLocalUser((prev) => {
+                  const updated = { ...prev, color: distinctColor };
+                  localUserRef.current = updated;
+                  saveLocalUserName(updated.name, updated.color);
+                  return updated;
+                });
+                nextSession.updateLocalUser(localUserRef.current.name, distinctColor);
+              }
+            }
+          }
+        }
       },
       onHostOnlineChange: (online) => {
         if (!active) return;
@@ -1344,6 +1382,21 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       showStatus(`Renamed to ${nextName}`);
     },
     [setLocalUser, showStatus],
+  );
+
+  const handleChangeUserColor = useCallback(
+    (nextColor: string) => {
+      const cleanColor = sanitizeHexColor(nextColor);
+      markUserColorCustomized();
+      setLocalUser((prev) => {
+        if (prev.color.toLowerCase() === cleanColor.toLowerCase()) return prev;
+        const updated = { ...prev, color: cleanColor };
+        saveLocalUserName(updated.name, updated.color);
+        sessionRef.current?.updateLocalUser(updated.name, updated.color);
+        return updated;
+      });
+    },
+    [setLocalUser],
   );
 
   // --- Edit history actions ---
@@ -2139,6 +2192,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleDeletePastSession,
     handleClearAllLocalSessions,
     handleRenameUser,
+    handleChangeUserColor,
     handleSaveCheckpoint,
     recordBeforeRun,
     handleRestoreRevision,

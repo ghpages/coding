@@ -395,22 +395,120 @@ function randomRoomLetters(count: number): string {
   return out;
 }
 
-// GitHub Primer data-viz & semantic peer colors (accessible on both light & dark)
+// GitHub Primer data-viz & semantic peer colors (well-separated hues, accessible on light & dark)
 export const PEER_COLORS = [
-  '#2f81f7', // Primer blue
-  '#3fb950', // Primer green
-  '#a371f7', // Primer purple
-  '#d29922', // Primer amber
-  '#db61a2', // Primer pink
-  '#f78166', // Primer coral
-  '#39c5cf', // Primer teal
-  '#f0883e', // Primer orange
+  '#2f81f7', // Blue
+  '#3fb950', // Green
+  '#a371f7', // Purple
+  '#d29922', // Amber
+  '#db61a2', // Pink
+  '#39c5cf', // Teal
+  '#f0883e', // Orange
+  '#f85149', // Crimson
+  '#84cc16', // Lime
+  '#6366f1', // Indigo
 ];
 
 const HEX_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
 
 export function sanitizeHexColor(value: unknown, fallback = '#2f81f7'): string {
   return typeof value === 'string' && HEX_COLOR_RE.test(value) ? value : fallback;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = sanitizeHexColor(hex);
+  return [
+    Number.parseInt(clean.slice(1, 3), 16),
+    Number.parseInt(clean.slice(3, 5), 16),
+    Number.parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
+/**
+ * Computes perceptual color distance using the weighted redmean RGB metric (0 = identical, ~765 = max).
+ */
+export function perceptualColorDistance(hexA: string, hexB: string): number {
+  const [r1, g1, b1] = hexToRgb(hexA);
+  const [r2, g2, b2] = hexToRgb(hexB);
+  const rMean = (r1 + r2) / 2;
+  const dr = r1 - r2;
+  const dg = g1 - g2;
+  const db = b1 - b2;
+  return Math.sqrt(
+    (2 + rMean / 256) * dr * dr + 4 * dg * dg + (2 + (255 - rMean) / 256) * db * db,
+  );
+}
+
+/** Threshold below which two peer colors look too visually similar in a collaborative room. */
+export const MIN_DISTINCT_PEER_COLOR_DISTANCE = 135;
+
+export function arePeerColorsTooClose(hexA: string, hexB: string): boolean {
+  return perceptualColorDistance(hexA, hexB) < MIN_DISTINCT_PEER_COLOR_DISTANCE;
+}
+
+/**
+ * Picks a peer color from `PEER_COLORS` that maximizes the minimum perceptual distance
+ * from all `usedColors` already present in the room.
+ */
+export function pickDistinctPeerColor(
+  usedColors: ReadonlyArray<string>,
+  seed?: string,
+): string {
+  const normalizedUsed = usedColors
+    .filter((c) => typeof c === 'string' && HEX_COLOR_RE.test(c))
+    .map((c) => c.toLowerCase());
+  if (normalizedUsed.length === 0) {
+    return pickPeerColor(seed);
+  }
+
+  const scored = PEER_COLORS.map((candidate) => {
+    let minDist = Infinity;
+    for (const used of normalizedUsed) {
+      const dist = perceptualColorDistance(candidate, used);
+      if (dist < minDist) minDist = dist;
+    }
+    return { candidate, minDist };
+  });
+
+  const bestDist = Math.max(...scored.map((s) => s.minDist));
+  const topCandidates = scored
+    .filter((s) => bestDist - s.minDist <= 12)
+    .map((s) => s.candidate);
+
+  if (topCandidates.length === 1) {
+    return topCandidates[0];
+  }
+  if (!seed) {
+    return topCandidates[randomUint32() % topCandidates.length];
+  }
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  return topCandidates[hash % topCandidates.length];
+}
+
+const USER_COLOR_CUSTOM_STORAGE_KEY = 'coding-pages:user-color-custom';
+
+export function hasCustomUserColor(): boolean {
+  try {
+    return (
+      typeof localStorage !== 'undefined' &&
+      localStorage.getItem(USER_COLOR_CUSTOM_STORAGE_KEY) === '1'
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function markUserColorCustomized(): void {
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(USER_COLOR_CUSTOM_STORAGE_KEY, '1');
+    }
+  } catch {
+    // ignore storage errors
+  }
 }
 
 export function sanitizeDisplayName(value: unknown, fallback = 'Peer'): string {

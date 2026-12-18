@@ -473,6 +473,7 @@ export function App() {
           runtimeState={runtime.runtimeState}
           settings={settings}
           userName={localUser.name}
+          userColor={localUser.color}
           accessMode={room.accessMode}
           timedMode={room.timedMode}
           hostOnline={room.hostOnline}
@@ -493,6 +494,7 @@ export function App() {
           onSwitchSession={room.handleSwitchSession}
           onDeleteSession={room.handleDeletePastSession}
           onRenameUser={room.handleRenameUser}
+          onChangeUserColor={room.handleChangeUserColor}
           onToggleVim={() =>
             setSettings((prev) => ({ ...prev, vimEnabled: !prev.vimEnabled }))
           }
@@ -875,6 +877,7 @@ export function App() {
               lastRunOk={room.lastRunOk}
               roomId={room.roomId}
               userName={localUser.name}
+              userColor={localUser.color}
               peers={room.peers}
               accessMode={room.accessMode}
               timedMode={room.timedMode}
@@ -899,6 +902,7 @@ export function App() {
               onCopyRoomLink={room.handleCopyRoomLink}
               onCopySnapshotLink={room.handleCopySnapshotLink}
               onRenameUser={room.handleRenameUser}
+              onChangeUserColor={room.handleChangeUserColor}
               onChangeAccessMode={room.handleChangeAccessMode}
               onToggleTimedMode={room.handleToggleTimedMode}
               onChangeSyncMode={room.handleChangeSyncMode}

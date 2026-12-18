@@ -6,11 +6,14 @@ import {
   PEER_COLORS,
   STARTER_CODE,
   STARTER_MARKDOWN_BY_LOCALE,
+  arePeerColorsTooClose,
   generateRoomId,
   generateUserName,
   getStarterCode,
   isStarterCode,
   loadSavedSettings,
+  perceptualColorDistance,
+  pickDistinctPeerColor,
   pickPeerColor,
 } from './defaults';
 import type { Language } from '@/types';
@@ -99,5 +102,22 @@ describe('defaults and language metadata', () => {
       expect(isStarterCode(md)).toBe(true);
     }
     expect(isStarterCode('custom user content')).toBe(false);
+  });
+
+  it('automatically picks maximally distinct peer colors avoiding close/colliding hues', () => {
+    expect(arePeerColorsTooClose('#2f81f7', '#2f81f7')).toBe(true);
+    expect(arePeerColorsTooClose('#2f81f7', '#388bfd')).toBe(true);
+    expect(arePeerColorsTooClose('#2f81f7', '#f0883e')).toBe(false);
+
+    // Sequentially assign colors for 6 peers and verify every pair stays perceptually separated
+    const assigned: string[] = [];
+    for (let i = 0; i < 6; i += 1) {
+      const next = pickDistinctPeerColor(assigned, `peer-${i}`);
+      for (const prev of assigned) {
+        expect(next.toLowerCase()).not.toBe(prev.toLowerCase());
+        expect(perceptualColorDistance(next, prev)).toBeGreaterThanOrEqual(135);
+      }
+      assigned.push(next);
+    }
   });
 });
