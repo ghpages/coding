@@ -28,8 +28,9 @@ import {
 import {
   DEFAULT_LANGUAGE,
   LANGUAGE_META,
-  STARTER_CODE,
   generateRoomId,
+  getStarterCode,
+  isStarterCode,
   saveLocalUserName,
 } from '@/lib/defaults';
 import { EditHistoryTracker } from '@/lib/editHistory';
@@ -93,8 +94,6 @@ import type {
   SyncState,
   SyncTransportMode,
 } from '@/types';
-
-const STARTER_SET = new Set(Object.values(STARTER_CODE).map((s) => s.trim()));
 
 interface InitialRoute {
   roomId: string;
@@ -977,7 +976,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           } catch (err) {
             if (!active) return;
             if (isNewRoom) {
-              nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+              nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
               activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
               setLanguage(activeLang);
             }
@@ -986,12 +985,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             );
           }
         } else if (isNewRoom) {
-          nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+          nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
           activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
           setLanguage(activeLang);
         }
       } else if (isNewRoom) {
-        nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+        nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
         activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
         setLanguage(activeLang);
       } else {
@@ -1059,8 +1058,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       setUploadedFilename(null);
       if (activeSession) {
         const currentCode = activeSession.getCode().trim();
-        if (currentCode === '' || STARTER_SET.has(currentCode)) {
-          activeSession.replaceContent(STARTER_CODE[nextLang], nextLang);
+        if (currentCode === '' || isStarterCode(currentCode)) {
+          activeSession.replaceContent(getStarterCode(nextLang), nextLang);
         } else {
           activeSession.setLanguage(nextLang);
         }

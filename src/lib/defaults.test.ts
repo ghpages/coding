@@ -5,8 +5,11 @@ import {
   LANGUAGE_META,
   PEER_COLORS,
   STARTER_CODE,
+  STARTER_MARKDOWN_BY_LOCALE,
   generateRoomId,
   generateUserName,
+  getStarterCode,
+  isStarterCode,
   loadSavedSettings,
   pickPeerColor,
 } from './defaults';
@@ -83,5 +86,18 @@ describe('defaults and language metadata', () => {
         configurable: true,
       });
     }
+  });
+
+  it('provides localized Markdown starter templates with H1 title and basic examples', () => {
+    for (const locale of ['en', 'zh-TW', 'ja'] as const) {
+      const md = getStarterCode('markdown', locale);
+      expect(md).toBe(STARTER_MARKDOWN_BY_LOCALE[locale]);
+      expect(md).toMatch(/^#\s+\S+/m);
+      expect(md).toMatch(/^##\s+\S+/m);
+      expect(md).toContain('```ts');
+      expect(md).toContain('- [x]');
+      expect(isStarterCode(md)).toBe(true);
+    }
+    expect(isStarterCode('custom user content')).toBe(false);
   });
 });

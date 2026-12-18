@@ -1,4 +1,5 @@
 import { randomUint32 } from './crypto';
+import { detectInitialLocale, type AppLocale } from './i18n';
 import type { EditorSettings, Language, ThemeMode } from '../types';
 
 export const DEFAULT_LANGUAGE: Language = 'markdown';
@@ -249,11 +250,94 @@ print("Swift ready — completed \\(completed)/\\(tasks.count) tasks")
 let squares = (1...5).map { $0 * $0 }
 print("Squares: \\(squares)")
 `,
-  markdown: `Start writing together — changes sync in real time with end-to-end encryption.
+  markdown: `# Shared Notes
 
-Select any text to format, click **+** on the left to insert checklists, code blocks, images, or GitHub Gists, or type \`#\` to add headings and open the document outline.
+Welcome! Everything here syncs in real time with **end-to-end encryption** — no backend database, no sign-up required.
+
+## Agenda
+
+- [x] Share this room link to collaborate live
+- [ ] Hover any paragraph to add an inline comment on the right
+- [ ] Click **+** on the left to insert checklists, code blocks, images, or GitHub Gists
+
+## Code Example
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+## Quick Tips
+
+> Hover any heading to fold its section or copy a direct \`#anchor\` link. Drag the left outline minimap to scrub quickly through long documents.
 `,
 };
+
+export const STARTER_MARKDOWN_BY_LOCALE: Record<AppLocale, string> = {
+  en: STARTER_CODE.markdown,
+  'zh-TW': `# 協作筆記
+
+歡迎使用！這裡的內容會透過**端對端加密**即時同步，無需登入，也不經由後端資料庫儲存。
+
+## 今日重點
+
+- [x] 分享此房間連結即可開始多人即時協作
+- [ ] 將游標移到段落上點選右側評論鈕，或選取文字新增行內評論
+- [ ] 點選左側 **+** 插入待辦清單、程式碼區塊、圖片或 GitHub Gist
+
+## 程式碼範例
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+## 小技巧
+
+> 將游標移到任意標題上即可摺疊章節或複製 \`#錨點\` 連結；長按拖曳左側大綱縮圖即可快速捲動文件。
+`,
+  ja: `# 共有ノート
+
+ようこそ！ここに入力した内容は**エンドツーエンド暗号化**でリアルタイム同期されます（ログイン不要・サーバー保存なし）。
+
+## アジェンダ
+
+- [x] ルームリンクを共有してリアルタイム共同編集を開始
+- [ ] 段落にホバーして右側のボタンからコメント、またはテキスト選択で範囲コメントを追加
+- [ ] 左側の **+** からチェックリスト・コードブロック・画像・GitHub Gist を挿入
+
+## コード例
+
+\`\`\`ts
+export function greet(name: string): string {
+  return \`Hello, \${name}!\`;
+}
+\`\`\`
+
+## ヒント
+
+> 見出しにホバーするとセクションの折りたたみや \`#アンカー\` リンクのコピーができます。左のアウトラインミニマップを長押しドラッグすると素早くスクロールできます。
+`,
+};
+
+const ALL_STARTER_TRIMMED: ReadonlySet<string> = new Set([
+  ...Object.values(STARTER_CODE).map((s) => s.trim()),
+  ...Object.values(STARTER_MARKDOWN_BY_LOCALE).map((s) => s.trim()),
+]);
+
+export function getStarterCode(language: Language, locale?: AppLocale): string {
+  if (language === 'markdown') {
+    const resolved = locale ?? detectInitialLocale();
+    return STARTER_MARKDOWN_BY_LOCALE[resolved] ?? STARTER_CODE.markdown;
+  }
+  return STARTER_CODE[language];
+}
+
+export function isStarterCode(code: string): boolean {
+  return ALL_STARTER_TRIMMED.has(code.trim());
+}
 
 const ADJECTIVES = [
   'swift',
