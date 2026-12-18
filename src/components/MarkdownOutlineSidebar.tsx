@@ -331,7 +331,6 @@ export function MarkdownOutlineSidebar({
                         type="button"
                         onClick={() => {
                           onSelectItem(item);
-                          setHoverOpen(false);
                         }}
                         title={item.text}
                         aria-current={isActive ? 'location' : undefined}
