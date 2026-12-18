@@ -1137,7 +1137,10 @@ export function MarkdownEditor({
     () => comments.filter((c) => !c.resolved).length,
     [comments],
   );
-  const isCompactComments = bodyRowWidth < (outlineVisible ? 1120 : 980);
+  const isCompactComments = bodyRowWidth < (outlineVisible ? 1320 : 1110);
+  // When wide enough that the centered 740px column already has >=276px of empty right margin,
+  // float margin comments purely in that right whitespace so the article doesn't even shift horizontally.
+  const canFloatCommentsInRightGutter = bodyRowWidth >= (outlineVisible ? 1560 : 1360);
   const hasMarginCommentItems = openCommentsCount > 0 || Boolean(pendingCommentTarget);
   const showMarginComments =
     !isCompactComments &&
@@ -1232,12 +1235,34 @@ export function MarkdownEditor({
   const handleSelectCommentThread = useCallback((commentId: string) => {
     setActiveCommentId(commentId);
     const article = articleWrapRef.current;
+    const container = scrollContainerRef.current;
     if (!article) return;
     const target = article.querySelector(
       `mark.md-inline-comment[data-comment-id="${CSS.escape(commentId)}"]`,
     ) as HTMLElement | null;
-    if (target) {
-      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (!target) return;
+    if (container) {
+      const targetRect = target.getBoundingClientRect();
+      const containerRect = container.getBoundingClientRect();
+      const margin = 16;
+      // Only scroll if the anchored text is actually outside the current viewport
+      if (
+        targetRect.top >= containerRect.top + margin &&
+        targetRect.bottom <= containerRect.bottom - margin
+      ) {
+        return;
+      }
+      const desiredTop = Math.max(
+        0,
+        Math.round(
+          container.scrollTop +
+            (targetRect.top - containerRect.top) -
+            containerRect.height * 0.35,
+        ),
+      );
+      container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+    } else {
+      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
   }, []);
 
@@ -2462,14 +2487,20 @@ export function MarkdownEditor({
           className="h-full overflow-y-auto overflow-x-hidden pl-12 pr-4 sm:pl-14 sm:pr-8 py-6 sm:py-9"
         >
           <div
-            className={`mx-auto flex items-start justify-center gap-5 transition-[max-width] duration-150 ${
-              showMarginComments ? 'max-w-[1032px]' : 'max-w-[740px]'
+            className={`relative mx-auto flex items-start justify-center gap-5 ${
+              showMarginComments && !canFloatCommentsInRightGutter
+                ? 'max-w-[1032px]'
+                : 'max-w-[740px]'
             }`}
           >
           <div
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
-            className={`relative w-full max-w-[740px] pr-10 sm:pr-11 transition-[padding] duration-150 ${
+            className={`relative pr-10 sm:pr-11 transition-[padding] duration-150 ${
+              showMarginComments && !canFloatCommentsInRightGutter
+                ? 'w-[740px] shrink-0'
+                : 'w-full max-w-[740px]'
+            } ${
               showDocLineNumbers ? 'pl-[68px] sm:pl-[74px]' : 'pl-10 sm:pl-12'
             }`}
           >
@@ -2996,23 +3027,31 @@ export function MarkdownEditor({
           </div>
 
           {showMarginComments && (
-            <MarkdownMarginComments
-              threads={comments}
-              anchorTops={commentAnchorTops}
-              activeCommentId={activeCommentId}
-              pendingTarget={pendingCommentTarget}
-              readOnly={readOnly}
-              onSubmitPendingComment={handleSubmitPendingComment}
-              onCancelPendingComment={handleCancelPendingComment}
-              onSelectThread={handleSelectCommentThread}
-              onReplyThread={handleReplyComment}
-              onToggleResolveThread={handleToggleResolveComment}
-              onDeleteThread={handleDeleteComment}
-              onOpenResolvedList={() => {
-                setCommentsDrawerFilter('resolved');
-                setCommentsDrawerOpen(true);
-              }}
-            />
+            <div
+              className={
+                canFloatCommentsInRightGutter
+                  ? 'absolute left-full top-0 ml-5 w-[256px]'
+                  : 'shrink-0'
+              }
+            >
+              <MarkdownMarginComments
+                threads={comments}
+                anchorTops={commentAnchorTops}
+                activeCommentId={activeCommentId}
+                pendingTarget={pendingCommentTarget}
+                readOnly={readOnly}
+                onSubmitPendingComment={handleSubmitPendingComment}
+                onCancelPendingComment={handleCancelPendingComment}
+                onSelectThread={handleSelectCommentThread}
+                onReplyThread={handleReplyComment}
+                onToggleResolveThread={handleToggleResolveComment}
+                onDeleteThread={handleDeleteComment}
+                onOpenResolvedList={() => {
+                  setCommentsDrawerFilter('resolved');
+                  setCommentsDrawerOpen(true);
+                }}
+              />
+            </div>
           )}
           </div>
         </div>

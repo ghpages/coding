@@ -187,6 +187,21 @@ function CommentThreadCard({
   );
 }
 
+function findVerticalScrollContainer(el: HTMLElement | null): HTMLElement | null {
+  let cur = el?.parentElement ?? null;
+  while (cur) {
+    const style = window.getComputedStyle(cur);
+    if (
+      (style.overflowY === 'auto' || style.overflowY === 'scroll') &&
+      cur.scrollHeight > cur.clientHeight + 1
+    ) {
+      return cur;
+    }
+    cur = cur.parentElement;
+  }
+  return null;
+}
+
 function NewCommentComposerCard({
   pendingTarget,
   onSubmit,
@@ -198,12 +213,35 @@ function NewCommentComposerCard({
 }) {
   const { t } = useI18n();
   const [draft, setDraft] = useState('');
+  const formRef = useRef<HTMLFormElement | null>(null);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
 
   useEffect(() => {
     setDraft('');
     const raf = window.requestAnimationFrame(() => {
-      textareaRef.current?.focus();
+      const textarea = textareaRef.current;
+      if (textarea) {
+        try {
+          textarea.focus({ preventScroll: true });
+        } catch {
+          textarea.focus();
+        }
+      }
+      // Keep scroll position untouched unless the composer card actually overflows the viewport
+      const card = formRef.current;
+      const scroller = findVerticalScrollContainer(card);
+      if (card && scroller) {
+        const cardRect = card.getBoundingClientRect();
+        const scrollerRect = scroller.getBoundingClientRect();
+        const margin = 12;
+        if (cardRect.bottom > scrollerRect.bottom - margin) {
+          const delta = Math.ceil(cardRect.bottom - (scrollerRect.bottom - margin));
+          scroller.scrollBy({ top: delta, behavior: 'smooth' });
+        } else if (cardRect.top < scrollerRect.top + margin) {
+          const delta = Math.floor(cardRect.top - (scrollerRect.top + margin));
+          scroller.scrollBy({ top: delta, behavior: 'smooth' });
+        }
+      }
     });
     return () => window.cancelAnimationFrame(raf);
   }, [pendingTarget]);
@@ -217,6 +255,7 @@ function NewCommentComposerCard({
 
   return (
     <form
+      ref={formRef}
       onSubmit={(e) => {
         e.preventDefault();
         submitNow();
