@@ -4,6 +4,7 @@ import {
   clampCommentRange,
   createCommentThread,
   formatRelativeCommentTime,
+  layoutMarginCommentCards,
   sanitizeCommentThread,
   shouldShowCommentsSidebar,
   sortCommentThreads,
@@ -119,5 +120,21 @@ describe('inline comments model & helpers', () => {
     expect(clampCommentRange(-5, 200, 40)).toEqual({ from: 0, to: 40 });
     expect(clampCommentRange(10, 10, 40)).toBeNull();
     expect(clampCommentRange(50, 60, 40)).toBeNull();
+  });
+
+  it('lays out floating margin comment cards aligned to anchors without overlapping', () => {
+    const layout = layoutMarginCommentCards(
+      [
+        { id: 'c-2', desiredTop: 50, estimatedHeight: 110 },
+        { id: 'c-1', desiredTop: 20, estimatedHeight: 100 },
+        { id: 'c-3', desiredTop: 400, estimatedHeight: 90 },
+      ],
+      10,
+    );
+    expect(layout.get('c-1')).toBe(20);
+    // c-2 wanted 50, pushed down to 20 + 100 + 10 = 130 so it never overlaps c-1
+    expect(layout.get('c-2')).toBe(130);
+    // c-3 stays aligned at its exact anchor 400
+    expect(layout.get('c-3')).toBe(400);
   });
 });

@@ -8,6 +8,8 @@ export interface PendingCommentTarget {
   to: number;
   quote: string;
   scope: CommentAnchorScope;
+  /** Optional vertical anchor position (px relative to article wrapper) for inline margin composer */
+  top?: number;
 }
 
 export interface CommentReply {
@@ -190,6 +192,34 @@ export function clampCommentRange(
   const end = Math.max(0, Math.min(Math.floor(Math.max(from, to)), docSize));
   if (end <= start) return null;
   return { from: start, to: end };
+}
+
+export interface MarginCommentLayoutInput {
+  id: string;
+  desiredTop: number;
+  estimatedHeight: number;
+}
+
+/**
+ * Computes collision-free vertical `top` positions (px) for Google Docs-style floating
+ * margin comment cards aligned beside their document highlights.
+ */
+export function layoutMarginCommentCards(
+  items: readonly MarginCommentLayoutInput[],
+  gap = 10,
+): Map<string, number> {
+  const sorted = [...items].sort((a, b) => a.desiredTop - b.desiredTop);
+  const positions = new Map<string, number>();
+  let cursorY = 0;
+
+  for (const item of sorted) {
+    const safeDesired = Math.max(0, Math.round(item.desiredTop));
+    const placedTop = Math.max(safeDesired, cursorY);
+    positions.set(item.id, placedTop);
+    cursorY = placedTop + Math.max(60, Math.round(item.estimatedHeight)) + gap;
+  }
+
+  return positions;
 }
 
 export function formatRelativeCommentTime(

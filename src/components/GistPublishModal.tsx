@@ -21,6 +21,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { copyText } from '@/lib/clipboard';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
 import {
   CLASSIC_GIST_PAT_URL,
   FINE_GRAINED_PAT_URL,
@@ -118,7 +119,11 @@ export function GistPublishModal({
     const cfg = loadDeviceFlowConfig();
     setDeviceClientId(cfg.clientId);
     setDeviceProxyUrl(cfg.proxyUrl);
-    setFilename(linkedGist?.filename || LANGUAGE_META[language].filename);
+    const defaultFilename =
+      language === 'markdown'
+        ? deriveMarkdownFilenameFromSource(currentCode)
+        : LANGUAGE_META[language].filename;
+    setFilename(linkedGist?.filename || defaultFilename);
     setLoadUrlInput(linkedGist?.url || '');
     setAuthError(null);
     setLoadError(null);

@@ -870,3 +870,105 @@
 [data-doc-line-numbers="on"] .markdown-prose > h3::before {
   top: 0.3em;
 }
+
+/* Collapsible Markdown Heading Sections */
+.markdown-prose > .md-section-hidden {
+  display: none !important;
+}
+
+.markdown-prose > .md-heading-collapsed {
+  position: relative;
+}
+
+.markdown-prose > .md-heading-collapsed::after {
+  content: attr(data-collapsed-count);
+  display: inline-flex;
+  align-items: center;
+  margin-left: 0.5rem;
+  padding: 0 0.4rem;
+  height: 1.2rem;
+  vertical-align: middle;
+  border-radius: 999px;
+  border: 1px solid var(--border-default);
+  background-color: var(--bg-canvas-subtle);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--fg-muted);
+  user-select: none;
+}
+
+@keyframes md-heading-pulse {
+  0% {
+    background-color: var(--accent-subtle);
+    box-shadow: 0 0 0 3px var(--accent-subtle);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: 0 0 0 0 transparent;
+  }
+}
+
+.markdown-prose > .md-heading-jump-highlight {
+  border-radius: 6px;
+  animation: md-heading-pulse 1.5s ease-out;
+}
+
+/* Multi-author collaborative per-block color stripe in Markdown Doc mode
+   (uses background-image so it never collides with ::before line numbers or ::after fold counts) */
+.markdown-prose > .md-author-line {
+  position: relative;
+  padding-left: 10px;
+  margin-left: -10px;
+  background-image: linear-gradient(var(--author-primary), var(--author-primary));
+  background-repeat: no-repeat;
+  background-position: 0 2px;
+  background-size: 3px calc(100% - 4px);
+}
+
+.markdown-prose > .md-author-line.md-author-line-multi {
+  background-image: linear-gradient(
+    to bottom,
+    var(--author-primary) 0%,
+    var(--author-primary) 62%,
+    transparent 62%,
+    transparent 68%,
+    var(--author-secondary) 68%,
+    var(--author-secondary) 100%
+  );
+}
+
+/* Multi-author collaborative per-line color gutter in CodeMirror */
+.cm-author-gutter {
+  width: 6px;
+  min-width: 6px;
+}
+
+.cm-author-gutter .cm-gutterElement {
+  padding: 0 1px !important;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.cm-author-bar {
+  display: block;
+  width: 3px;
+  height: calc(100% - 3px);
+  min-height: 14px;
+  border-radius: 2px;
+  background-color: var(--author-primary);
+}
+
+.cm-author-bar.cm-author-bar-multi {
+  background: linear-gradient(
+    to bottom,
+    var(--author-primary) 0%,
+    var(--author-primary) 62%,
+    transparent 62%,
+    transparent 68%,
+    var(--author-secondary) 68%,
+    var(--author-secondary) 100%
+  );
+}

@@ -6,6 +6,7 @@ import {
   Info,
   XCircle,
 } from 'lucide-react';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type { ConsoleEntry, ConsoleLevel, Language } from '@/types';
 
@@ -60,6 +61,7 @@ function LogLevelIcon({ level }: { level: ConsoleLevel }) {
 }
 
 export function OutputTab({ entries, language }: OutputTabProps) {
+  const { t } = useI18n();
   const scrollRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -80,28 +82,16 @@ export function OutputTab({ entries, language }: OutputTabProps) {
         <div className="flex h-full flex-col items-center justify-center gap-4 p-6 text-center">
           <div className="space-y-1">
             <p className="font-sans text-[13.5px] font-medium text-[var(--fg-default)]">
-              Ready to run {LANGUAGE_META[language].label}
+              {t('output.readyToRun', { language: LANGUAGE_META[language].label })}
             </p>
             <p className="font-sans text-[12.5px] text-[var(--fg-muted)] max-w-[42ch]">
               {LANGUAGE_META[language].privacySummary}
             </p>
           </div>
 
-          <div className="flex flex-col gap-2 text-[12px] text-[var(--fg-muted)] font-sans">
-            <div className="flex items-center justify-center gap-1.5 flex-wrap">
-              <kbd className="primer-kbd">Ctrl</kbd>
-              <span>+</span>
-              <kbd className="primer-kbd">Enter</kbd>
-              <span>(or</span>
-              <kbd className="primer-kbd">:w</kbd>
-              <span>in Vim) to execute</span>
-            </div>
-            <div className="flex items-center justify-center gap-1.5 flex-wrap">
-              <kbd className="primer-kbd">Ctrl</kbd>
-              <span>+</span>
-              <kbd className="primer-kbd">K</kbd>
-              <span>to clear console</span>
-            </div>
+          <div className="flex flex-col gap-1.5 text-[12px] text-[var(--fg-muted)] font-sans">
+            <span>{t('output.runHint')}</span>
+            <span>{t('output.clearHint')}</span>
           </div>
         </div>
       ) : (

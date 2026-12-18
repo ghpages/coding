@@ -5,6 +5,10 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import {
+  sanitizeAuthorEntry,
+  type AuthorDirectoryEntry,
+} from './authorAttribution';
+import {
   MAX_COMMENT_THREADS,
   sanitizeCommentThread,
   sortCommentThreads,
@@ -347,9 +351,16 @@ export class CollabSession {
   readonly yOutputMeta: Y.Map<unknown>;
   readonly yDrawings: Y.Array<DrawingStroke>;
   readonly yComments: Y.Map<CommentThread>;
+  readonly yAuthors: Y.Map<AuthorDirectoryEntry>;
   readonly awareness: awarenessProtocol.Awareness;
   readonly undoManager: Y.UndoManager;
   readonly indexeddbReady: Promise<void>;
+
+  private localUserName: string;
+  private localUserColor: string;
+  private authorDirectoryRegistered = false;
+  private itemArrivalSeq = 0;
+  private readonly itemArrivalOrder = new Map<string, number>();
 
   private roomKey: CryptoKey | null;
   private roomKeyB64: string | null;
@@ -425,6 +436,7 @@ export class CollabSession {
     this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
     this.yDrawings = this.doc.getArray<DrawingStroke>('drawings');
     this.yComments = this.doc.getMap<CommentThread>('comments');
+    this.yAuthors = this.doc.getMap<AuthorDirectoryEntry>('authors');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     // Unified UndoManager spans BOTH raw code/Markdown source (yText) and WYSIWYG Markdown
     // (yMarkdown) so Undo/Redo works seamlessly across Doc <-> Source switches.
@@ -434,6 +446,8 @@ export class CollabSession {
 
     const cleanName = sanitizeDisplayName(options.userName);
     const cleanColor = sanitizeHexColor(options.userColor);
+    this.localUserName = cleanName;
+    this.localUserColor = cleanColor;
     this.awareness.setLocalStateField('user', {
       name: cleanName,
       color: cleanColor,
@@ -442,6 +456,45 @@ export class CollabSession {
     this.awareness.setLocalStateField('hostRole', {
       isHost: this.isHost,
       ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
+    });
+
+    // Track exact live arrival order of inserted CRDT items for Last-Editor attribution
+    // and lazily register local author metadata in `yAuthors` when local edits happen.
+    this.doc.on('afterTransaction', (tr: Y.Transaction) => {
+      if (this.destroyed) return;
+      const before = tr.beforeState;
+      const after = tr.afterState;
+      let touchedContent = false;
+      after.forEach((afterClock, client) => {
+        const beforeClock = before.get(client) ?? 0;
+        if (afterClock > beforeClock) {
+          touchedContent = true;
+          this.itemArrivalSeq += 1;
+          const seq = this.itemArrivalSeq;
+          for (let c = beforeClock; c < afterClock; c++) {
+            this.itemArrivalOrder.set(`${client}:${c}`, seq);
+          }
+          if (this.itemArrivalOrder.size > 20_000) {
+            const excess = this.itemArrivalOrder.size - 16_000;
+            let removed = 0;
+            for (const k of this.itemArrivalOrder.keys()) {
+              this.itemArrivalOrder.delete(k);
+              removed += 1;
+              if (removed >= excess) break;
+            }
+          }
+        }
+      });
+      const changedParents = tr.changedParentTypes as unknown as Map<unknown, unknown>;
+      if (
+        touchedContent &&
+        tr.local &&
+        !this.readOnly &&
+        !this.authorDirectoryRegistered &&
+        (changedParents.has(this.yText) || changedParents.has(this.yMarkdown))
+      ) {
+        this.registerLocalAuthorIdentity();
+      }
     });
 
     // 1. Key-scoped local IndexedDB persistence (never mounted until room key is known)
@@ -1050,9 +1103,59 @@ export class CollabSession {
     this.emitPeers();
   }
 
+  private registerLocalAuthorIdentity(): void {
+    if (this.readOnly || this.destroyed) return;
+    this.authorDirectoryRegistered = true;
+    const key = String(this.doc.clientID);
+    const entry: AuthorDirectoryEntry = {
+      name: this.localUserName,
+      color: this.localUserColor,
+      updatedAt: Date.now(),
+    };
+    this.doc.transact(() => {
+      this.yAuthors.set(key, entry);
+    }, 'author-meta');
+  }
+
+  resolveAuthorByClientId(clientId: number): AuthorDirectoryEntry | null {
+    const raw = this.yAuthors.get(String(clientId));
+    const clean = sanitizeAuthorEntry(raw);
+    if (clean) return clean;
+    const awarenessState = this.awareness.getStates().get(clientId) as
+      | { user?: { name?: string; color?: string } }
+      | undefined;
+    if (awarenessState?.user?.name) {
+      return {
+        name: sanitizeDisplayName(awarenessState.user.name),
+        color: sanitizeHexColor(awarenessState.user.color),
+        updatedAt: 0,
+      };
+    }
+    if (clientId === this.doc.clientID) {
+      return {
+        name: this.localUserName,
+        color: this.localUserColor,
+        updatedAt: 0,
+      };
+    }
+    return null;
+  }
+
+  getItemEditOrder(clientId: number, clock: number): number {
+    const liveSeq = this.itemArrivalOrder.get(`${clientId}:${clock}`);
+    if (liveSeq !== undefined) {
+      // Live arrival order always dominates historical fallback timestamps
+      return 1_000_000_000_000 + liveSeq;
+    }
+    const author = this.resolveAuthorByClientId(clientId);
+    return (author?.updatedAt ?? 0) + clock;
+  }
+
   updateLocalUser(name: string, color: string): void {
     const cleanName = sanitizeDisplayName(name);
     const cleanColor = sanitizeHexColor(color);
+    this.localUserName = cleanName;
+    this.localUserColor = cleanColor;
     this.awareness.setLocalStateField('user', {
       name: cleanName,
       color: cleanColor,
@@ -1062,6 +1165,9 @@ export class CollabSession {
       isHost: this.isHost,
       ...(this.hostFingerprint ? { fp: this.hostFingerprint } : {}),
     });
+    if (!this.readOnly && this.authorDirectoryRegistered) {
+      this.registerLocalAuthorIdentity();
+    }
   }
 
   setLanguage(lang: Language): void {

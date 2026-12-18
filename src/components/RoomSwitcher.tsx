@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
+import { formatRelativeCommentTime } from '@/lib/comments';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type { AccessMode, SessionRecord } from '@/types';
 
@@ -20,14 +21,6 @@ interface RoomSwitcherProps {
   onDeleteSession: (roomId: string) => Promise<void>;
 }
 
-function formatRelativeTime(ts: number): string {
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
-  if (diffSec < 60) return 'just now';
-  if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
-  if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
-  return `${Math.floor(diffSec / 86400)}d ago`;
-}
-
 export function RoomSwitcher({
   roomId,
   syncDotClass,
@@ -39,7 +32,7 @@ export function RoomSwitcher({
   onSwitchSession,
   onDeleteSession,
 }: RoomSwitcherProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -114,7 +107,7 @@ export function RoomSwitcher({
             <ChevronDown className="h-3 w-3 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>Switch between rooms ({pastSessions.length})</TooltipContent>
+        <TooltipContent>{t('room.switchTooltip', { count: pastSessions.length })}</TooltipContent>
       </Tooltip>
 
       <Tooltip>
@@ -123,7 +116,7 @@ export function RoomSwitcher({
             variant="ghost"
             size="icon"
             onClick={() => void onCopyRoomLink()}
-            aria-label={`Copy room link for ${roomId}`}
+            aria-label={t('room.copyLink')}
           >
             {roomCopied ? (
               <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
@@ -134,10 +127,10 @@ export function RoomSwitcher({
         </TooltipTrigger>
         <TooltipContent>
           {accessMode === 'approval'
-            ? 'Copy signed invite link (requires host approval)'
+            ? t('room.copyApprovalTooltip')
             : accessMode === 'e2ee-view'
-              ? 'Copy view-only room link (anyone with link can view)'
-              : 'Copy editable room link (anyone with link can edit)'}
+              ? t('room.copyViewTooltip')
+              : t('room.copyEditTooltip')}
         </TooltipContent>
       </Tooltip>
 
@@ -150,7 +143,7 @@ export function RoomSwitcher({
               setOpen(false);
               onNewRoom();
             }}
-            aria-label="Create a new room"
+            aria-label={t('room.newRoom')}
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </Button>
@@ -248,17 +241,17 @@ export function RoomSwitcher({
                           {item.role === 'host' && (
                             <Badge variant="done" className="px-1.5 py-0 text-[10px] shrink-0">
                               <Crown className="h-2.5 w-2.5" aria-hidden="true" />
-                              <span>Host</span>
+                              <span>{t('header.role.host')}</span>
                             </Badge>
                           )}
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] text-[var(--fg-muted)] min-w-0">
                           <span className="font-mono truncate">
-                            {item.preview || 'Empty buffer'}
+                            {item.preview || t('room.emptyBuffer')}
                           </span>
                           <span aria-hidden="true">·</span>
                           <span className="shrink-0 tabular-nums">
-                            {formatRelativeTime(item.updatedAt)}
+                            {formatRelativeCommentTime(item.updatedAt, Date.now(), locale)}
                           </span>
                         </div>
                       </div>
@@ -269,13 +262,13 @@ export function RoomSwitcher({
                       size="icon"
                       aria-label={
                         item.role === 'host'
-                          ? `Delete room ${item.title} and reset clients`
-                          : `Remove room ${item.title}`
+                          ? t('room.deleteHostTooltip')
+                          : t('room.removeLocalTooltip')
                       }
                       title={
                         item.role === 'host'
-                          ? 'Delete session & reset all connected clients'
-                          : 'Remove from local saved rooms'
+                          ? t('room.deleteHostTooltip')
+                          : t('room.removeLocalTooltip')
                       }
                       onClick={(e) => {
                         e.stopPropagation();

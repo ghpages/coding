@@ -102,6 +102,30 @@ const EN_MESSAGES = {
   'room.savedSessions': 'Saved rooms',
   'room.noMatches': 'No matching rooms.',
   'room.current': 'Current',
+  'room.switchTooltip': 'Switch between rooms ({count})',
+  'room.copyApprovalTooltip': 'Copy signed invite link (requires host approval)',
+  'room.copyViewTooltip': 'Copy view-only room link (anyone with link can view)',
+  'room.copyEditTooltip': 'Copy editable room link (anyone with link can edit)',
+  'room.emptyBuffer': 'Empty buffer',
+  'room.deleteHostTooltip': 'Delete session & reset all connected clients',
+  'room.removeLocalTooltip': 'Remove from local saved rooms',
+  'header.renameSelfTooltip': '{name} (you — click to rename)',
+  'editor.hideAnnotations': 'Hide drawing annotations',
+  'editor.showAnnotations': 'Show drawing annotations',
+  'editor.placeholderHeading': 'Heading…',
+  'editor.placeholderBody': 'Write something, or click + on the left to insert blocks or a GitHub Gist…',
+  'approval.approveEdit': 'Approve · Edit',
+  'approval.editShort': 'Edit',
+  'approval.viewOnly': 'View-only',
+  'approval.viewShort': 'View',
+  'approval.deny': 'Deny',
+  'approval.requestingAccess': '{name} is requesting access',
+  'approval.moreRequests': '(+{count} more)',
+  'output.readyToRun': 'Ready to run {language}',
+  'output.runHint': 'Ctrl+Enter (or :w in Vim) to execute',
+  'output.clearHint': 'Ctrl+K to clear console',
+  'banner.sendAndRun': 'Send & Run',
+  'comments.resolvedList': 'Resolved ({count})',
 
   // Mobile Tabs & Side Panel
   'tabs.doc': 'Doc',
@@ -262,6 +286,20 @@ const EN_MESSAGES = {
   'banner.snapshotLoaded': 'Loaded shared offline snapshot.',
   'banner.forkNewRoom': 'Fork to New Room',
   'banner.dismiss': 'Dismiss',
+
+  // Collaborative Multi-Author Line/Block Attribution
+  'author.singleTooltip': 'Author: {name}',
+  'author.multiTooltip': 'Most: {primary} ({percent}%) · Last edit: {last}',
+
+  // Collapsible Heading Sections & Anchor Links
+  'heading.collapse': 'Collapse section',
+  'heading.expand': 'Expand section',
+  'heading.copyLink': 'Copy & jump to heading link',
+  'heading.linkCopied': 'Copied link to "{title}"',
+  'heading.collapsedBadge': '+{count}',
+
+  // Outline Minimap Viewport & Scrubbing
+  'minimap.dragHint': 'Press & drag to scroll · Click to open outline',
 } as const;
 
 export type TranslationKey = keyof typeof EN_MESSAGES;
@@ -307,6 +345,30 @@ const ZH_TW_MESSAGES: Record<TranslationKey, string> = {
   'room.savedSessions': '已存房間',
   'room.noMatches': '找不到符合的房間。',
   'room.current': '目前',
+  'room.switchTooltip': '切換房間（共 {count} 個）',
+  'room.copyApprovalTooltip': '複製簽章邀請連結（需主辦者核准）',
+  'room.copyViewTooltip': '複製唯讀房間連結（有連結即可檢視）',
+  'room.copyEditTooltip': '複製可編輯房間連結（有連結即可編輯）',
+  'room.emptyBuffer': '空白內容',
+  'room.deleteHostTooltip': '刪除工作階段並清除所有連線客戶端',
+  'room.removeLocalTooltip': '從本機已存房間移除',
+  'header.renameSelfTooltip': '{name}（你 — 點擊改名）',
+  'editor.hideAnnotations': '隱藏繪圖標註',
+  'editor.showAnnotations': '顯示繪圖標註',
+  'editor.placeholderHeading': '標題…',
+  'editor.placeholderBody': '開始輸入，或點選左側 + 插入區塊與 GitHub Gist…',
+  'approval.approveEdit': '核准 · 可編輯',
+  'approval.editShort': '編輯',
+  'approval.viewOnly': '僅檢視',
+  'approval.viewShort': '檢視',
+  'approval.deny': '拒絕',
+  'approval.requestingAccess': '{name} 請求加入房間',
+  'approval.moreRequests': '（另有 {count} 筆請求）',
+  'output.readyToRun': '準備執行 {language}',
+  'output.runHint': '按 Ctrl+Enter（或在 Vim 輸入 :w）執行',
+  'output.clearHint': '按 Ctrl+K 清除主控台輸出',
+  'banner.sendAndRun': '傳送並執行',
+  'comments.resolvedList': '已解決 ({count})',
 
   // Mobile Tabs & Side Panel
   'tabs.doc': '文件',
@@ -464,6 +526,20 @@ const ZH_TW_MESSAGES: Record<TranslationKey, string> = {
   'banner.snapshotLoaded': '已載入分享的離線快照。',
   'banner.forkNewRoom': '複製到新房間',
   'banner.dismiss': '關閉',
+
+  // Collaborative Multi-Author Line/Block Attribution
+  'author.singleTooltip': '撰寫者：{name}',
+  'author.multiTooltip': '最多：{primary}（{percent}%）· 最後編輯：{last}',
+
+  // Collapsible Heading Sections & Anchor Links
+  'heading.collapse': '摺疊章節',
+  'heading.expand': '展開章節',
+  'heading.copyLink': '複製並跳轉到此標題連結',
+  'heading.linkCopied': '已複製「{title}」標題連結',
+  'heading.collapsedBadge': '+{count}',
+
+  // Outline Minimap Viewport & Scrubbing
+  'minimap.dragHint': '長按拖曳快速捲動 · 點擊展開大綱',
 };
 
 const JA_MESSAGES: Record<TranslationKey, string> = {
@@ -507,6 +583,30 @@ const JA_MESSAGES: Record<TranslationKey, string> = {
   'room.savedSessions': '保存済みルーム',
   'room.noMatches': '一致するルームがありません。',
   'room.current': '現在',
+  'room.switchTooltip': 'ルームを切り替え（{count} 件）',
+  'room.copyApprovalTooltip': '署名付き招待リンクをコピー（ホスト承認が必要）',
+  'room.copyViewTooltip': '閲覧専用リンクをコピー（リンクを知っている人が閲覧可）',
+  'room.copyEditTooltip': '編集可能リンクをコピー（リンクを知っている人が編集可）',
+  'room.emptyBuffer': '空のバッファ',
+  'room.deleteHostTooltip': 'セッションを削除して全クライアントをリセット',
+  'room.removeLocalTooltip': 'ローカル保存一覧から削除',
+  'header.renameSelfTooltip': '{name}（あなた — クリックして名前変更）',
+  'editor.hideAnnotations': '描画アノテーションを隠す',
+  'editor.showAnnotations': '描画アノテーションを表示',
+  'editor.placeholderHeading': '見出し…',
+  'editor.placeholderBody': '入力を始めるか、左側の + からブロックや GitHub Gist を挿入…',
+  'approval.approveEdit': '承認 · 編集可',
+  'approval.editShort': '編集',
+  'approval.viewOnly': '閲覧のみ',
+  'approval.viewShort': '閲覧',
+  'approval.deny': '拒否',
+  'approval.requestingAccess': '{name} が参加をリクエストしています',
+  'approval.moreRequests': '（他 {count} 件）',
+  'output.readyToRun': '{language} を実行できます',
+  'output.runHint': 'Ctrl+Enter（Vim では :w）で実行',
+  'output.clearHint': 'Ctrl+K でコンソールをクリア',
+  'banner.sendAndRun': '送信して実行',
+  'comments.resolvedList': '解決済み ({count})',
 
   // Mobile Tabs & Side Panel
   'tabs.doc': 'ドキュメント',
@@ -665,6 +765,20 @@ const JA_MESSAGES: Record<TranslationKey, string> = {
   'banner.snapshotLoaded': '共有されたオフラインスナップショットを読み込みました。',
   'banner.forkNewRoom': '新ルームに複製',
   'banner.dismiss': '閉じる',
+
+  // Collaborative Multi-Author Line/Block Attribution
+  'author.singleTooltip': '編集者：{name}',
+  'author.multiTooltip': '最多：{primary}（{percent}%）· 最終編集：{last}',
+
+  // Collapsible Heading Sections & Anchor Links
+  'heading.collapse': 'セクションを折りたたむ',
+  'heading.expand': 'セクションを展開',
+  'heading.copyLink': '見出しリンクをコピーして移動',
+  'heading.linkCopied': '「{title}」の見出しリンクをコピーしました',
+  'heading.collapsedBadge': '+{count}',
+
+  // Outline Minimap Viewport & Scrubbing
+  'minimap.dragHint': '長押しドラッグでスクロール · クリックでアウトライン表示',
 };
 
 export const MESSAGES: Record<AppLocale, Record<TranslationKey, string>> = {

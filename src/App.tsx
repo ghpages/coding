@@ -489,14 +489,13 @@ export function App() {
                 aria-hidden="true"
               />
               <span>
-                <strong>{leadRequest.name}</strong> is requesting access
+                {t('approval.requestingAccess', { name: leadRequest.name })}
                 {room.pendingRequests.length > 1 && (
                   <span className="tabular-nums">
                     {' '}
-                    (+{room.pendingRequests.length - 1} more)
+                    {t('approval.moreRequests', { count: room.pendingRequests.length - 1 })}
                   </span>
                 )}
-                .
               </span>
               <Badge variant="default" className="font-mono text-[11px] tabular-nums">
                 SAS {leadRequest.sasCode}
@@ -560,10 +559,10 @@ export function App() {
             </div>
             <div className="flex items-center gap-1.5 shrink-0">
               <Button variant="accent" size="sm" onClick={runtime.confirmExternalRun}>
-                Send &amp; Run
+                {t('banner.sendAndRun')}
               </Button>
               <Button variant="ghost" size="sm" onClick={runtime.cancelExternalRun}>
-                Cancel
+                {t('comments.cancel')}
               </Button>
             </div>
           </div>
@@ -725,6 +724,7 @@ export function App() {
                         userColor={localUser.color}
                         readOnly={room.role === 'viewer'}
                         isHost={room.role === 'host'}
+                        peerCount={Math.max(1, room.peers.length)}
                         hidden={markdownRawSource}
                         vimEnabled={settings.vimEnabled}
                         lineWrap={settings.lineWrap}
@@ -763,6 +763,7 @@ export function App() {
                     userName={localUser.name}
                     userColor={localUser.color}
                     readOnly={room.role === 'viewer'}
+                    peerCount={Math.max(1, room.peers.length)}
                     displayFilename={room.uploadedFilename}
                     onRun={handleRun}
                     onClear={runtime.handleClear}

@@ -1,34 +1,54 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ListTree, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useI18n } from '@/hooks/useI18n';
 import type { MarkdownOutlineItem } from '@/lib/markdownOutline';
 
+export interface OutlineViewportRange {
+  /** 0..1 fraction of scrollHeight at top of viewport */
+  startRatio: number;
+  /** 0..1 fraction of scrollHeight at bottom of viewport */
+  endRatio: number;
+}
+
 interface MarkdownOutlineSidebarProps {
   items: MarkdownOutlineItem[];
   activeIndex: number;
   visible: boolean;
   isCompact: boolean;
+  viewportRange?: OutlineViewportRange;
+  visibleHeadingRange?: { start: number; end: number } | null;
   onSelectItem: (item: MarkdownOutlineItem) => void;
+  onScrubToRatio?: (ratio: number) => void;
   onCollapse: () => void;
   onExpand?: () => void;
 }
 
 const MINIMAP_LINE_WIDTHS = ['w-[18px]', 'w-[14px]', 'w-[10px]', 'w-[8px]'] as const;
+const LONG_PRESS_SCRUB_MS = 190;
 
 export function MarkdownOutlineSidebar({
   items,
   activeIndex,
   visible,
   isCompact,
+  viewportRange,
+  visibleHeadingRange,
   onSelectItem,
+  onScrubToRatio,
   onCollapse,
   onExpand,
 }: MarkdownOutlineSidebarProps) {
   const { t } = useI18n();
   const [hoverOpen, setHoverOpen] = useState(false);
+  const [isScrubbing, setIsScrubbing] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const minimapTrackRef = useRef<HTMLDivElement | null>(null);
+  const scrubPointerIdRef = useRef<number | null>(null);
+  const scrubStartYRef = useRef<number>(0);
+  const didScrubRef = useRef(false);
 
   const minLevel = useMemo(
     () => (items.length > 0 ? Math.min(...items.map((item) => item.level)) : 1),
@@ -39,14 +59,14 @@ export function MarkdownOutlineSidebar({
   useEffect(() => {
     if (visible || items.length === 0) {
       setHoverOpen(false);
+      setIsScrubbing(false);
     }
   }, [items.length, visible]);
 
   useEffect(() => {
     return () => {
-      if (closeTimerRef.current) {
-        window.clearTimeout(closeTimerRef.current);
-      }
+      if (closeTimerRef.current) window.clearTimeout(closeTimerRef.current);
+      if (longPressTimerRef.current) window.clearTimeout(longPressTimerRef.current);
     };
   }, []);
 
@@ -67,6 +87,7 @@ export function MarkdownOutlineSidebar({
   }, [hoverOpen, isCompact, onCollapse, visible]);
 
   const handleMouseEnter = () => {
+    if (isScrubbing) return;
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
       closeTimerRef.current = null;
@@ -75,6 +96,7 @@ export function MarkdownOutlineSidebar({
   };
 
   const handleMouseLeave = () => {
+    if (isScrubbing) return;
     if (closeTimerRef.current) {
       window.clearTimeout(closeTimerRef.current);
     }
@@ -84,53 +106,190 @@ export function MarkdownOutlineSidebar({
     }, 150);
   };
 
-  // Collapsed state: Notion-style floating scroll-progress minimap lines + hover popup
+  const scrubAtClientY = useCallback(
+    (clientY: number) => {
+      const track = minimapTrackRef.current;
+      if (!track || !onScrubToRatio) return;
+      const rect = track.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      onScrubToRatio(ratio);
+    },
+    [onScrubToRatio],
+  );
+
+  const clearLongPressTimer = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+  };
+
+  const handleMinimapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!onScrubToRatio || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    scrubPointerIdRef.current = e.pointerId;
+    scrubStartYRef.current = e.clientY;
+    didScrubRef.current = false;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore synthetic events
+    }
+
+    const startY = e.clientY;
+    clearLongPressTimer();
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      if (scrubPointerIdRef.current !== e.pointerId) return;
+      didScrubRef.current = true;
+      setHoverOpen(false);
+      setIsScrubbing(true);
+      scrubAtClientY(startY);
+    }, LONG_PRESS_SCRUB_MS);
+  };
+
+  const handleMinimapPointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (scrubPointerIdRef.current !== e.pointerId) return;
+    const deltaY = Math.abs(e.clientY - scrubStartYRef.current);
+    if (!didScrubRef.current && deltaY >= 4) {
+      clearLongPressTimer();
+      didScrubRef.current = true;
+      setHoverOpen(false);
+      setIsScrubbing(true);
+    }
+    if (didScrubRef.current) {
+      e.preventDefault();
+      scrubAtClientY(e.clientY);
+    }
+  };
+
+  const finishScrub = (e?: React.PointerEvent<HTMLDivElement>) => {
+    if (e && scrubPointerIdRef.current !== null && e.pointerId !== scrubPointerIdRef.current) {
+      return;
+    }
+    clearLongPressTimer();
+    scrubPointerIdRef.current = null;
+    setIsScrubbing(false);
+  };
+
+  // Collapsed state: Notion-style floating scroll-progress minimap + viewport window + press-and-drag scrubbing
   if (!visible) {
     if (items.length === 0) return null;
 
+    const startRatio = Math.max(0, Math.min(1, viewportRange?.startRatio ?? 0));
+    const endRatio = Math.max(startRatio, Math.min(1, viewportRange?.endRatio ?? 1));
+    const rawHeightPct = (endRatio - startRatio) * 100;
+    const clampedHeightPct = Math.max(16, Math.min(100, rawHeightPct));
+    const clampedTopPct = Math.max(0, Math.min(100 - clampedHeightPct, startRatio * 100));
+    const activeItem = items[Math.max(0, Math.min(items.length - 1, activeIndex))];
+
     return (
       <div
-        className="hidden sm:block absolute left-2.5 top-1/2 -translate-y-1/2 z-30"
+        className="absolute left-1.5 sm:left-2.5 top-1/2 -translate-y-1/2 z-30"
         onMouseEnter={handleMouseEnter}
         onMouseLeave={handleMouseLeave}
       >
-        {/* Minimalist hairline scroll-progress minimap (each heading = one hierarchical line) */}
-        <button
-          type="button"
-          onFocus={handleMouseEnter}
-          onClick={() => setHoverOpen((prev) => !prev)}
-          aria-label={`Document outline (${items.length} headings) — hover or click to navigate`}
-          aria-expanded={hoverOpen}
-          className="group flex flex-col items-start gap-[7px] rounded-[8px] px-2 py-2.5 cursor-pointer transition-colors hover:bg-[var(--bg-canvas-subtle)]/80 focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+        {/* Minimalist hairline scroll-progress minimap with visible viewport bracket & press-and-drag scrubbing */}
+        <div
+          ref={minimapTrackRef}
+          role="slider"
+          tabIndex={0}
+          aria-label={t('minimap.dragHint')}
+          aria-valuemin={0}
+          aria-valuemax={100}
+          aria-valuenow={Math.round(startRatio * 100)}
+          aria-orientation="vertical"
+          title={t('minimap.dragHint')}
+          style={{ touchAction: 'none' }}
+          onPointerDown={handleMinimapPointerDown}
+          onPointerMove={handleMinimapPointerMove}
+          onPointerUp={(e) => {
+            const scrubbed = didScrubRef.current;
+            finishScrub(e);
+            if (!scrubbed) {
+              setHoverOpen((prev) => !prev);
+            }
+          }}
+          onPointerCancel={finishScrub}
+          onLostPointerCapture={finishScrub}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.preventDefault();
+              setHoverOpen((prev) => !prev);
+            } else if (e.key === 'ArrowDown' && onScrubToRatio) {
+              e.preventDefault();
+              onScrubToRatio(Math.min(1, startRatio + 0.1));
+            } else if (e.key === 'ArrowUp' && onScrubToRatio) {
+              e.preventDefault();
+              onScrubToRatio(Math.max(0, startRatio - 0.1));
+            }
+          }}
+          className={`group relative flex flex-col items-start gap-[7px] rounded-[8px] px-2 py-2.5 select-none transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+            isScrubbing
+              ? 'cursor-grabbing bg-[var(--bg-canvas-subtle)]/95 shadow-xs'
+              : 'cursor-grab hover:bg-[var(--bg-canvas-subtle)]/80'
+          }`}
         >
+          {/* Visible viewport range indicator overlay */}
+          <span
+            aria-hidden="true"
+            style={{
+              top: `${clampedTopPct}%`,
+              height: `${clampedHeightPct}%`,
+            }}
+            className={`pointer-events-none absolute inset-x-0.5 rounded-[5px] border transition-[background-color,border-color] duration-100 ${
+              isScrubbing
+                ? 'border-[var(--accent-fg)] bg-[var(--accent-subtle)]/90'
+                : 'border-[var(--accent-muted)] bg-[var(--accent-subtle)]/55 group-hover:border-[var(--accent-fg)]/70'
+            }`}
+          />
+
           {items.map((item) => {
             const depth = Math.min(3, Math.max(0, item.level - minLevel));
             const widthClass = MINIMAP_LINE_WIDTHS[depth];
             const isActive = item.headingIndex === activeIndex;
+            const isInViewport =
+              visibleHeadingRange != null &&
+              item.headingIndex >= visibleHeadingRange.start &&
+              item.headingIndex <= visibleHeadingRange.end;
             const isPassed = item.headingIndex < activeIndex;
             return (
               <span
                 key={item.id}
                 aria-hidden="true"
-                className={`block rounded-full transition-all duration-150 ${widthClass} ${
+                className={`relative z-10 block rounded-full transition-all duration-150 ${widthClass} ${
                   isActive
                     ? 'h-[2.5px] bg-[var(--accent-fg)] shadow-[0_0_0_1px_var(--accent-muted)]'
-                    : isPassed
-                      ? 'h-[2px] bg-[var(--fg-muted)]/65 group-hover:bg-[var(--fg-muted)]'
-                      : 'h-[2px] bg-[var(--border-default)] group-hover:bg-[var(--fg-subtle)]/70'
+                    : isInViewport
+                      ? 'h-[2px] bg-[var(--accent-fg)]/70'
+                      : isPassed
+                        ? 'h-[2px] bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg-muted)]'
+                        : 'h-[2px] bg-[var(--border-default)] group-hover:bg-[var(--fg-subtle)]/75'
                 }`}
               />
             );
           })}
-        </button>
+        </div>
 
-        {/* Hover / Click Floating Outline Popup */}
-        {hoverOpen && (
+        {/* Live floating section label while scrubbing */}
+        {isScrubbing && activeItem && (
           <div
-            role="dialog"
-            aria-label="Document outline quick jump"
-            className="absolute left-0 top-1/2 -translate-y-1/2 flex w-[236px] max-h-[65vh] flex-col rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-overlay)] shadow-[var(--shadow-overlay)] overflow-hidden"
+            role="status"
+            aria-live="polite"
+            className="pointer-events-none absolute left-full top-1/2 ml-2 -translate-y-1/2 max-w-[200px] truncate rounded-[6px] border border-[var(--accent-muted)] bg-[var(--bg-overlay)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--fg-default)] shadow-[var(--shadow-overlay)]"
           >
+            {activeItem.text}
+          </div>
+        )}
+
+        {/* Hover / Click Floating Outline Popup — positioned to the RIGHT so it never covers the minimap */}
+        {hoverOpen && !isScrubbing && (
+          <div className="absolute left-full top-1/2 -translate-y-1/2 pl-2">
+            <div
+              role="dialog"
+              aria-label={t('editor.outline')}
+              className="flex w-[236px] max-h-[65vh] flex-col rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-overlay)] shadow-[var(--shadow-overlay)] overflow-hidden"
+            >
             <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-muted)] px-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--fg-subtle)] select-none">
                 <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
@@ -157,11 +316,15 @@ export function MarkdownOutlineSidebar({
               )}
             </div>
 
-            <nav aria-label="Document headings" className="flex-1 min-h-0 overflow-y-auto p-1.5">
+            <nav aria-label={t('editor.outline')} className="flex-1 min-h-0 overflow-y-auto p-1.5">
               <ul className="space-y-0.5">
                 {items.map((item) => {
                   const depth = Math.min(4, Math.max(0, item.level - minLevel));
                   const isActive = item.headingIndex === activeIndex;
+                  const isInViewport =
+                    visibleHeadingRange != null &&
+                    item.headingIndex >= visibleHeadingRange.start &&
+                    item.headingIndex <= visibleHeadingRange.end;
                   return (
                     <li key={item.id}>
                       <button
@@ -176,7 +339,9 @@ export function MarkdownOutlineSidebar({
                         className={`relative flex w-full items-center rounded-[5px] py-1 pr-2 text-left text-[12.5px] leading-[1.4] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[-1px] ${
                           isActive
                             ? 'bg-[var(--bg-canvas-subtle)] font-medium text-[var(--fg-default)]'
-                            : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
+                            : isInViewport
+                              ? 'text-[var(--fg-default)]/90 hover:bg-[var(--bg-canvas-subtle)]/70'
+                              : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
                         }`}
                       >
                         {isActive && (
@@ -192,6 +357,7 @@ export function MarkdownOutlineSidebar({
                 })}
               </ul>
             </nav>
+            </div>
           </div>
         )}
       </div>
@@ -200,7 +366,7 @@ export function MarkdownOutlineSidebar({
 
   const content = (
     <aside
-      aria-label="Document outline"
+      aria-label={t('editor.outline')}
       className={
         isCompact
           ? 'relative z-40 flex h-full w-[240px] max-w-[82vw] flex-col border-r border-[var(--border-default)] bg-[var(--bg-canvas-default)] shadow-[var(--shadow-overlay)]'
@@ -241,6 +407,10 @@ export function MarkdownOutlineSidebar({
             {items.map((item) => {
               const depth = Math.min(4, Math.max(0, item.level - minLevel));
               const isActive = item.headingIndex === activeIndex;
+              const isInViewport =
+                visibleHeadingRange != null &&
+                item.headingIndex >= visibleHeadingRange.start &&
+                item.headingIndex <= visibleHeadingRange.end;
               return (
                 <li key={item.id}>
                   <button
@@ -255,7 +425,9 @@ export function MarkdownOutlineSidebar({
                     className={`group relative flex w-full items-center rounded-[5px] py-1 pr-2 text-left text-[12.5px] leading-[1.4] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[-1px] ${
                       isActive
                         ? 'bg-[var(--bg-canvas-subtle)] font-medium text-[var(--fg-default)]'
-                        : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
+                        : isInViewport
+                          ? 'text-[var(--fg-default)]/90 hover:bg-[var(--bg-canvas-subtle)]/70'
+                          : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
                     }`}
                   >
                     {isActive && (
@@ -281,7 +453,7 @@ export function MarkdownOutlineSidebar({
         {content}
         <button
           type="button"
-          aria-label="Close document outline"
+          aria-label={t('editor.outlineHide')}
           onClick={onCollapse}
           className="flex-1 bg-black/20 backdrop-blur-[1px] cursor-default"
         />

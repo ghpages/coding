@@ -293,8 +293,12 @@ export function HeaderToolbar({
                       setEditingName(true);
                     }
                   }}
-                  title={peer.isSelf ? `${peer.name} (you — click to rename)` : peer.name}
-                  aria-label={peer.isSelf ? `Rename yourself (${peer.name})` : peer.name}
+                  title={
+                    peer.isSelf ? t('header.renameSelfTooltip', { name: peer.name }) : peer.name
+                  }
+                  aria-label={
+                    peer.isSelf ? t('header.renameSelfTooltip', { name: peer.name }) : peer.name
+                  }
                   className={`inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
                     peer.isSelf
                       ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'

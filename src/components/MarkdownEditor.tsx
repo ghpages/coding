@@ -14,6 +14,8 @@ import {
   Bold,
   Check,
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Code,
   Code2,
   Copy,
@@ -44,11 +46,21 @@ import {
   X,
 } from 'lucide-react';
 import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
-import { MarkdownCommentsSidebar } from '@/components/MarkdownCommentsSidebar';
-import { MarkdownOutlineSidebar } from '@/components/MarkdownOutlineSidebar';
+import {
+  MarkdownCommentsSidebar,
+  MarkdownMarginComments,
+} from '@/components/MarkdownCommentsSidebar';
+import {
+  MarkdownOutlineSidebar,
+  type OutlineViewportRange,
+} from '@/components/MarkdownOutlineSidebar';
 import { HighlightedCodeBlock } from '@/components/markdown/CodeBlockNode';
 import { CommentMark, removeCommentMarkById } from '@/components/markdown/CommentMark';
 import { GitHubGistNode } from '@/components/markdown/GistNode';
+import {
+  HEADING_SECTION_PLUGIN_KEY,
+  HeadingSectionExtension,
+} from '@/components/markdown/HeadingSectionExtension';
 import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
 import {
   createMarkdownVimController,
@@ -60,13 +72,16 @@ import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
+import {
+  computeYMarkdownBlockAttributions,
+  type LineAuthorAttribution,
+} from '@/lib/authorAttribution';
 import { copyText } from '@/lib/clipboard';
 import { MARKDOWN_SYNC_ORIGIN, type CollabSession } from '@/lib/collab';
 import {
   appendCommentReply,
   clampCommentRange,
   createCommentThread,
-  shouldShowCommentsSidebar,
   toggleResolveThread,
   type CommentThread,
   type CommentsSidebarPref,
@@ -77,6 +92,14 @@ import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawi
 import { parseGistUrl } from '@/lib/githubGist';
 import { mapDocPosToMarkdownOffset } from '@/lib/markdownCursorMap';
 import {
+  allocateUniqueHeadingSlug,
+  buildSectionLinkUrl,
+  cleanHeadingText,
+  computeHeadingSections,
+  computeHiddenBlockIndices,
+  deriveMarkdownFilenameFromOutline,
+  findAncestorSectionsToExpand,
+  parseSectionSlugFromHash,
   shouldShowOutlineSidebar,
   type MarkdownOutlineItem,
   type OutlineSidebarPref,
@@ -92,6 +115,7 @@ interface MarkdownEditorProps {
   userColor: string;
   readOnly?: boolean;
   isHost?: boolean;
+  peerCount?: number;
   hidden?: boolean;
   vimEnabled: boolean;
   lineWrap?: boolean;
@@ -125,28 +149,33 @@ function isSafeImageUrl(raw: string): string | null {
 
 function extractOutlineFromDoc(
   doc: {
-    descendants: (
+    forEach: (
       fn: (
         node: { type: { name: string }; attrs?: Record<string, unknown>; textContent: string },
-        pos: number,
+        offset: number,
+        index: number,
       ) => void,
     ) => void;
   },
 ): MarkdownOutlineItem[] {
   const items: MarkdownOutlineItem[] = [];
-  doc.descendants((node, pos) => {
+  const slugCounts = new Map<string, number>();
+  doc.forEach((node, offset, blockIndex) => {
     if (node.type.name === 'heading') {
-      const text = node.textContent.trim();
+      const text = cleanHeadingText(node.textContent);
       if (!text) return;
       const rawLevel = Number(node.attrs?.level ?? 1);
       const level = Math.min(6, Math.max(1, rawLevel)) as 1 | 2 | 3 | 4 | 5 | 6;
       const headingIndex = items.length;
+      const slug = allocateUniqueHeadingSlug(text, slugCounts, headingIndex);
       items.push({
-        id: `md-h-${headingIndex}-${pos}`,
+        id: `md-h-${headingIndex}-${offset}`,
         level,
         text,
+        slug,
         headingIndex,
-        pos,
+        blockIndex,
+        pos: offset,
       });
     }
   });
@@ -159,6 +188,8 @@ function outlineItemsEqual(a: MarkdownOutlineItem[], b: MarkdownOutlineItem[]): 
     if (
       a[i].level !== b[i].level ||
       a[i].text !== b[i].text ||
+      a[i].slug !== b[i].slug ||
+      a[i].blockIndex !== b[i].blockIndex ||
       a[i].pos !== b[i].pos
     ) {
       return false;
@@ -174,6 +205,7 @@ export function MarkdownEditor({
   userColor,
   readOnly = false,
   isHost = false,
+  peerCount = 1,
   hidden = false,
   vimEnabled,
   lineWrap = false,
@@ -192,12 +224,38 @@ export function MarkdownEditor({
   onUpdateSettings,
   onStatusMessage,
 }: MarkdownEditorProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
   const [outlineItems, setOutlineItems] = useState<MarkdownOutlineItem[]>([]);
   const [outlinePref, setOutlinePref] = useState<OutlineSidebarPref>('auto');
   const [activeHeadingIndex, setActiveHeadingIndex] = useState(0);
+  const [viewportRange, setViewportRange] = useState<OutlineViewportRange>({
+    startRatio: 0,
+    endRatio: 1,
+  });
+  const [visibleHeadingRange, setVisibleHeadingRange] = useState<{
+    start: number;
+    end: number;
+  } | null>(null);
+  const [collapsedHeadingSlugs, setCollapsedHeadingSlugs] = useState<Set<string>>(() => new Set());
+  const [hoveredHeadingSlug, setHoveredHeadingSlug] = useState<string | null>(null);
+  const [highlightHeadingSlug, setHighlightHeadingSlug] = useState<string | null>(null);
+  const [copiedHeadingSlug, setCopiedHeadingSlug] = useState<string | null>(null);
+  const [headingControls, setHeadingControls] = useState<
+    Array<{
+      slug: string;
+      text: string;
+      top: number;
+      collapsed: boolean;
+      childCount: number;
+      hidden: boolean;
+    }>
+  >([]);
+  const [blockAttributions, setBlockAttributions] = useState<Map<number, LineAuthorAttribution>>(
+    () => new Map(),
+  );
+  const [distinctDocAuthors, setDistinctDocAuthors] = useState(0);
   const [isCompactOutline, setIsCompactOutline] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 840 : false,
   );
@@ -206,6 +264,9 @@ export function MarkdownEditor({
   );
   const [comments, setComments] = useState<CommentThread[]>(() => session.getComments());
   const [commentsPref, setCommentsPref] = useState<CommentsSidebarPref>('auto');
+  const [commentsDrawerOpen, setCommentsDrawerOpen] = useState(false);
+  const [commentsDrawerFilter, setCommentsDrawerFilter] = useState<'open' | 'resolved'>('open');
+  const [commentAnchorTops, setCommentAnchorTops] = useState<Map<string, number>>(() => new Map());
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
   const [pendingCommentTarget, setPendingCommentTarget] = useState<PendingCommentTarget | null>(null);
   const [hoverCommentTrigger, setHoverCommentTrigger] = useState<
@@ -301,6 +362,7 @@ export function MarkdownEditor({
         }),
         GitHubGistNode,
         CommentMark,
+        HeadingSectionExtension,
         Markdown,
         Collaboration.configure({
           document: session.doc,
@@ -804,12 +866,15 @@ export function MarkdownEditor({
     () => comments.filter((c) => !c.resolved).length,
     [comments],
   );
-  const isCompactComments = bodyRowWidth < (outlineVisible ? 1080 : 900);
-  const commentsVisible = shouldShowCommentsSidebar(
-    commentsPref,
-    openCommentsCount,
-    isCompactComments,
-  );
+  const isCompactComments = bodyRowWidth < (outlineVisible ? 1120 : 980);
+  const hasMarginCommentItems = openCommentsCount > 0 || Boolean(pendingCommentTarget);
+  const showMarginComments =
+    !isCompactComments &&
+    commentsPref !== 'closed' &&
+    (hasMarginCommentItems || comments.length > 0);
+  const showCommentsDrawer =
+    commentsDrawerOpen || (isCompactComments && (commentsPref === 'open' || Boolean(pendingCommentTarget)));
+  const commentsVisible = showMarginComments || showCommentsDrawer;
 
   // Live-sync inline comment threads from E2EE Yjs map
   useEffect(() => {
@@ -824,11 +889,15 @@ export function MarkdownEditor({
   }, [session]);
 
   // Sync active & resolved highlight attributes onto rendered <mark data-comment-id> elements
+  // and measure each open comment anchor's vertical position for right-margin floating cards
   useEffect(() => {
     const article = articleWrapRef.current;
     if (!article) return;
     const resolvedSet = new Set(comments.filter((c) => c.resolved).map((c) => c.id));
     const marks = article.querySelectorAll('mark.md-inline-comment[data-comment-id]');
+    const wrapRect = article.getBoundingClientRect();
+    const nextTops = new Map<string, number>();
+
     marks.forEach((el) => {
       const id = el.getAttribute('data-comment-id');
       if (!id) return;
@@ -841,20 +910,53 @@ export function MarkdownEditor({
         el.setAttribute('data-comment-resolved', 'true');
       } else {
         el.removeAttribute('data-comment-resolved');
+        if (!nextTops.has(id)) {
+          const rect = el.getBoundingClientRect();
+          if (rect.height > 0) {
+            nextTops.set(id, Math.max(0, Math.round(rect.top - wrapRect.top - 4)));
+          }
+        }
       }
     });
-  }, [activeCommentId, comments, editor, wordCount]);
+
+    setCommentAnchorTops((prev) => {
+      if (prev.size === nextTops.size) {
+        let same = true;
+        for (const [k, v] of nextTops) {
+          if (Math.abs((prev.get(k) ?? -999) - v) > 1) {
+            same = false;
+            break;
+          }
+        }
+        if (same) return prev;
+      }
+      return nextTops;
+    });
+  }, [activeCommentId, collapsedHeadingSlugs, comments, editor, outlineVisible, showMarginComments, wordCount]);
 
   const handleToggleComments = useCallback(() => {
-    setCommentsPref((prev) => {
-      const currentlyVisible = shouldShowCommentsSidebar(
-        prev,
-        openCommentsCount,
-        isCompactComments,
-      );
-      return currentlyVisible ? 'closed' : 'open';
-    });
-  }, [isCompactComments, openCommentsCount]);
+    if (isCompactComments) {
+      if (showCommentsDrawer) {
+        setCommentsDrawerOpen(false);
+        setCommentsPref('closed');
+      } else {
+        setCommentsDrawerFilter('open');
+        setCommentsDrawerOpen(true);
+        setCommentsPref('open');
+      }
+      return;
+    }
+    if (showMarginComments) {
+      setCommentsPref('closed');
+      setCommentsDrawerOpen(false);
+    } else if (comments.length > 0 || pendingCommentTarget) {
+      setCommentsPref('auto');
+    } else {
+      // No comments yet: open lightweight list drawer with instructions
+      setCommentsDrawerFilter('open');
+      setCommentsDrawerOpen((prev) => !prev);
+    }
+  }, [comments.length, isCompactComments, pendingCommentTarget, showCommentsDrawer, showMarginComments]);
 
   const handleSelectCommentThread = useCallback((commentId: string) => {
     setActiveCommentId(commentId);
@@ -874,9 +976,15 @@ export function MarkdownEditor({
       setGutterOpen(false);
       setLinkPromptOpen(false);
       setPendingCommentTarget(target);
-      setCommentsPref('open');
+      if (isCompactComments) {
+        setCommentsDrawerFilter('open');
+        setCommentsDrawerOpen(true);
+        setCommentsPref('open');
+      } else {
+        setCommentsPref('auto');
+      }
     },
-    [readOnly],
+    [isCompactComments, readOnly],
   );
 
   const handleCancelPendingComment = useCallback(() => {
@@ -960,18 +1068,27 @@ export function MarkdownEditor({
     [editor, readOnly, session],
   );
 
-  const handleDocumentClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    const target = (e.target as HTMLElement | null)?.closest?.(
-      'mark.md-inline-comment[data-comment-id]',
-    ) as HTMLElement | null;
-    if (!target) return;
-    if (target.getAttribute('data-comment-resolved') === 'true') return;
-    const commentId = target.getAttribute('data-comment-id');
-    if (commentId) {
-      setActiveCommentId(commentId);
-      setCommentsPref('open');
-    }
-  }, []);
+  const handleDocumentClick = useCallback(
+    (e: React.MouseEvent<HTMLDivElement>) => {
+      const target = (e.target as HTMLElement | null)?.closest?.(
+        'mark.md-inline-comment[data-comment-id]',
+      ) as HTMLElement | null;
+      if (!target) return;
+      if (target.getAttribute('data-comment-resolved') === 'true') return;
+      const commentId = target.getAttribute('data-comment-id');
+      if (commentId) {
+        setActiveCommentId(commentId);
+        if (isCompactComments) {
+          setCommentsDrawerFilter('open');
+          setCommentsDrawerOpen(true);
+          setCommentsPref('open');
+        } else {
+          setCommentsPref('auto');
+        }
+      }
+    },
+    [isCompactComments],
+  );
 
   const handleToggleOutline = useCallback(() => {
     setOutlinePref((prev) => {
@@ -984,20 +1101,124 @@ export function MarkdownEditor({
     });
   }, [isCompactOutline, outlineItems.length]);
 
-  const handleJumpToOutlineItem = useCallback(
-    (item: MarkdownOutlineItem) => {
+  // Compute per-block multi-author attribution from Yjs CRDT items (shown when >1 author or >1 peer)
+  useEffect(() => {
+    let rafId: number | null = null;
+    const recompute = () => {
+      const { blocks, distinctAuthors } = computeYMarkdownBlockAttributions(
+        session.yMarkdown,
+        (cid) => session.resolveAuthorByClientId(cid),
+        (cid, clock) => session.getItemEditOrder(cid, clock),
+      );
+      setBlockAttributions(blocks);
+      setDistinctDocAuthors(distinctAuthors);
+    };
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        recompute();
+      });
+    };
+    recompute();
+    session.yMarkdown.observeDeep(schedule);
+    session.yAuthors.observe(schedule);
+    session.awareness.on('change', schedule);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      session.yMarkdown.unobserveDeep(schedule);
+      session.yAuthors.unobserve(schedule);
+      session.awareness.off('change', schedule);
+    };
+  }, [session]);
+
+  const showBlockAttribution = distinctDocAuthors > 1 || peerCount > 1;
+
+  // Sync collapsible heading sections + multi-author block stripes into ProseMirror Decorations
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    try {
+      const tr = editor.state.tr.setMeta(HEADING_SECTION_PLUGIN_KEY, {
+        collapsedSlugs: collapsedHeadingSlugs,
+        blockAttributions,
+        showAttribution: showBlockAttribution,
+        locale,
+        highlightSlug: highlightHeadingSlug,
+      });
+      tr.setMeta('addToHistory', false);
+      editor.view.dispatch(tr);
+    } catch {
+      // ignore transient view teardown
+    }
+  }, [
+    blockAttributions,
+    collapsedHeadingSlugs,
+    editor,
+    highlightHeadingSlug,
+    locale,
+    showBlockAttribution,
+  ]);
+
+  const computeCurrentSections = useCallback(() => {
+    if (!editor || editor.isDestroyed) return [];
+    const totalBlocks = editor.state.doc.childCount;
+    const headings = outlineItems
+      .filter((item): item is MarkdownOutlineItem & { blockIndex: number } =>
+        typeof item.blockIndex === 'number',
+      )
+      .map((item) => ({
+        id: item.id,
+        slug: item.slug,
+        level: item.level,
+        headingIndex: item.headingIndex,
+        blockIndex: item.blockIndex,
+      }));
+    return computeHeadingSections(headings, totalBlocks);
+  }, [editor, outlineItems]);
+
+  const flashHeadingHighlight = useCallback((slug: string) => {
+    setHighlightHeadingSlug(slug);
+    window.setTimeout(() => {
+      setHighlightHeadingSlug((cur) => (cur === slug ? null : cur));
+    }, 1500);
+  }, []);
+
+  const jumpToHeadingBySlug = useCallback(
+    (slug: string, shouldFocus = false) => {
+      const item = outlineItems.find((h) => h.slug === slug);
+      if (!item) return;
       setActiveHeadingIndex(item.headingIndex);
-      const article = articleWrapRef.current;
-      if (article) {
-        const headingEls = article.querySelectorAll(
-          '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6',
+
+      const sections = computeCurrentSections();
+      if (typeof item.blockIndex === 'number') {
+        const toExpand = findAncestorSectionsToExpand(
+          sections,
+          item.blockIndex,
+          collapsedHeadingSlugs,
         );
-        const targetEl = headingEls[item.headingIndex] as HTMLElement | undefined;
-        if (targetEl) {
-          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        if (toExpand.length > 0) {
+          setCollapsedHeadingSlugs((prev) => {
+            const next = new Set(prev);
+            for (const key of toExpand) next.delete(key);
+            return next;
+          });
         }
       }
-      if (editor && !editor.isDestroyed && !readOnly && typeof item.pos === 'number') {
+
+      window.requestAnimationFrame(() => {
+        const article = articleWrapRef.current;
+        if (article) {
+          const targetEl = article.querySelector(
+            `[data-heading-slug="${CSS.escape(slug)}"]`,
+          ) as HTMLElement | null;
+          if (targetEl) {
+            targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          }
+        }
+        flashHeadingHighlight(slug);
+      });
+
+      if (shouldFocus && editor && !editor.isDestroyed && !readOnly && typeof item.pos === 'number') {
         try {
           const safePos = Math.min(item.pos + 1, editor.state.doc.content.size);
           editor.chain().focus().setTextSelection(safePos).run();
@@ -1006,8 +1227,83 @@ export function MarkdownEditor({
         }
       }
     },
-    [editor, readOnly],
+    [
+      collapsedHeadingSlugs,
+      computeCurrentSections,
+      editor,
+      flashHeadingHighlight,
+      outlineItems,
+      readOnly,
+    ],
   );
+
+  const handleToggleCollapseHeading = useCallback((slug: string) => {
+    setCollapsedHeadingSlugs((prev) => {
+      const next = new Set(prev);
+      if (next.has(slug)) {
+        next.delete(slug);
+      } else {
+        next.add(slug);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleCopyHeadingLink = useCallback(
+    async (slug: string, title: string) => {
+      const url = buildSectionLinkUrl(window.location.href, slug);
+      try {
+        window.history.replaceState(null, '', url);
+      } catch {
+        // ignore history API restriction
+      }
+      jumpToHeadingBySlug(slug, false);
+      const ok = await copyText(url);
+      if (ok) {
+        setCopiedHeadingSlug(slug);
+        onStatusMessage(t('heading.linkCopied', { title }));
+        window.setTimeout(() => {
+          setCopiedHeadingSlug((cur) => (cur === slug ? null : cur));
+        }, 1600);
+      }
+    },
+    [jumpToHeadingBySlug, onStatusMessage, t],
+  );
+
+  // Auto-jump to `#sec=<slug>` (or `&sec=<slug>`) on initial load and hash changes
+  const initialHashHandledRef = useRef(false);
+  useEffect(() => {
+    if (outlineItems.length === 0) return;
+    if (!initialHashHandledRef.current) {
+      const slug = parseSectionSlugFromHash(window.location.hash);
+      if (slug && outlineItems.some((item) => item.slug === slug)) {
+        initialHashHandledRef.current = true;
+        jumpToHeadingBySlug(slug, false);
+      }
+    }
+    const onHashChange = () => {
+      const slug = parseSectionSlugFromHash(window.location.hash);
+      if (slug) {
+        jumpToHeadingBySlug(slug, false);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [jumpToHeadingBySlug, outlineItems]);
+
+  const handleJumpToOutlineItem = useCallback(
+    (item: MarkdownOutlineItem) => {
+      jumpToHeadingBySlug(item.slug, true);
+    },
+    [jumpToHeadingBySlug],
+  );
+
+  const handleScrubToRatio = useCallback((ratio: number) => {
+    const el = scrollContainerRef.current;
+    if (!el) return;
+    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+    el.scrollTop = Math.max(0, Math.min(maxScroll, ratio * maxScroll));
+  }, []);
 
   // Track available width inside Markdown editor so Outline & Comments stay compact overlays on narrow panes
   useEffect(() => {
@@ -1024,31 +1320,94 @@ export function MarkdownEditor({
     return () => ro.disconnect();
   }, []);
 
-  // Keep scroll offset, active outline heading, & centered article origin synchronized
+  // Keep scroll offset, minimap viewport range, active/visible outline headings, heading controls & article origin synchronized
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
-    const updateActiveHeading = () => {
+    const updateViewportAndHeadings = () => {
+      const scrollHeight = Math.max(1, el.scrollHeight);
+      const startRatio = Math.max(0, Math.min(1, el.scrollTop / scrollHeight));
+      const endRatio = Math.max(startRatio, Math.min(1, (el.scrollTop + el.clientHeight) / scrollHeight));
+      setViewportRange((prev) =>
+        Math.abs(prev.startRatio - startRatio) < 0.004 &&
+        Math.abs(prev.endRatio - endRatio) < 0.004
+          ? prev
+          : { startRatio, endRatio },
+      );
+
       const article = articleWrapRef.current;
       if (!article) return;
+      const containerRect = el.getBoundingClientRect();
+      const wrapRect = article.getBoundingClientRect();
       const headingEls = article.querySelectorAll(
         '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6',
       );
-      if (headingEls.length === 0) return;
-      const threshold = el.getBoundingClientRect().top + 88;
+      if (headingEls.length === 0) {
+        setVisibleHeadingRange(null);
+        setHeadingControls([]);
+        return;
+      }
+
+      const threshold = containerRect.top + 88;
       let activeIdx = 0;
+      let firstVisible: number | null = null;
+      let lastVisible: number | null = null;
+
+      const sections = computeCurrentSections();
+      const { hiddenBlocks } = computeHiddenBlockIndices(sections, collapsedHeadingSlugs);
+      const sectionBySlug = new Map(sections.map((s) => [s.slug, s]));
+      const nextControls: Array<{
+        slug: string;
+        text: string;
+        top: number;
+        collapsed: boolean;
+        childCount: number;
+        hidden: boolean;
+      }> = [];
+
       for (let i = 0; i < headingEls.length; i += 1) {
-        if (headingEls[i].getBoundingClientRect().top <= threshold) {
-          activeIdx = i;
-        } else {
-          break;
+        const hEl = headingEls[i] as HTMLElement;
+        const isHidden = hEl.classList.contains('md-section-hidden');
+        const rect = hEl.getBoundingClientRect();
+        if (!isHidden) {
+          if (rect.top <= threshold) {
+            activeIdx = i;
+          }
+          if (rect.bottom >= containerRect.top && rect.top <= containerRect.bottom) {
+            if (firstVisible === null) firstVisible = i;
+            lastVisible = i;
+          }
+        }
+        const item = outlineItems[i];
+        if (item) {
+          const sec = sectionBySlug.get(item.slug);
+          const blockHidden =
+            isHidden || (typeof item.blockIndex === 'number' && hiddenBlocks.has(item.blockIndex));
+          nextControls.push({
+            slug: item.slug,
+            text: item.text,
+            top: Math.max(0, Math.round(rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 11)),
+            collapsed: collapsedHeadingSlugs.has(item.slug),
+            childCount: sec?.childCount ?? 0,
+            hidden: blockHidden,
+          });
         }
       }
+
       setActiveHeadingIndex((prev) => (prev === activeIdx ? prev : activeIdx));
+      setVisibleHeadingRange((prev) => {
+        if (firstVisible === null || lastVisible === null) {
+          return prev === null ? prev : null;
+        }
+        if (prev && prev.start === firstVisible && prev.end === lastVisible) return prev;
+        return { start: firstVisible, end: lastVisible };
+      });
+      setHeadingControls(nextControls);
     };
+
     const handleScroll = () => {
       setScrollPos({ left: el.scrollLeft, top: el.scrollTop });
-      updateActiveHeading();
+      updateViewportAndHeadings();
     };
     const measureOrigin = () => {
       const wrapper = canvasWrapperRef.current;
@@ -1071,6 +1430,7 @@ export function MarkdownEditor({
         }
         return { originLeft, originTop, scaleX: 1, scaleY: 1 };
       });
+      updateViewportAndHeadings();
     };
 
     el.addEventListener('scroll', handleScroll, { passive: true });
@@ -1087,7 +1447,7 @@ export function MarkdownEditor({
       ro?.disconnect();
       el.removeEventListener('scroll', handleScroll);
     };
-  }, [editor]);
+  }, [collapsedHeadingSlugs, computeCurrentSections, editor, outlineItems, wordCount]);
 
   // Close floating `+` menu when clicking outside
   useEffect(() => {
@@ -1103,10 +1463,10 @@ export function MarkdownEditor({
     return () => document.removeEventListener('pointerdown', handlePointerDown);
   }, [gutterOpen]);
 
-  // Track hovered block in the Medium canvas to position the left-gutter `+` button
+  // Track hovered block in the Medium canvas to position heading controls, left-gutter `+`, and right-side comment trigger
   const handleCanvasMouseMove = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
-      if (readOnly || drawEnabled || gutterOpen || !editor || !articleWrapRef.current) return;
+      if (drawEnabled || !editor || !articleWrapRef.current) return;
       const proseRoot = articleWrapRef.current.querySelector('.ProseMirror');
       if (!proseRoot) return;
 
@@ -1116,7 +1476,9 @@ export function MarkdownEditor({
       let bestDist = Infinity;
 
       for (const child of children) {
+        if (child.classList.contains('md-section-hidden')) continue;
         const rect = child.getBoundingClientRect();
+        if (rect.height === 0) continue;
         if (e.clientY >= rect.top - 8 && e.clientY <= rect.bottom + 8) {
           bestEl = child;
           bestDist = 0;
@@ -1129,6 +1491,11 @@ export function MarkdownEditor({
           bestEl = child;
         }
       }
+
+      const hoveredSlug = bestEl?.getAttribute('data-heading-slug') || null;
+      setHoveredHeadingSlug((prev) => (prev === hoveredSlug ? prev : hoveredSlug));
+
+      if (readOnly || gutterOpen) return;
 
       if (bestEl) {
         const rect = bestEl.getBoundingClientRect();
@@ -1278,7 +1645,10 @@ export function MarkdownEditor({
     setGutterOpen(false);
   };
 
-  const activeFilename = displayFilename || 'README.md';
+  const activeFilename = useMemo(
+    () => displayFilename || deriveMarkdownFilenameFromOutline(outlineItems),
+    [displayFilename, outlineItems],
+  );
 
   const handleDownloadMarkdown = () => {
     const md = editor ? editor.getMarkdown() : session.getCode();
@@ -1595,7 +1965,10 @@ export function MarkdownEditor({
           activeIndex={activeHeadingIndex}
           visible={outlineVisible}
           isCompact={isCompactOutline}
+          viewportRange={viewportRange}
+          visibleHeadingRange={visibleHeadingRange}
           onSelectItem={handleJumpToOutlineItem}
+          onScrubToRatio={handleScrubToRatio}
           onCollapse={() => setOutlinePref('closed')}
           onExpand={() => setOutlinePref('open')}
         />
@@ -1610,16 +1983,88 @@ export function MarkdownEditor({
           onMouseLeave={() => {
             if (!gutterOpen) setGutterTop(null);
             setHoverCommentTrigger(null);
+            setHoveredHeadingSlug(null);
           }}
           className="h-full overflow-y-auto overflow-x-hidden px-4 sm:px-8 py-6 sm:py-9"
         >
           <div
+            className={`mx-auto flex items-start justify-center gap-5 transition-[max-width] duration-150 ${
+              showMarginComments ? 'max-w-[1032px]' : 'max-w-[740px]'
+            }`}
+          >
+          <div
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
-            className={`relative mx-auto max-w-[740px] pr-10 sm:pr-11 transition-[padding] duration-150 ${
+            className={`relative w-full max-w-[740px] pr-10 sm:pr-11 transition-[padding] duration-150 ${
               showDocLineNumbers ? 'pl-14 sm:pl-16' : 'pl-9 sm:pl-11'
             }`}
           >
+            {/* Collapsible Heading Section Chevrons & Hover Anchor Link Buttons */}
+            {!drawEnabled &&
+              headingControls.map((hc) => {
+                if (hc.hidden) return null;
+                const isHovered = hoveredHeadingSlug === hc.slug;
+                const showFold = hc.childCount > 0 && (hc.collapsed || isHovered);
+                const showLink = isHovered || copiedHeadingSlug === hc.slug;
+                if (!showFold && !showLink) return null;
+
+                return (
+                  <div
+                    key={`hctl-${hc.slug}`}
+                    style={{ top: `${hc.top}px` }}
+                    className="pointer-events-auto absolute left-0 z-20 flex items-center gap-0.5"
+                  >
+                    {showFold && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => handleToggleCollapseHeading(hc.slug)}
+                            aria-label={hc.collapsed ? t('heading.expand') : t('heading.collapse')}
+                            aria-expanded={!hc.collapsed}
+                            className={`inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                              hc.collapsed
+                                ? 'border-[var(--accent-muted)] bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                                : 'border-transparent bg-[var(--bg-canvas-default)]/90 text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:text-[var(--fg-default)]'
+                            }`}
+                          >
+                            {hc.collapsed ? (
+                              <ChevronRight className="h-3.5 w-3.5" aria-hidden="true" />
+                            ) : (
+                              <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
+                            )}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="left">
+                          {hc.collapsed ? t('heading.expand') : t('heading.collapse')}
+                        </TooltipContent>
+                      </Tooltip>
+                    )}
+
+                    {showLink && (
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <button
+                            type="button"
+                            onMouseDown={(e) => e.preventDefault()}
+                            onClick={() => void handleCopyHeadingLink(hc.slug, hc.text)}
+                            aria-label={t('heading.copyLink')}
+                            className="inline-flex h-[22px] w-[22px] items-center justify-center rounded-[5px] border border-transparent bg-[var(--bg-canvas-default)]/90 text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--bg-canvas-subtle)] hover:text-[var(--accent-fg)] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+                          >
+                            {copiedHeadingSlug === hc.slug ? (
+                              <Check className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
+                            ) : (
+                              <LinkIcon className="h-3 w-3" aria-hidden="true" />
+                            )}
+                          </button>
+                        </TooltipTrigger>
+                        <TooltipContent side="top">{t('heading.copyLink')}</TooltipContent>
+                      </Tooltip>
+                    )}
+                  </div>
+                );
+              })}
             {/* Right-margin Hover & Selection Comment Trigger (Google Docs / Notion style) */}
             {!readOnly && !drawEnabled && editor && rightCommentTrigger && (
               <div
@@ -1640,6 +2085,7 @@ export function MarkdownEditor({
                           to: rightCommentTrigger.to,
                           quote: rightCommentTrigger.quote,
                           scope: rightCommentTrigger.scope,
+                          top: rightCommentTrigger.top,
                         })
                       }
                       aria-label={
@@ -1665,7 +2111,7 @@ export function MarkdownEditor({
               </div>
             )}
             {/* Medium-style Hover Left-Gutter `+` Button & Compact Floating Insert Toolbar */}
-            {!readOnly && !drawEnabled && editor && gutterTop !== null && (
+            {!readOnly && !drawEnabled && editor && gutterTop !== null && (gutterOpen || !hoveredHeadingSlug) && (
               <div
                 ref={gutterMenuRef}
                 style={{ top: `${gutterTop}px` }}
@@ -1673,7 +2119,7 @@ export function MarkdownEditor({
               >
                 <button
                   type="button"
-                  aria-label={gutterOpen ? 'Close insert menu' : 'Insert block or GitHub Gist'}
+                  aria-label={gutterOpen ? t('format.closeInsertMenu') : t('format.insertBlock')}
                   aria-expanded={gutterOpen}
                   onClick={() => {
                     setGutterOpen((v) => !v);
@@ -1718,7 +2164,7 @@ export function MarkdownEditor({
                           className="h-[26px] w-[230px] sm:w-[270px] font-mono text-[11.5px]"
                         />
                         <Button type="submit" variant="accent" size="sm" className="h-[26px] px-2.5 text-[11.5px]">
-                          Embed
+                          {t('format.embed')}
                         </Button>
                         <Button
                           type="button"
@@ -1728,7 +2174,7 @@ export function MarkdownEditor({
                             setGutterPrompt(null);
                             setGutterError(null);
                           }}
-                          aria-label="Cancel"
+                          aria-label={t('comments.cancel')}
                           className="h-[24px] w-[24px]"
                         >
                           <X className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1742,7 +2188,7 @@ export function MarkdownEditor({
                     ) : (
                       <>
                         <GutterIconButton
-                          label="Heading 1"
+                          label={t('format.heading1')}
                           onClick={() =>
                             runGutterAction(() =>
                               editor.chain().focus().toggleHeading({ level: 1 }).run(),
@@ -1752,7 +2198,7 @@ export function MarkdownEditor({
                           <Heading1 className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Heading 2"
+                          label={t('format.heading2')}
                           onClick={() =>
                             runGutterAction(() =>
                               editor.chain().focus().toggleHeading({ level: 2 }).run(),
@@ -1762,7 +2208,7 @@ export function MarkdownEditor({
                           <Heading2 className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Heading 3"
+                          label={t('format.heading3')}
                           onClick={() =>
                             runGutterAction(() =>
                               editor.chain().focus().toggleHeading({ level: 3 }).run(),
@@ -1773,7 +2219,7 @@ export function MarkdownEditor({
                         </GutterIconButton>
                         <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
                         <GutterIconButton
-                          label="Bullet list"
+                          label={t('format.bulletList')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().toggleBulletList().run())
                           }
@@ -1781,7 +2227,7 @@ export function MarkdownEditor({
                           <List className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Numbered list"
+                          label={t('format.numberedList')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().toggleOrderedList().run())
                           }
@@ -1789,7 +2235,7 @@ export function MarkdownEditor({
                           <ListOrdered className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Checklist"
+                          label={t('format.checklist')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().toggleTaskList().run())
                           }
@@ -1798,7 +2244,7 @@ export function MarkdownEditor({
                         </GutterIconButton>
                         <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
                         <GutterIconButton
-                          label="Code block"
+                          label={t('format.codeBlock')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().toggleCodeBlock().run())
                           }
@@ -1806,7 +2252,7 @@ export function MarkdownEditor({
                           <Code2 className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Blockquote"
+                          label={t('format.quote')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().toggleBlockquote().run())
                           }
@@ -1814,7 +2260,7 @@ export function MarkdownEditor({
                           <Quote className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
-                          label="Divider"
+                          label={t('format.divider')}
                           onClick={() =>
                             runGutterAction(() => editor.chain().focus().setHorizontalRule().run())
                           }
@@ -1823,7 +2269,7 @@ export function MarkdownEditor({
                         </GutterIconButton>
                         <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
                         <GutterIconButton
-                          label="Image URL"
+                          label={t('format.imageUrl')}
                           onClick={() => {
                             setGutterPrompt('image');
                             setGutterInput('');
@@ -1840,7 +2286,7 @@ export function MarkdownEditor({
                             setGutterError(null);
                           }}
                           className="inline-flex h-[26px] items-center gap-1 rounded-[5px] px-2 text-[11.5px] font-medium text-[var(--accent-fg)] hover:bg-[var(--accent-subtle)] cursor-pointer transition-colors"
-                          title="Embed GitHub Gist"
+                          title={t('format.embedGist')}
                         >
                           <FileCode2 className="h-3.5 w-3.5" aria-hidden="true" />
                           <span>Gist</span>
@@ -1954,11 +2400,24 @@ export function MarkdownEditor({
                         if (to <= from) return;
                         const quote = editor.state.doc.textBetween(from, to, ' ').trim();
                         if (!quote) return;
+                        let selTop = selectionCommentTrigger?.top;
+                        if (selTop === undefined && articleWrapRef.current) {
+                          try {
+                            const coords = editor.view.coordsAtPos(from);
+                            selTop = Math.max(
+                              0,
+                              Math.round(coords.top - articleWrapRef.current.getBoundingClientRect().top - 2),
+                            );
+                          } catch {
+                            selTop = 0;
+                          }
+                        }
                         handleStartPendingComment({
                           from,
                           to,
                           quote: quote.slice(0, 180),
                           scope: 'selection',
+                          top: selTop,
                         });
                       }}
                       className="inline-flex h-[26px] items-center gap-1 rounded-[5px] px-2 text-[11.5px] font-medium text-[var(--fg-default)] hover:bg-[var(--attention-subtle)] hover:text-[var(--attention-fg)] cursor-pointer transition-colors"
@@ -1974,6 +2433,27 @@ export function MarkdownEditor({
             <div data-vim-mode={localVimMode} onClick={handleDocumentClick}>
               <EditorContent editor={editor} />
             </div>
+          </div>
+
+          {showMarginComments && (
+            <MarkdownMarginComments
+              threads={comments}
+              anchorTops={commentAnchorTops}
+              activeCommentId={activeCommentId}
+              pendingTarget={pendingCommentTarget}
+              readOnly={readOnly}
+              onSubmitPendingComment={handleSubmitPendingComment}
+              onCancelPendingComment={handleCancelPendingComment}
+              onSelectThread={handleSelectCommentThread}
+              onReplyThread={handleReplyComment}
+              onToggleResolveThread={handleToggleResolveComment}
+              onDeleteThread={handleDeleteComment}
+              onOpenResolvedList={() => {
+                setCommentsDrawerFilter('resolved');
+                setCommentsDrawerOpen(true);
+              }}
+            />
+          )}
           </div>
         </div>
 
@@ -2004,19 +2484,25 @@ export function MarkdownEditor({
         <MarkdownCommentsSidebar
           threads={comments}
           activeCommentId={activeCommentId}
-          pendingTarget={pendingCommentTarget}
-          visible={commentsVisible || Boolean(pendingCommentTarget)}
-          isCompact={isCompactComments}
+          pendingTarget={isCompactComments ? pendingCommentTarget : null}
+          visible={showCommentsDrawer}
           readOnly={readOnly}
+          initialFilter={commentsDrawerFilter}
           onSubmitPendingComment={handleSubmitPendingComment}
           onCancelPendingComment={handleCancelPendingComment}
-          onSelectThread={handleSelectCommentThread}
+          onSelectThread={(id) => {
+            handleSelectCommentThread(id);
+            if (isCompactComments) setCommentsDrawerOpen(false);
+          }}
           onReplyThread={handleReplyComment}
           onToggleResolveThread={handleToggleResolveComment}
           onDeleteThread={handleDeleteComment}
-          onCollapse={() => {
-            setPendingCommentTarget(null);
-            setCommentsPref('closed');
+          onClose={() => {
+            setCommentsDrawerOpen(false);
+            if (isCompactComments) {
+              setPendingCommentTarget(null);
+              setCommentsPref('closed');
+            }
           }}
         />
       </div>

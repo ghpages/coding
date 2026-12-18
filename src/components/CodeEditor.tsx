@@ -5,6 +5,8 @@ import {
   EditorState,
   Prec,
   RangeSet,
+  StateEffect,
+  StateField,
   type Extension,
   type Range,
 } from '@codemirror/state';
@@ -12,12 +14,14 @@ import {
   Decoration,
   type DecorationSet,
   EditorView,
+  GutterMarker,
   ViewPlugin,
   type ViewUpdate,
   WidgetType,
   crosshairCursor,
   drawSelection,
   dropCursor,
+  gutter,
   highlightActiveLine,
   highlightActiveLineGutter,
   highlightSpecialChars,
@@ -72,13 +76,20 @@ import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { useI18n } from '@/hooks/useI18n';
+import {
+  computeYTextLineAttributions,
+  formatAuthorAttributionTooltip,
+  type LineAuthorAttribution,
+} from '@/lib/authorAttribution';
 import { LANGUAGE_META, sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
+import type { AppLocale } from '@/lib/i18n';
 import {
   CANONICAL_CODE_CHAR_WIDTH,
   CANONICAL_CODE_LINE_HEIGHT,
   DEFAULT_CONTENT_METRICS,
   type DrawingContentMetrics,
 } from '@/lib/drawing';
+import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
 import type { CollabSession } from '@/lib/collab';
 import type {
   CursorPosition,
@@ -97,6 +108,7 @@ interface CodeEditorProps {
   userName: string;
   userColor: string;
   readOnly?: boolean;
+  peerCount?: number;
   displayFilename?: string | null;
   onUploadFile?: () => void;
   onRun: () => void;
@@ -463,6 +475,86 @@ function parseVimMode(mode?: string, subMode?: string): VimMode {
   return 'NORMAL';
 }
 
+interface AuthorGutterState {
+  lines: ReadonlyMap<number, LineAuthorAttribution>;
+  visible: boolean;
+  locale: AppLocale;
+}
+
+const setAuthorGutterEffect = StateEffect.define<AuthorGutterState>();
+
+const authorGutterField = StateField.define<AuthorGutterState>({
+  create: () => ({ lines: new Map(), visible: false, locale: 'en' }),
+  update(value, tr) {
+    for (const effect of tr.effects) {
+      if (effect.is(setAuthorGutterEffect)) {
+        return effect.value;
+      }
+    }
+    return value;
+  },
+});
+
+class AuthorBarMarker extends GutterMarker {
+  readonly primaryColor: string;
+  readonly secondaryColor: string | null;
+  readonly tooltip: string;
+
+  constructor(primaryColor: string, secondaryColor: string | null, tooltip: string) {
+    super();
+    this.primaryColor = primaryColor;
+    this.secondaryColor = secondaryColor;
+    this.tooltip = tooltip;
+  }
+
+  eq(other: GutterMarker): boolean {
+    return (
+      other instanceof AuthorBarMarker &&
+      other.primaryColor === this.primaryColor &&
+      other.secondaryColor === this.secondaryColor &&
+      other.tooltip === this.tooltip
+    );
+  }
+
+  toDOM(): HTMLElement {
+    const el = document.createElement('span');
+    el.className = this.secondaryColor ? 'cm-author-bar cm-author-bar-multi' : 'cm-author-bar';
+    el.style.setProperty('--author-primary', this.primaryColor);
+    if (this.secondaryColor) {
+      el.style.setProperty('--author-secondary', this.secondaryColor);
+    }
+    el.title = this.tooltip;
+    el.setAttribute('aria-label', this.tooltip);
+    return el;
+  }
+}
+
+function createAuthorAttributionGutter(): Extension {
+  return [
+    authorGutterField,
+    gutter({
+      class: 'cm-author-gutter',
+      lineMarker(view, line) {
+        const st = view.state.field(authorGutterField);
+        if (!st.visible) return null;
+        const lineNo = view.state.doc.lineAt(line.from).number;
+        const attr = st.lines.get(lineNo);
+        if (!attr) return null;
+        return new AuthorBarMarker(
+          attr.primary.color,
+          attr.secondary?.color ?? null,
+          formatAuthorAttributionTooltip(attr, st.locale),
+        );
+      },
+      lineMarkerChange(update) {
+        return update.transactions.some((tr) =>
+          tr.effects.some((e) => e.is(setAuthorGutterEffect)),
+        );
+      },
+    }),
+  ];
+}
+
 export function CodeEditor({
   session,
   language,
@@ -471,6 +563,7 @@ export function CodeEditor({
   userName,
   userColor,
   readOnly = false,
+  peerCount = 1,
   displayFilename,
   onUploadFile,
   onRun,
@@ -481,12 +574,15 @@ export function CodeEditor({
   onVimModeChange,
   onCursorChange,
 }: CodeEditorProps) {
-  const { t } = useI18n();
+  const { locale, t } = useI18n();
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
   const [lineCount, setLineCount] = useState(1);
   const [byteCount, setByteCount] = useState(0);
+  const [derivedMdFilename, setDerivedMdFilename] = useState(() =>
+    language === 'markdown' ? deriveMarkdownFilenameFromSource(session.getCode()) : '',
+  );
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [drawMode, setDrawMode] = useState(false);
@@ -606,11 +702,15 @@ export function CodeEditor({
     const initialDoc = session.yText.toString();
     setLineCount(Math.max(1, initialDoc.split('\n').length));
     setByteCount(new TextEncoder().encode(initialDoc).byteLength);
+    if (language === 'markdown') {
+      setDerivedMdFilename(deriveMarkdownFilenameFromSource(initialDoc));
+    }
 
     const state = EditorState.create({
       doc: initialDoc,
       extensions: [
         c.vim.of(settings.vimEnabled ? vim() : []),
+        createAuthorAttributionGutter(),
         c.gutter.of(buildGutterExtension(settings.lineNumbers, settings.relativeLineNumbers)),
         foldGutter(),
         highlightSpecialChars(),
@@ -673,8 +773,12 @@ export function CodeEditor({
             measureContentMetricsRef.current();
           }
           if (update.docChanged) {
+            const text = update.state.doc.toString();
             setLineCount(update.state.doc.lines);
-            setByteCount(new TextEncoder().encode(update.state.doc.toString()).byteLength);
+            setByteCount(new TextEncoder().encode(text).byteLength);
+            if (language === 'markdown') {
+              setDerivedMdFilename(deriveMarkdownFilenameFromSource(text));
+            }
           }
           if (update.selectionSet || update.docChanged) {
             const sel = update.state.selection.main;
@@ -844,6 +948,41 @@ export function CodeEditor({
     return () => window.cancelAnimationFrame(rafId);
   }, [settings.lineNumbers, settings.relativeLineNumbers]);
 
+  // Live-sync multi-author per-line color bars in CodeMirror gutter (shown when >1 author or >1 peer)
+  useEffect(() => {
+    let rafId: number | null = null;
+    const syncAuthorGutter = () => {
+      const view = viewRef.current;
+      if (!view) return;
+      const { lines, distinctAuthors } = computeYTextLineAttributions(
+        session.yText,
+        (cid) => session.resolveAuthorByClientId(cid),
+        (cid, clock) => session.getItemEditOrder(cid, clock),
+      );
+      const visible = distinctAuthors > 1 || peerCount > 1;
+      view.dispatch({
+        effects: setAuthorGutterEffect.of({ lines, visible, locale }),
+      });
+    };
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        syncAuthorGutter();
+      });
+    };
+    schedule();
+    session.yText.observe(schedule);
+    session.yAuthors.observe(schedule);
+    session.awareness.on('change', schedule);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      session.yText.unobserve(schedule);
+      session.yAuthors.unobserve(schedule);
+      session.awareness.off('change', schedule);
+    };
+  }, [locale, peerCount, session]);
+
   useEffect(() => {
     const view = viewRef.current;
     if (!view) return;
@@ -890,7 +1029,11 @@ export function CodeEditor({
     viewRef.current?.focus();
   };
 
-  const activeFilename = displayFilename || LANGUAGE_META[language].filename;
+  const activeFilename =
+    displayFilename ||
+    (language === 'markdown'
+      ? derivedMdFilename || deriveMarkdownFilenameFromSource(session.getCode())
+      : LANGUAGE_META[language].filename);
 
   const handleDownloadCode = () => {
     const content = session.getCode();
@@ -934,7 +1077,7 @@ export function CodeEditor({
           {readOnly && (
             <Badge variant="attention" className="ml-1">
               <Eye className="h-3 w-3" aria-hidden="true" />
-              <span>View-only</span>
+              <span>{t('editor.readOnly')}</span>
             </Badge>
           )}
         </div>
@@ -955,14 +1098,14 @@ export function CodeEditor({
                 }}
                 className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
               >
-                Doc
+                {t('editor.doc')}
               </button>
               <button
                 type="button"
                 aria-pressed="true"
                 className="rounded-[4px] bg-[var(--accent-subtle)] px-2 py-0.5 font-semibold text-[var(--accent-fg)] cursor-default"
               >
-                Source
+                {t('editor.source')}
               </button>
             </div>
           )}
@@ -1003,7 +1146,9 @@ export function CodeEditor({
                         variant="ghost"
                         size="icon"
                         onClick={() => setShowDrawings((v) => !v)}
-                        aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
+                        aria-label={
+                          showDrawings ? t('editor.hideAnnotations') : t('editor.showAnnotations')
+                        }
                       >
                         {showDrawings ? (
                           <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1013,7 +1158,7 @@ export function CodeEditor({
                       </Button>
                     </TooltipTrigger>
                     <TooltipContent>
-                      {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
+                      {showDrawings ? t('editor.hideAnnotations') : t('editor.showAnnotations')}
                     </TooltipContent>
                   </Tooltip>
 
@@ -1023,13 +1168,13 @@ export function CodeEditor({
                         variant="ghost"
                         size="icon"
                         onClick={() => session.clearDrawings()}
-                        aria-label="Clear all drawings"
+                        aria-label={t('draw.clear')}
                         className="text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
                       >
                         <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                       </Button>
                     </TooltipTrigger>
-                    <TooltipContent>Clear all room drawings</TooltipContent>
+                    <TooltipContent>{t('draw.clear')}</TooltipContent>
                   </Tooltip>
                 </>
               )}
@@ -1043,12 +1188,12 @@ export function CodeEditor({
                     size="icon"
                     onClick={handleUndo}
                     disabled={!canUndo}
-                    aria-label="Undo edit"
+                    aria-label={t('editor.undo')}
                   >
                     <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Undo (Ctrl/⌘+Z)</TooltipContent>
+                <TooltipContent>{t('editor.undo')}</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -1058,12 +1203,12 @@ export function CodeEditor({
                     size="icon"
                     onClick={handleRedo}
                     disabled={!canRedo}
-                    aria-label="Redo edit"
+                    aria-label={t('editor.redo')}
                   >
                     <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Redo (Ctrl/⌘+Shift+Z)</TooltipContent>
+                <TooltipContent>{t('editor.redo')}</TooltipContent>
               </Tooltip>
 
               <Separator orientation="vertical" className="mx-0.5 h-4" />
@@ -1077,7 +1222,9 @@ export function CodeEditor({
                   variant="ghost"
                   size="icon"
                   onClick={() => setShowDrawings((v) => !v)}
-                  aria-label={showDrawings ? 'Hide annotations' : 'Show annotations'}
+                  aria-label={
+                    showDrawings ? t('editor.hideAnnotations') : t('editor.showAnnotations')
+                  }
                 >
                   {showDrawings ? (
                     <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -1087,7 +1234,7 @@ export function CodeEditor({
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                {showDrawings ? 'Hide drawing annotations' : 'Show drawing annotations'}
+                {showDrawings ? t('editor.hideAnnotations') : t('editor.showAnnotations')}
               </TooltipContent>
             </Tooltip>
           )}
@@ -1121,12 +1268,12 @@ export function CodeEditor({
                   variant="ghost"
                   size="icon"
                   onClick={onUploadFile}
-                  aria-label="Upload file to edit"
+                  aria-label={t('editor.upload')}
                 >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Upload file to edit (or drag &amp; drop)</TooltipContent>
+              <TooltipContent>{t('editor.upload')}</TooltipContent>
             </Tooltip>
           )}
 
@@ -1136,12 +1283,12 @@ export function CodeEditor({
                 variant="ghost"
                 size="icon"
                 onClick={handleDownloadCode}
-                aria-label={`Download ${activeFilename}`}
+                aria-label={t('editor.download', { filename: activeFilename })}
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Download {activeFilename}</TooltipContent>
+            <TooltipContent>{t('editor.download', { filename: activeFilename })}</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -1150,7 +1297,7 @@ export function CodeEditor({
                 variant="ghost"
                 size="icon"
                 onClick={() => void handleCopy()}
-                aria-label="Copy source code"
+                aria-label={t('editor.copyCode')}
               >
                 {codeCopied ? (
                   <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
@@ -1159,7 +1306,7 @@ export function CodeEditor({
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Copy raw code</TooltipContent>
+            <TooltipContent>{t('editor.copyCode')}</TooltipContent>
           </Tooltip>
         </div>
       </div>
