@@ -2123,7 +2123,7 @@ export function MarkdownEditor({
               <div
                 ref={gutterMenuRef}
                 style={{ top: `${gutterTop}px` }}
-                className="absolute left-0 z-30 flex items-center gap-1.5 transition-[top] duration-100"
+                className="absolute left-0 z-30 h-[26px] w-[26px] transition-[top] duration-100"
               >
                 <button
                   type="button"
@@ -2147,7 +2147,7 @@ export function MarkdownEditor({
                   <div
                     role="toolbar"
                     aria-label="Insert block"
-                    className="flex flex-wrap items-center gap-0.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-overlay)] px-1.5 py-1 shadow-[var(--shadow-overlay)] max-w-[min(92vw,520px)]"
+                    className="absolute left-full top-1/2 ml-1.5 -translate-y-1/2 flex w-max max-w-[min(82vw,520px)] flex-wrap items-center gap-0.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-overlay)] px-1.5 py-1 shadow-[var(--shadow-overlay)]"
                   >
                     {gutterPrompt ? (
                       <form
