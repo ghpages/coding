@@ -1,7 +1,7 @@
+import { resolveAppAssetUrl } from '@/lib/snapshot';
 import type { ConsoleLevel } from '@/types';
 
-const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.29.5/full/';
-const PYODIDE_MODULE_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
+const PY_BOOT_TIMEOUT_MS = 15_000;
 const PY_EXEC_TIMEOUT_MS = 60_000;
 
 export interface PySandboxCallbacks {
@@ -10,97 +10,17 @@ export interface PySandboxCallbacks {
   onDone: (result: { ok: boolean; durationMs: number }) => void;
 }
 
-const PY_SANDBOX_SRCDOC = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <meta
-    http-equiv="Content-Security-Policy"
-    content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net; worker-src blob:; object-src 'none';"
-  />
-  <script type="module">
-    let port = null;
-    let pyodidePromise = null;
-    let currentRunId = 0;
-
-    function post(msg) {
-      if (port) port.postMessage(msg);
-    }
-
-    async function ensurePyodide() {
-      if (pyodidePromise) return pyodidePromise;
-      pyodidePromise = (async () => {
-        post({ type: 'status', status: 'loading', message: 'Loading Python runtime (Pyodide Wasm)...' });
-        const mod = await import('${PYODIDE_MODULE_URL}');
-        const pyodide = await mod.loadPyodide({ indexURL: '${PYODIDE_INDEX_URL}' });
-        pyodide.setStdout({
-          batched: (text) => post({ type: 'log', runId: currentRunId, level: 'log', text: String(text) }),
-        });
-        pyodide.setStderr({
-          batched: (text) => post({ type: 'log', runId: currentRunId, level: 'error', text: String(text) }),
-        });
-        post({ type: 'status', status: 'ready', message: 'Pyodide ready' });
-        return pyodide;
-      })();
-      pyodidePromise.catch(() => { pyodidePromise = null; });
-      return pyodidePromise;
-    }
-
-    window.addEventListener('message', (event) => {
-      if (event.source !== parent) return;
-      if (event.data && event.data.command === 'connect' && event.ports && event.ports[0]) {
-        port = event.ports[0];
-        port.onmessage = async (ev) => {
-          const msg = ev.data;
-          if (!msg || msg.type !== 'run') return;
-          const runId = msg.runId;
-          currentRunId = runId;
-          const start = performance.now();
-          try {
-            const pyodide = await ensurePyodide();
-            post({ type: 'status', status: 'running', message: 'Running Python...' });
-            try {
-              await pyodide.loadPackagesFromImports(msg.code);
-            } catch {
-              // Let Python's ImportError surface normally
-            }
-            const ns = pyodide.toPy({ __name__: '__main__' });
-            try {
-              const result = await pyodide.runPythonAsync(msg.code, { globals: ns });
-              if (result !== undefined && result !== null) {
-                const text = String(result);
-                if (text && text !== 'undefined') {
-                  post({ type: 'log', runId, level: 'result', text: '← ' + text });
-                }
-              }
-            } finally {
-              if (ns && typeof ns.destroy === 'function') ns.destroy();
-            }
-            post({ type: 'done', runId, ok: true, durationMs: Math.round(performance.now() - start) });
-          } catch (err) {
-            const message = err instanceof Error ? err.message : String(err);
-            post({ type: 'log', runId, level: 'error', text: message });
-            post({ type: 'done', runId, ok: false, durationMs: Math.round(performance.now() - start) });
-          }
-        };
-      }
-    });
-
-    parent.postMessage({ sender: 'coding-pages-py', type: 'ready' }, '*');
-  </script>
-</head>
-<body></body>
-</html>`;
-
 /**
- * Executes Python (Pyodide WebAssembly) inside an opaque-origin `<iframe sandbox="allow-scripts">`,
- * preventing untrusted Python / `js` bridge code from accessing the host origin's IndexedDB,
+ * Executes Python (Pyodide WebAssembly) inside an opaque-origin `<iframe sandbox="allow-scripts">`
+ * loaded from a dedicated static HTML document (`sandbox-py.html`), avoiding parent CSP inheritance
+ * while preventing untrusted Python / `js` bridge code from accessing the host origin's IndexedDB,
  * localStorage keys, or BroadcastChannel buses.
  */
 export class PySandbox {
   private iframe: HTMLIFrameElement | null = null;
   private port: MessagePort | null = null;
   private readyPromise: Promise<void> | null = null;
+  private readyListener: ((event: MessageEvent) => void) | null = null;
   private pyLoaded = false;
   private timeoutTimer: ReturnType<typeof setTimeout> | null = null;
   private activeRun: { runId: number; start: number; callbacks: PySandboxCallbacks } | null = null;
@@ -114,7 +34,7 @@ export class PySandbox {
       return this.readyPromise;
     }
 
-    this.readyPromise = new Promise<void>((resolve) => {
+    this.readyPromise = new Promise<void>((resolve, reject) => {
       const iframe = document.createElement('iframe');
       iframe.setAttribute('sandbox', 'allow-scripts');
       iframe.setAttribute('aria-hidden', 'true');
@@ -125,6 +45,14 @@ export class PySandbox {
       const channel = new MessageChannel();
       this.port = channel.port1;
       this.iframe = iframe;
+
+      let settled = false;
+      const bootTimer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        this.teardown();
+        reject(new Error('Python sandbox failed to initialize in time.'));
+      }, PY_BOOT_TIMEOUT_MS);
 
       channel.port1.onmessage = (event: MessageEvent) => {
         const msg = event.data as {
@@ -177,13 +105,18 @@ export class PySandbox {
         if (!this.iframe || event.source !== this.iframe.contentWindow) return;
         const data = event.data as { sender?: string; type?: string } | null;
         if (!data || data.sender !== 'coding-pages-py' || data.type !== 'ready') return;
+        if (settled) return;
+        settled = true;
+        clearTimeout(bootTimer);
         window.removeEventListener('message', onReady);
+        this.readyListener = null;
         this.iframe.contentWindow?.postMessage({ command: 'connect' }, '*', [channel.port2]);
         resolve();
       };
 
+      this.readyListener = onReady;
       window.addEventListener('message', onReady);
-      iframe.srcdoc = PY_SANDBOX_SRCDOC;
+      iframe.src = resolveAppAssetUrl('sandbox-py.html');
       document.body.appendChild(iframe);
     });
 
@@ -217,6 +150,10 @@ export class PySandbox {
     this.clearTimeout();
     this.pyLoaded = false;
     this.readyPromise = null;
+    if (this.readyListener) {
+      window.removeEventListener('message', this.readyListener);
+      this.readyListener = null;
+    }
     if (this.port) {
       this.port.onmessage = null;
       this.port.close();
@@ -230,13 +167,22 @@ export class PySandbox {
 
   async run(runId: number, code: string, callbacks: PySandboxCallbacks): Promise<void> {
     this.clearTimeout();
-    this.activeRun = { runId, start: performance.now(), callbacks };
+    const start = performance.now();
+    this.activeRun = { runId, start, callbacks };
     callbacks.onStatus(
       this.pyLoaded ? 'running' : 'loading',
       this.pyLoaded ? 'Running Python...' : 'Loading Python (Pyodide)...',
     );
 
-    await this.ensureSandbox();
+    try {
+      await this.ensureSandbox();
+    } catch (err) {
+      if (this.activeRun?.runId !== runId) return;
+      this.activeRun = null;
+      callbacks.onLog('error', err instanceof Error ? err.message : String(err));
+      callbacks.onDone({ ok: false, durationMs: Math.round(performance.now() - start) });
+      return;
+    }
     if (this.activeRun?.runId !== runId || !this.port) return;
 
     if (this.pyLoaded) {

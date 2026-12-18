@@ -1,0 +1,84 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' https://cdn.jsdelivr.net blob:; connect-src https://cdn.jsdelivr.net data: blob:; worker-src blob:; object-src 'none';"
+  />
+  <script type="module">
+    const PYODIDE_INDEX_URL = 'https://cdn.jsdelivr.net/pyodide/v0.29.5/full/';
+    const PYODIDE_MODULE_URL = `${PYODIDE_INDEX_URL}pyodide.mjs`;
+
+    let port = null;
+    let pyodidePromise = null;
+    let currentRunId = 0;
+
+    function post(msg) {
+      if (port) port.postMessage(msg);
+    }
+
+    async function ensurePyodide() {
+      if (pyodidePromise) return pyodidePromise;
+      pyodidePromise = (async () => {
+        post({ type: 'status', status: 'loading', message: 'Loading Python runtime (Pyodide Wasm)...' });
+        const mod = await import(PYODIDE_MODULE_URL);
+        const pyodide = await mod.loadPyodide({ indexURL: PYODIDE_INDEX_URL });
+        pyodide.setStdout({
+          batched: (text) => post({ type: 'log', runId: currentRunId, level: 'log', text: String(text) }),
+        });
+        pyodide.setStderr({
+          batched: (text) => post({ type: 'log', runId: currentRunId, level: 'error', text: String(text) }),
+        });
+        post({ type: 'status', status: 'ready', message: 'Pyodide ready' });
+        return pyodide;
+      })();
+      pyodidePromise.catch(() => { pyodidePromise = null; });
+      return pyodidePromise;
+    }
+
+    window.addEventListener('message', (event) => {
+      if (event.source !== parent) return;
+      if (event.data && event.data.command === 'connect' && event.ports && event.ports[0]) {
+        port = event.ports[0];
+        port.onmessage = async (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.type !== 'run') return;
+          const runId = msg.runId;
+          currentRunId = runId;
+          const start = performance.now();
+          try {
+            const pyodide = await ensurePyodide();
+            post({ type: 'status', status: 'running', message: 'Running Python...' });
+            try {
+              await pyodide.loadPackagesFromImports(msg.code);
+            } catch {
+              // Let Python's ImportError surface normally
+            }
+            const ns = pyodide.toPy({ __name__: '__main__' });
+            try {
+              const result = await pyodide.runPythonAsync(msg.code, { globals: ns });
+              if (result !== undefined && result !== null) {
+                const text = String(result);
+                if (text && text !== 'undefined') {
+                  post({ type: 'log', runId, level: 'result', text: '← ' + text });
+                }
+              }
+            } finally {
+              if (ns && typeof ns.destroy === 'function') ns.destroy();
+            }
+            post({ type: 'done', runId, ok: true, durationMs: Math.round(performance.now() - start) });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            post({ type: 'log', runId, level: 'error', text: message });
+            post({ type: 'done', runId, ok: false, durationMs: Math.round(performance.now() - start) });
+          }
+        };
+      }
+    });
+
+    parent.postMessage({ sender: 'coding-pages-py', type: 'ready' }, '*');
+  </script>
+</head>
+<body></body>
+</html>
