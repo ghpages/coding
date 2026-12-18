@@ -4,6 +4,7 @@ import {
   History,
   Loader2,
   Lock,
+  PanelRightClose,
   ShieldCheck,
   Sparkles,
   Terminal,
@@ -41,6 +42,7 @@ import type {
 interface ConsolePanelProps {
   activeTab: RightPanelTab;
   onTabChange: (tab: RightPanelTab) => void;
+  onClosePanel?: () => void;
   entries: ConsoleEntry[];
   outputMeta: SharedOutputMeta;
   language: Language;
@@ -98,6 +100,7 @@ interface ConsolePanelProps {
 export function ConsolePanel({
   activeTab,
   onTabChange,
+  onClosePanel,
   entries,
   outputMeta,
   language,
@@ -206,45 +209,64 @@ export function ConsolePanel({
             </TabsList>
           </div>
 
-          {activeTab === 'output' && (
-            <div className="flex items-center gap-1 shrink-0">
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={() => void handleCopy()}
-                    aria-label="Copy console output"
-                    aria-disabled={entries.length === 0 ? 'true' : undefined}
-                  >
-                    {copied ? (
-                      <Check
-                        className="h-3.5 w-3.5 text-[var(--success-fg)]"
-                        aria-hidden="true"
-                      />
-                    ) : (
-                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-                    )}
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent>Copy output</TooltipContent>
-              </Tooltip>
+          <div className="flex items-center gap-1 shrink-0">
+            {activeTab === 'output' && (
+              <>
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => void handleCopy()}
+                      aria-label="Copy console output"
+                      aria-disabled={entries.length === 0 ? 'true' : undefined}
+                    >
+                      {copied ? (
+                        <Check
+                          className="h-3.5 w-3.5 text-[var(--success-fg)]"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      )}
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Copy output</TooltipContent>
+                </Tooltip>
 
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <Button
+                      variant="ghost"
+                      size="icon"
+                      onClick={onClear}
+                      aria-label="Clear console output"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    </Button>
+                  </TooltipTrigger>
+                  <TooltipContent>Clear output (Ctrl/⌘+K or :clear)</TooltipContent>
+                </Tooltip>
+              </>
+            )}
+
+            {onClosePanel && (
               <Tooltip>
                 <TooltipTrigger asChild>
                   <Button
                     variant="ghost"
                     size="icon"
-                    onClick={onClear}
-                    aria-label="Clear console output"
+                    onClick={onClosePanel}
+                    aria-label="Hide side panel"
+                    className="text-[var(--fg-muted)] hover:text-[var(--fg-default)]"
                   >
-                    <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
+                    <PanelRightClose className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Clear output (Ctrl/⌘+K or :clear)</TooltipContent>
+                <TooltipContent>Hide side panel</TooltipContent>
               </Tooltip>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <TabsContent value="output" className="flex flex-col min-h-0">

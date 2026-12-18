@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  DEFAULT_LANGUAGE,
   DEFAULT_SETTINGS,
   LANGUAGE_META,
   PEER_COLORS,
@@ -30,7 +31,8 @@ describe('defaults and language metadata', () => {
     expect(LANGUAGE_META.swift.locality).toBe('external');
   });
 
-  it('defaults to standard keymap (Vim optional/off) with line numbers and 2-space indentation', () => {
+  it('defaults to Markdown with standard keymap (Vim optional/off), line numbers, and 2-space indentation', () => {
+    expect(DEFAULT_LANGUAGE).toBe('markdown');
     expect(DEFAULT_SETTINGS.vimEnabled).toBe(false);
     expect(DEFAULT_SETTINGS.lineNumbers).toBe(true);
     expect(DEFAULT_SETTINGS.tabSize).toBe(2);

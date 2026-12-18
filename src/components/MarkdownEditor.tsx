@@ -20,6 +20,7 @@ import {
   Download,
   FileCode2,
   FileText,
+  Hash,
   Heading1,
   Heading2,
   Heading3,
@@ -28,6 +29,9 @@ import {
   Link as LinkIcon,
   List,
   ListOrdered,
+  ListTree,
+  MessageSquare,
+  MessageSquarePlus,
   Minus,
   Pencil,
   Plus,
@@ -40,7 +44,10 @@ import {
   X,
 } from 'lucide-react';
 import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
+import { MarkdownCommentsSidebar } from '@/components/MarkdownCommentsSidebar';
+import { MarkdownOutlineSidebar } from '@/components/MarkdownOutlineSidebar';
 import { HighlightedCodeBlock } from '@/components/markdown/CodeBlockNode';
+import { CommentMark, removeCommentMarkById } from '@/components/markdown/CommentMark';
 import { GitHubGistNode } from '@/components/markdown/GistNode';
 import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
 import {
@@ -54,9 +61,23 @@ import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
 import { copyText } from '@/lib/clipboard';
 import { MARKDOWN_SYNC_ORIGIN, type CollabSession } from '@/lib/collab';
+import {
+  appendCommentReply,
+  createCommentThread,
+  shouldShowCommentsSidebar,
+  toggleResolveThread,
+  type CommentThread,
+  type CommentsSidebarPref,
+} from '@/lib/comments';
+import { randomId } from '@/lib/crypto';
 import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
 import { mapDocPosToMarkdownOffset } from '@/lib/markdownCursorMap';
+import {
+  shouldShowOutlineSidebar,
+  type MarkdownOutlineItem,
+  type OutlineSidebarPref,
+} from '@/lib/markdownOutline';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import { executeExCommandLine } from '@/lib/vimCommands';
 import type { CursorPosition, DrawingStroke, EditorSettings, Language, VimMode } from '@/types';
@@ -99,6 +120,50 @@ function isSafeImageUrl(raw: string): string | null {
   return null;
 }
 
+function extractOutlineFromDoc(
+  doc: {
+    descendants: (
+      fn: (
+        node: { type: { name: string }; attrs?: Record<string, unknown>; textContent: string },
+        pos: number,
+      ) => void,
+    ) => void;
+  },
+): MarkdownOutlineItem[] {
+  const items: MarkdownOutlineItem[] = [];
+  doc.descendants((node, pos) => {
+    if (node.type.name === 'heading') {
+      const text = node.textContent.trim();
+      if (!text) return;
+      const rawLevel = Number(node.attrs?.level ?? 1);
+      const level = Math.min(6, Math.max(1, rawLevel)) as 1 | 2 | 3 | 4 | 5 | 6;
+      const headingIndex = items.length;
+      items.push({
+        id: `md-h-${headingIndex}-${pos}`,
+        level,
+        text,
+        headingIndex,
+        pos,
+      });
+    }
+  });
+  return items;
+}
+
+function outlineItemsEqual(a: MarkdownOutlineItem[], b: MarkdownOutlineItem[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (
+      a[i].level !== b[i].level ||
+      a[i].text !== b[i].text ||
+      a[i].pos !== b[i].pos
+    ) {
+      return false;
+    }
+  }
+  return true;
+}
+
 export function MarkdownEditor({
   session,
   drawings,
@@ -126,6 +191,27 @@ export function MarkdownEditor({
 }: MarkdownEditorProps) {
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
+  const [outlineItems, setOutlineItems] = useState<MarkdownOutlineItem[]>([]);
+  const [outlinePref, setOutlinePref] = useState<OutlineSidebarPref>('auto');
+  const [activeHeadingIndex, setActiveHeadingIndex] = useState(0);
+  const [isCompactOutline, setIsCompactOutline] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 840 : false,
+  );
+  const [bodyRowWidth, setBodyRowWidth] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth : 1200,
+  );
+  const [comments, setComments] = useState<CommentThread[]>(() => session.getComments());
+  const [commentsPref, setCommentsPref] = useState<CommentsSidebarPref>('auto');
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [commentPromptOpen, setCommentPromptOpen] = useState(false);
+  const [commentDraft, setCommentDraft] = useState('');
+  const [showDocLineNumbers, setShowDocLineNumbers] = useState(() => {
+    try {
+      return typeof localStorage !== 'undefined' && localStorage.getItem('coding-pages:md-doc-line-numbers') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
   const [localVimMode, setLocalVimMode] = useState<VimMode>(vimEnabled ? 'NORMAL' : 'OFF');
@@ -152,6 +238,7 @@ export function MarkdownEditor({
   const [linkPromptOpen, setLinkPromptOpen] = useState(false);
   const [linkDraft, setLinkDraft] = useState('');
 
+  const bodyRowRef = useRef<HTMLDivElement | null>(null);
   const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const articleWrapRef = useRef<HTMLDivElement | null>(null);
@@ -204,6 +291,7 @@ export function MarkdownEditor({
               : 'Write something, or click + on the left to insert blocks or a GitHub Gist…',
         }),
         GitHubGistNode,
+        CommentMark,
         Markdown,
         Collaboration.configure({
           document: session.doc,
@@ -255,6 +343,8 @@ export function MarkdownEditor({
       onUpdate: ({ editor: ed, transaction }) => {
         const plain = ed.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
+        const nextOutline = extractOutlineFromDoc(ed.state.doc);
+        setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
 
         // Ignore programmatic sync writes, readOnly viewers, background hidden syncs,
         // and remote Yjs Collaboration updates so we never echo or clobber raw Markdown.
@@ -566,6 +656,8 @@ export function MarkdownEditor({
       if (!force && xmlFragment.length > 0) {
         const plain = editor.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
+        const nextOutline = extractOutlineFromDoc(editor.state.doc);
+        setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
         return;
       }
       if (!force && !md.trim()) return;
@@ -588,6 +680,8 @@ export function MarkdownEditor({
         }
         const plain = editor.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
+        const nextOutline = extractOutlineFromDoc(editor.state.doc);
+        setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
         session.markMarkdownDocSynced();
       } finally {
         window.setTimeout(() => {
@@ -612,6 +706,8 @@ export function MarkdownEditor({
         } else {
           const plain = editor.getText().trim();
           setWordCount(plain ? plain.split(/\s+/).length : 0);
+          const nextOutline = extractOutlineFromDoc(editor.state.doc);
+          setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
         }
       });
     };
@@ -689,12 +785,238 @@ export function MarkdownEditor({
     };
   }, [editor, hidden, isHost, readOnly, session, xmlFragment]);
 
-  // Keep scroll offset & centered article origin synchronized for cross-viewport drawing alignment
+  const outlineVisible = shouldShowOutlineSidebar(
+    outlinePref,
+    outlineItems.length,
+    isCompactOutline,
+  );
+
+  const openCommentsCount = useMemo(
+    () => comments.filter((c) => !c.resolved).length,
+    [comments],
+  );
+  const isCompactComments = bodyRowWidth < (outlineVisible ? 1080 : 900);
+  const commentsVisible = shouldShowCommentsSidebar(
+    commentsPref,
+    openCommentsCount,
+    isCompactComments,
+  );
+
+  // Live-sync inline comment threads from E2EE Yjs map
+  useEffect(() => {
+    const syncComments = () => {
+      setComments(session.getComments());
+    };
+    syncComments();
+    session.yComments.observe(syncComments);
+    return () => {
+      session.yComments.unobserve(syncComments);
+    };
+  }, [session]);
+
+  // Sync active & resolved highlight attributes onto rendered <mark data-comment-id> elements
+  useEffect(() => {
+    const article = articleWrapRef.current;
+    if (!article) return;
+    const resolvedSet = new Set(comments.filter((c) => c.resolved).map((c) => c.id));
+    const marks = article.querySelectorAll('mark.md-inline-comment[data-comment-id]');
+    marks.forEach((el) => {
+      const id = el.getAttribute('data-comment-id');
+      if (!id) return;
+      if (id === activeCommentId) {
+        el.setAttribute('data-comment-active', 'true');
+      } else {
+        el.removeAttribute('data-comment-active');
+      }
+      if (resolvedSet.has(id)) {
+        el.setAttribute('data-comment-resolved', 'true');
+      } else {
+        el.removeAttribute('data-comment-resolved');
+      }
+    });
+  }, [activeCommentId, comments, editor, wordCount]);
+
+  const handleToggleComments = useCallback(() => {
+    setCommentsPref((prev) => {
+      const currentlyVisible = shouldShowCommentsSidebar(
+        prev,
+        openCommentsCount,
+        isCompactComments,
+      );
+      return currentlyVisible ? 'closed' : 'open';
+    });
+  }, [isCompactComments, openCommentsCount]);
+
+  const handleSelectCommentThread = useCallback((commentId: string) => {
+    setActiveCommentId(commentId);
+    const article = articleWrapRef.current;
+    if (!article) return;
+    const target = article.querySelector(
+      `mark.md-inline-comment[data-comment-id="${CSS.escape(commentId)}"]`,
+    ) as HTMLElement | null;
+    if (target) {
+      target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }, []);
+
+  const handleCreateComment = useCallback(
+    (e: React.FormEvent) => {
+      e.preventDefault();
+      if (!editor || editor.isDestroyed || readOnly) return;
+      const text = commentDraft.trim();
+      if (!text) return;
+      const { from, to } = editor.state.selection;
+      if (from === to) return;
+      const quote = editor.state.doc.textBetween(from, to, ' ');
+      const commentId = `c-${randomId(10)}`;
+      const thread = createCommentThread({
+        id: commentId,
+        quote,
+        author: userName,
+        color: userColor,
+        text,
+      });
+      if (!thread) return;
+      editor.chain().focus().setMark('comment', { commentId }).run();
+      session.upsertComment(thread);
+      setActiveCommentId(commentId);
+      setCommentsPref('open');
+      setCommentDraft('');
+      setCommentPromptOpen(false);
+    },
+    [commentDraft, editor, readOnly, session, userColor, userName],
+  );
+
+  const handleReplyComment = useCallback(
+    (commentId: string, text: string) => {
+      if (readOnly) return;
+      const existing = session.yComments.get(commentId);
+      if (!existing) return;
+      const updated = appendCommentReply(existing, {
+        id: `r-${randomId(8)}`,
+        author: userName,
+        color: userColor,
+        text,
+      });
+      if (updated) {
+        session.upsertComment(updated);
+      }
+    },
+    [readOnly, session, userColor, userName],
+  );
+
+  const handleToggleResolveComment = useCallback(
+    (commentId: string) => {
+      if (readOnly) return;
+      const existing = session.yComments.get(commentId);
+      if (!existing) return;
+      const updated = toggleResolveThread(existing, userName);
+      session.upsertComment(updated);
+    },
+    [readOnly, session, userName],
+  );
+
+  const handleDeleteComment = useCallback(
+    (commentId: string) => {
+      if (readOnly) return;
+      if (editor && !editor.isDestroyed) {
+        removeCommentMarkById(editor, commentId);
+      }
+      session.deleteComment(commentId);
+      setActiveCommentId((prev) => (prev === commentId ? null : prev));
+    },
+    [editor, readOnly, session],
+  );
+
+  const handleDocumentClick = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
+    const target = (e.target as HTMLElement | null)?.closest?.(
+      'mark.md-inline-comment[data-comment-id]',
+    ) as HTMLElement | null;
+    if (!target) return;
+    if (target.getAttribute('data-comment-resolved') === 'true') return;
+    const commentId = target.getAttribute('data-comment-id');
+    if (commentId) {
+      setActiveCommentId(commentId);
+      setCommentsPref('open');
+    }
+  }, []);
+
+  const handleToggleOutline = useCallback(() => {
+    setOutlinePref((prev) => {
+      const currentlyVisible = shouldShowOutlineSidebar(
+        prev,
+        outlineItems.length,
+        isCompactOutline,
+      );
+      return currentlyVisible ? 'closed' : 'open';
+    });
+  }, [isCompactOutline, outlineItems.length]);
+
+  const handleJumpToOutlineItem = useCallback(
+    (item: MarkdownOutlineItem) => {
+      setActiveHeadingIndex(item.headingIndex);
+      const article = articleWrapRef.current;
+      if (article) {
+        const headingEls = article.querySelectorAll(
+          '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6',
+        );
+        const targetEl = headingEls[item.headingIndex] as HTMLElement | undefined;
+        if (targetEl) {
+          targetEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+      }
+      if (editor && !editor.isDestroyed && !readOnly && typeof item.pos === 'number') {
+        try {
+          const safePos = Math.min(item.pos + 1, editor.state.doc.content.size);
+          editor.chain().focus().setTextSelection(safePos).run();
+        } catch {
+          // ignore transient position mismatch during concurrent edits
+        }
+      }
+    },
+    [editor, readOnly],
+  );
+
+  // Track available width inside Markdown editor so Outline & Comments stay compact overlays on narrow panes
+  useEffect(() => {
+    const row = bodyRowRef.current;
+    if (!row) return;
+    const updateCompact = () => {
+      setBodyRowWidth(row.clientWidth);
+      setIsCompactOutline(row.clientWidth < 840);
+    };
+    updateCompact();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(updateCompact);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, []);
+
+  // Keep scroll offset, active outline heading, & centered article origin synchronized
   useEffect(() => {
     const el = scrollContainerRef.current;
     if (!el) return;
+    const updateActiveHeading = () => {
+      const article = articleWrapRef.current;
+      if (!article) return;
+      const headingEls = article.querySelectorAll(
+        '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6',
+      );
+      if (headingEls.length === 0) return;
+      const threshold = el.getBoundingClientRect().top + 88;
+      let activeIdx = 0;
+      for (let i = 0; i < headingEls.length; i += 1) {
+        if (headingEls[i].getBoundingClientRect().top <= threshold) {
+          activeIdx = i;
+        } else {
+          break;
+        }
+      }
+      setActiveHeadingIndex((prev) => (prev === activeIdx ? prev : activeIdx));
+    };
     const handleScroll = () => {
       setScrollPos({ left: el.scrollLeft, top: el.scrollTop });
+      updateActiveHeading();
     };
     const measureOrigin = () => {
       const wrapper = canvasWrapperRef.current;
@@ -907,6 +1229,30 @@ export function MarkdownEditor({
       {/* Minimalist Document Header (40px — aligns with right pane UnderlineNav, zero formatting toolbar clutter) */}
       <div className="flex h-[40px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 text-[12px] text-[var(--fg-muted)]">
         <div className="flex items-center gap-2 min-w-0">
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={outlineVisible || outlineItems.length > 0 ? 'toggle' : 'ghost'}
+                size="sm"
+                aria-pressed={outlineVisible}
+                onClick={handleToggleOutline}
+                aria-label={outlineVisible ? 'Hide document outline' : 'Show document outline'}
+                className="h-[24px] px-1.5 gap-1 text-[11.5px] shrink-0"
+              >
+                <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
+                {!outlineVisible && outlineItems.length > 0 && (
+                  <span className="font-mono text-[10.5px] tabular-nums">{outlineItems.length}</span>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {outlineVisible
+                ? 'Hide document outline'
+                : outlineItems.length > 0
+                  ? `Show document outline (${outlineItems.length})`
+                  : 'Document outline (auto-opens when headings are added)'}
+            </TooltipContent>
+          </Tooltip>
           <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
           <span className="font-mono font-semibold text-[var(--fg-default)] truncate" title={activeFilename}>
             {activeFilename}
@@ -950,6 +1296,31 @@ export function MarkdownEditor({
               Source
             </button>
           </div>
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={commentsVisible || openCommentsCount > 0 ? 'toggle' : 'ghost'}
+                size="sm"
+                aria-pressed={commentsVisible}
+                onClick={handleToggleComments}
+                aria-label={commentsVisible ? 'Hide inline comments' : 'Show inline comments'}
+                className="h-[24px] px-2 text-[11.5px] gap-1"
+              >
+                <MessageSquare className="h-3 w-3" aria-hidden="true" />
+                {openCommentsCount > 0 && (
+                  <span className="font-mono text-[10.5px] tabular-nums">{openCommentsCount}</span>
+                )}
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {commentsVisible
+                ? 'Hide inline comments'
+                : openCommentsCount > 0
+                  ? `Show inline comments (${openCommentsCount} open)`
+                  : 'Inline comments (select text to comment)'}
+            </TooltipContent>
+          </Tooltip>
 
           <Tooltip>
             <TooltipTrigger asChild>
@@ -1008,6 +1379,34 @@ export function MarkdownEditor({
               </Tooltip>
             </>
           )}
+
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant={showDocLineNumbers ? 'toggle' : 'ghost'}
+                size="icon"
+                aria-pressed={showDocLineNumbers}
+                onClick={() => {
+                  setShowDocLineNumbers((prev) => {
+                    const next = !prev;
+                    try {
+                      localStorage.setItem('coding-pages:md-doc-line-numbers', next ? '1' : '0');
+                    } catch {
+                      // ignore storage errors
+                    }
+                    return next;
+                  });
+                }}
+                aria-label={showDocLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+                className="h-[24px] w-[24px]"
+              >
+                <Hash className="h-3.5 w-3.5" aria-hidden="true" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>
+              {showDocLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+            </TooltipContent>
+          </Tooltip>
 
           {onToggleWrap && (
             <Tooltip>
@@ -1096,12 +1495,22 @@ export function MarkdownEditor({
         }}
       />
 
-      {/* Medium-Style Centered Reading & Writing Canvas */}
-      <div
-        ref={canvasWrapperRef}
-        data-line-wrap={lineWrap ? 'on' : 'off'}
-        className="relative flex-1 min-h-0 overflow-hidden"
-      >
+      {/* Medium-Style Centered Reading & Writing Canvas + Calm Collapsible Outline Sidebar */}
+      <div ref={bodyRowRef} className="relative flex flex-1 min-h-0 overflow-hidden">
+        <MarkdownOutlineSidebar
+          items={outlineItems}
+          activeIndex={activeHeadingIndex}
+          visible={outlineVisible}
+          isCompact={isCompactOutline}
+          onSelectItem={handleJumpToOutlineItem}
+          onCollapse={() => setOutlinePref('closed')}
+          onExpand={() => setOutlinePref('open')}
+        />
+        <div
+          ref={canvasWrapperRef}
+          data-line-wrap={lineWrap ? 'on' : 'off'}
+          className="relative flex-1 min-h-0 overflow-hidden"
+        >
         <div
           ref={scrollContainerRef}
           onMouseMove={handleCanvasMouseMove}
@@ -1110,7 +1519,13 @@ export function MarkdownEditor({
           }}
           className="h-full overflow-y-auto overflow-x-hidden px-4 sm:px-8 py-6 sm:py-9"
         >
-          <div ref={articleWrapRef} className="relative mx-auto max-w-[740px] pl-9 sm:pl-11 pr-2">
+          <div
+            ref={articleWrapRef}
+            data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
+            className={`relative mx-auto max-w-[740px] pr-2 transition-[padding] duration-150 ${
+              showDocLineNumbers ? 'pl-14 sm:pl-16' : 'pl-9 sm:pl-11'
+            }`}
+          >
             {/* Medium-style Hover Left-Gutter `+` Button & Compact Floating Insert Toolbar */}
             {!readOnly && !drawEnabled && editor && gutterTop !== null && (
               <div
@@ -1305,7 +1720,40 @@ export function MarkdownEditor({
                 editor={editor}
                 className="flex items-center gap-0.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-overlay)] px-1.5 py-1 shadow-[var(--shadow-overlay)]"
               >
-                {linkPromptOpen ? (
+                {commentPromptOpen ? (
+                  <form onSubmit={handleCreateComment} className="flex items-center gap-1 px-0.5">
+                    <Input
+                      value={commentDraft}
+                      onChange={(e) => setCommentDraft(e.target.value)}
+                      placeholder="Add a comment…"
+                      aria-label="Inline comment text"
+                      autoFocus
+                      className="h-[24px] w-[200px] sm:w-[230px] text-[11.5px]"
+                    />
+                    <Button
+                      type="submit"
+                      variant="accent"
+                      size="sm"
+                      disabled={!commentDraft.trim()}
+                      className="h-[24px] px-2 text-[11px]"
+                    >
+                      Post
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      onClick={() => {
+                        setCommentPromptOpen(false);
+                        setCommentDraft('');
+                      }}
+                      aria-label="Cancel comment"
+                      className="h-[22px] w-[22px]"
+                    >
+                      <X className="h-3 w-3" />
+                    </Button>
+                  </form>
+                ) : linkPromptOpen ? (
                   <form onSubmit={handleApplyLink} className="flex items-center gap-1 px-0.5">
                     <Input
                       value={linkDraft}
@@ -1384,18 +1832,34 @@ export function MarkdownEditor({
                       active={editor.isActive('link')}
                       label="Link"
                       onClick={() => {
+                        setCommentPromptOpen(false);
                         setLinkDraft(String(editor.getAttributes('link').href || ''));
                         setLinkPromptOpen(true);
                       }}
                     >
                       <LinkIcon className="h-3.5 w-3.5" />
                     </BubbleIconButton>
+                    <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
+                    <button
+                      type="button"
+                      title="Add inline comment"
+                      aria-label="Add inline comment"
+                      onClick={() => {
+                        setLinkPromptOpen(false);
+                        setCommentDraft('');
+                        setCommentPromptOpen(true);
+                      }}
+                      className="inline-flex h-[26px] items-center gap-1 rounded-[5px] px-2 text-[11.5px] font-medium text-[var(--fg-default)] hover:bg-[var(--attention-subtle)] hover:text-[var(--attention-fg)] cursor-pointer transition-colors"
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>Comment</span>
+                    </button>
                   </>
                 )}
               </BubbleMenu>
             )}
 
-            <div data-vim-mode={localVimMode}>
+            <div data-vim-mode={localVimMode} onClick={handleDocumentClick}>
               <EditorContent editor={editor} />
             </div>
           </div>
@@ -1422,6 +1886,20 @@ export function MarkdownEditor({
             setDrawEnabled(false);
             setWhiteboardMode(false);
           }}
+        />
+        </div>
+
+        <MarkdownCommentsSidebar
+          threads={comments}
+          activeCommentId={activeCommentId}
+          visible={commentsVisible}
+          isCompact={isCompactComments}
+          readOnly={readOnly}
+          onSelectThread={handleSelectCommentThread}
+          onReplyThread={handleReplyComment}
+          onToggleResolveThread={handleToggleResolveComment}
+          onDeleteThread={handleDeleteComment}
+          onCollapse={() => setCommentsPref('closed')}
         />
       </div>
 

@@ -1,14 +1,16 @@
 import { randomUint32 } from './crypto';
 import type { EditorSettings, Language, ThemeMode } from '../types';
 
+export const DEFAULT_LANGUAGE: Language = 'markdown';
+
 export const SUPPORTED_LANGUAGES: readonly Language[] = [
+  'markdown',
   'javascript',
   'typescript',
   'python',
   'kotlin',
   'dart',
   'swift',
-  'markdown',
 ] as const;
 
 const SUPPORTED_LANGUAGE_SET: ReadonlySet<string> = new Set(SUPPORTED_LANGUAGES);
@@ -247,22 +249,9 @@ print("Swift ready — completed \\(completed)/\\(tasks.count) tasks")
 let squares = (1...5).map { $0 * $0 }
 print("Squares: \\(squares)")
 `,
-  markdown: `# Collaborative Markdown Pad
+  markdown: `Start writing together — changes sync in real time with end-to-end encryption.
 
-Write together in real time with **end-to-end encryption** — Medium-style, distraction-free.
-
-> Select any text to format inline, or hover/click the **+** button on the left side to insert headings, checklists, code blocks, images, or live **GitHub Gists**.
-
-## Quick Tips
-
-- [x] Real-time Yjs CRDT co-editing & colored live cursors
-- [x] Paste any \`https://gist.github.com/user/gist-id\` URL to embed a live GitHub Gist
-- [ ] Click **Source** anytime to inspect or edit raw Markdown
-
-\`\`\`ts
-const note = 'Markdown co-editing works with AI, History & Draw Over Code!';
-console.log(note);
-\`\`\`
+Select any text to format, click **+** on the left to insert checklists, code blocks, images, or GitHub Gists, or type \`#\` to add headings and open the document outline.
 `,
 };
 

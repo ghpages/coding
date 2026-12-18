@@ -98,14 +98,23 @@ export function StatusBar({
               ? `Tabs · ${peerCount} synced`
               : 'Local only';
 
+  const isDocMode = language === 'markdown';
+  const showVimBadge = !isDocMode || vimMode !== 'OFF';
+
   return (
-    <footer className="flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-2.5 sm:pr-3 pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden">
+    <footer
+      className={`flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-2.5 sm:pr-3 pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden ${
+        showVimBadge ? '' : 'pl-2.5 sm:pl-3'
+      }`}
+    >
       <div className="flex items-center gap-2 min-w-0">
-        <span
-          className={`vim-badge inline-flex h-[28px] min-w-[66px] sm:min-w-[78px] shrink-0 items-center justify-center px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
-        >
-          {vimMode === 'OFF' ? 'STANDARD' : vimMode}
-        </span>
+        {showVimBadge && (
+          <span
+            className={`vim-badge inline-flex h-[28px] min-w-[66px] sm:min-w-[78px] shrink-0 items-center justify-center px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
+          >
+            {vimMode === 'OFF' ? 'STANDARD' : vimMode}
+          </span>
+        )}
 
         <span className="hidden sm:inline-flex items-center gap-1.5 whitespace-nowrap">
           {syncState === 'offline' ? (
@@ -130,30 +139,34 @@ export function StatusBar({
       </div>
 
       <div className="flex items-center gap-1.5 shrink-0">
-        <button
-          type="button"
-          onClick={onToggleRelativeNumbers}
-          title="Toggle relative line numbers (:set rnu!)"
-          className="hidden sm:inline-block rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
-        >
-          {settings.relativeLineNumbers ? 'RNU' : settings.lineNumbers ? 'NU' : 'NONU'}
-        </button>
+        {!isDocMode && (
+          <>
+            <button
+              type="button"
+              onClick={onToggleRelativeNumbers}
+              title="Toggle relative line numbers (:set rnu!)"
+              className="hidden sm:inline-block rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+            >
+              {settings.relativeLineNumbers ? 'RNU' : settings.lineNumbers ? 'NU' : 'NONU'}
+            </button>
 
-        <button
-          type="button"
-          onClick={onToggleWrap}
-          aria-pressed={settings.lineWrap}
-          title="Toggle soft wrap (Alt+Z · :set wrap!)"
-          className={`rounded-[4px] px-1.5 py-0.5 text-[11.5px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
-            settings.lineWrap
-              ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-medium'
-              : 'text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)]'
-          }`}
-        >
-          {settings.lineWrap ? 'WRAP' : 'NOWRAP'}
-        </button>
+            <button
+              type="button"
+              onClick={onToggleWrap}
+              aria-pressed={settings.lineWrap}
+              title="Toggle soft wrap (Alt+Z · :set wrap!)"
+              className={`rounded-[4px] px-1.5 py-0.5 text-[11.5px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                settings.lineWrap
+                  ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-medium'
+                  : 'text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)]'
+              }`}
+            >
+              {settings.lineWrap ? 'WRAP' : 'NOWRAP'}
+            </button>
 
-        <span className="hidden sm:inline px-1 whitespace-nowrap">TS:{settings.tabSize}</span>
+            <span className="hidden sm:inline px-1 whitespace-nowrap">TS:{settings.tabSize}</span>
+          </>
+        )}
         <span className="px-1 whitespace-nowrap">
           {LANGUAGE_META[language].short}
           {language === 'python' && runtimeState === 'ready' ? ' (Wasm)' : ''}

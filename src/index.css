@@ -357,6 +357,17 @@
   container-type: inline-size;
 }
 
+@media (min-width: 640px) {
+  .workspace-split[data-side-open="false"] .workspace-editor-pane {
+    flex: 1 1 100%;
+  }
+
+  .workspace-split[data-side-open="false"] .workspace-divider,
+  .workspace-split[data-side-open="false"] .workspace-side-pane {
+    display: none;
+  }
+}
+
 @media (max-width: 639px) {
   .workspace-split[data-mobile-pane="code"] .workspace-editor-pane {
     flex: 1 1 100%;
@@ -790,4 +801,72 @@
 .markdown-prose:focus-within .pm-vim-cursor-eol {
   background-color: var(--accent-emphasis);
   outline: none;
+}
+
+/* Collaborative Inline Comments highlight */
+.markdown-prose mark.md-inline-comment {
+  background-color: var(--attention-subtle);
+  color: inherit;
+  border-bottom: 1.5px solid var(--attention-muted);
+  border-radius: 2px;
+  padding: 0 1px;
+  cursor: pointer;
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.markdown-prose mark.md-inline-comment:hover,
+.markdown-prose mark.md-inline-comment[data-comment-active="true"] {
+  background-color: color-mix(in srgb, var(--attention-emphasis) 24%, transparent);
+  border-bottom-color: var(--attention-fg);
+}
+
+.markdown-prose mark.md-inline-comment[data-comment-active="true"] {
+  box-shadow: 0 0 0 1px var(--attention-muted);
+}
+
+.markdown-prose mark.md-inline-comment[data-comment-resolved="true"] {
+  background-color: transparent;
+  border-bottom-color: transparent;
+  box-shadow: none;
+  cursor: text;
+}
+
+/* Optional subtle block/line numbers in Markdown Doc (WYSIWYG preview) mode */
+[data-doc-line-numbers="on"] .markdown-prose {
+  counter-reset: md-doc-line;
+}
+
+[data-doc-line-numbers="on"] .markdown-prose > * {
+  position: relative;
+  counter-increment: md-doc-line;
+}
+
+[data-doc-line-numbers="on"] .markdown-prose > *::before {
+  content: counter(md-doc-line);
+  position: absolute;
+  left: -2.6rem;
+  top: 0.2em;
+  width: 2rem;
+  text-align: right;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1.5;
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-subtle);
+  opacity: 0.65;
+  user-select: none;
+  pointer-events: none;
+}
+
+[data-doc-line-numbers="on"] .markdown-prose > h1::before {
+  top: 0.55em;
+}
+
+[data-doc-line-numbers="on"] .markdown-prose > h2::before {
+  top: 0.4em;
+}
+
+[data-doc-line-numbers="on"] .markdown-prose > h3::before {
+  top: 0.3em;
 }

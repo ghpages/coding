@@ -1,0 +1,110 @@
+import { describe, expect, it } from 'vitest';
+import {
+  appendCommentReply,
+  createCommentThread,
+  formatRelativeCommentTime,
+  sanitizeCommentThread,
+  shouldShowCommentsSidebar,
+  sortCommentThreads,
+  toggleResolveThread,
+} from './comments';
+
+describe('inline comments model & helpers', () => {
+  it('creates, sanitizes, replies to, and resolves/reopens comment threads', () => {
+    const thread = createCommentThread({
+      id: 'c-1',
+      quote: '  end-to-end   encryption  ',
+      author: 'Alice',
+      color: '#1f6feb',
+      text: '  Should we mention AES-256-GCM here?  ',
+      createdAt: 1_000,
+    });
+    expect(thread).not.toBeNull();
+    expect(thread?.quote).toBe('end-to-end encryption');
+    expect(thread?.text).toBe('Should we mention AES-256-GCM here?');
+    expect(thread?.resolved).toBe(false);
+
+    const withReply = appendCommentReply(thread!, {
+      id: 'r-1',
+      author: 'Bob',
+      color: '#2da44e',
+      text: 'Yes, good call!',
+      createdAt: 2_000,
+    });
+    expect(withReply?.replies).toHaveLength(1);
+    expect(withReply?.replies[0].text).toBe('Yes, good call!');
+
+    const resolved = toggleResolveThread(withReply!, 'Alice', 3_000);
+    expect(resolved.resolved).toBe(true);
+    expect(resolved.resolvedBy).toBe('Alice');
+    expect(resolved.resolvedAt).toBe(3_000);
+
+    const reopened = toggleResolveThread(resolved, 'Bob', 4_000);
+    expect(reopened.resolved).toBe(false);
+    expect(reopened.resolvedBy).toBeUndefined();
+  });
+
+  it('rejects empty comment text or invalid payloads', () => {
+    expect(
+      createCommentThread({
+        id: 'c-empty',
+        quote: 'hello',
+        author: 'Alice',
+        color: '#1f6feb',
+        text: '   ',
+      }),
+    ).toBeNull();
+    expect(sanitizeCommentThread(null)).toBeNull();
+    expect(sanitizeCommentThread({ id: '', text: 'hi' })).toBeNull();
+  });
+
+  it('sorts open threads before resolved threads chronologically', () => {
+    const t1 = createCommentThread({
+      id: 'c-1',
+      quote: 'a',
+      author: 'A',
+      color: '#1f6feb',
+      text: 'first',
+      createdAt: 100,
+    })!;
+    const t2 = toggleResolveThread(
+      createCommentThread({
+        id: 'c-2',
+        quote: 'b',
+        author: 'B',
+        color: '#2da44e',
+        text: 'second',
+        createdAt: 50,
+      })!,
+      'B',
+      60,
+    );
+    const t3 = createCommentThread({
+      id: 'c-3',
+      quote: 'c',
+      author: 'C',
+      color: '#8250df',
+      text: 'third',
+      createdAt: 200,
+    })!;
+
+    const sorted = sortCommentThreads([t3, t2, t1]);
+    expect(sorted.map((t) => t.id)).toEqual(['c-1', 'c-3', 'c-2']);
+  });
+
+  it('auto-shows comments sidebar on desktop only when open comments exist, respecting manual toggles', () => {
+    expect(shouldShowCommentsSidebar('auto', 0, false)).toBe(false);
+    expect(shouldShowCommentsSidebar('auto', 1, false)).toBe(true);
+    expect(shouldShowCommentsSidebar('auto', 2, true)).toBe(false);
+    expect(shouldShowCommentsSidebar('closed', 3, false)).toBe(false);
+    expect(shouldShowCommentsSidebar('open', 0, true)).toBe(true);
+  });
+
+  it('formats relative timestamps cleanly', () => {
+    const now = 10_000_000;
+    expect(formatRelativeCommentTime(now - 10_000, now)).toBe('just now');
+    expect(formatRelativeCommentTime(now - 5 * 60_000, now)).toBe('5m ago');
+    expect(formatRelativeCommentTime(now - 3 * 3600_000, now)).toBe('3h ago');
+    expect(formatRelativeCommentTime(now - 2 * 86400_000, now)).toBe('2d ago');
+  });
+});

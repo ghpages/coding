@@ -26,6 +26,7 @@ import {
   type HostSigningKeyPair,
 } from '@/lib/crypto';
 import {
+  DEFAULT_LANGUAGE,
   LANGUAGE_META,
   STARTER_CODE,
   generateRoomId,
@@ -350,7 +351,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const [timedRemainingMs, setTimedRemainingMs] = useState<number | null>(null);
 
   const [language, setLanguage] = useState<Language>(
-    () => initialRouteRef.current!.snapshot?.lang ?? 'javascript',
+    () => initialRouteRef.current!.snapshot?.lang ?? DEFAULT_LANGUAGE,
   );
   const [remoteExternalLangFlag, setRemoteExternalLangFlag] = useState(false);
   const [syncState, setSyncState] = useState<SyncState>('connecting');
@@ -976,8 +977,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           } catch (err) {
             if (!active) return;
             if (isNewRoom) {
-              nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
-              activeLang = nextSession.getLanguage() ?? 'javascript';
+              nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+              activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
               setLanguage(activeLang);
             }
             showStatus(
@@ -985,13 +986,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             );
           }
         } else if (isNewRoom) {
-          nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
-          activeLang = nextSession.getLanguage() ?? 'javascript';
+          nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+          activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
           setLanguage(activeLang);
         }
       } else if (isNewRoom) {
-        nextSession.seedIfEmpty(STARTER_CODE.javascript, 'javascript');
-        activeLang = nextSession.getLanguage() ?? 'javascript';
+        nextSession.seedIfEmpty(STARTER_CODE[DEFAULT_LANGUAGE], DEFAULT_LANGUAGE);
+        activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
         setLanguage(activeLang);
       } else {
         const persistedLang = nextSession.getLanguage();

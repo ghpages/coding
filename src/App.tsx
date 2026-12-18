@@ -50,7 +50,8 @@ export function App() {
   );
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, col: 1 });
   const [statusMessage, setStatusMessage] = useState('');
-  const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('output');
+  const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
   const [gistModalOpen, setGistModalOpen] = useState(false);
@@ -115,6 +116,7 @@ export function App() {
   // If user opened a #p2p=<offer> link, open Room & Access tab immediately so they can copy their Answer code
   useEffect(() => {
     if (room.hasInitialManualOffer) {
+      setRightPanelOpen(true);
       setActiveRightTab('info');
       if (typeof window !== 'undefined' && window.innerWidth < 640) {
         setMobilePane('side');
@@ -144,6 +146,8 @@ export function App() {
   });
 
   const handleRun = useCallback(() => {
+    setRightPanelOpen(true);
+    setActiveRightTab('output');
     runtime.handleRun();
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
       setMobilePane('side');
@@ -160,8 +164,23 @@ export function App() {
       }
       return;
     }
-    setActiveRightTab((prev) => (prev === 'info' ? 'output' : 'info'));
-  }, [activeRightTab, mobilePane]);
+    if (rightPanelOpen && activeRightTab === 'info') {
+      setRightPanelOpen(false);
+    } else {
+      setActiveRightTab('info');
+      setRightPanelOpen(true);
+    }
+  }, [activeRightTab, mobilePane, rightPanelOpen]);
+
+  const handleToggleRightPanel = useCallback(() => {
+    setRightPanelOpen((prev) => {
+      const next = !prev;
+      if (next && room.language !== 'markdown' && activeRightTab === 'ai' && room.entries.length > 0) {
+        setActiveRightTab('output');
+      }
+      return next;
+    });
+  }, [activeRightTab, room.entries.length, room.language]);
 
   const handleChangeLanguage = useCallback(
     (nextLang: Parameters<typeof room.handleChangeLanguage>[0]) => {
@@ -291,6 +310,7 @@ export function App() {
         void room.handleCopySnapshotLink();
       },
       onOpenHelp: () => {
+        setRightPanelOpen(true);
         setActiveRightTab('info');
         if (typeof window !== 'undefined' && window.innerWidth < 640) {
           setMobilePane('side');
@@ -428,6 +448,7 @@ export function App() {
           pendingCount={room.pendingRequests.length}
           isLockedOut={isLockedOut}
           hasLinkedGist={Boolean(room.linkedGist)}
+          rightPanelOpen={rightPanelOpen}
           activeRightTab={activeRightTab}
           onChangeLanguage={handleChangeLanguage}
           onRun={handleRun}
@@ -449,6 +470,7 @@ export function App() {
             }))
           }
           onToggleInfoTab={handleToggleInfoTab}
+          onToggleRightPanel={handleToggleRightPanel}
         />
 
         {/* Host inline approval banner when a guest knocks */}
@@ -586,7 +608,7 @@ export function App() {
                 [
                   {
                     id: 'code' as const,
-                    label: 'Code',
+                    label: room.language === 'markdown' ? 'Doc' : 'Code',
                     icon: Code2,
                     count: room.drawings.length,
                     attention: false,
@@ -663,6 +685,7 @@ export function App() {
             <main
               className="workspace-split"
               data-mobile-pane={mobilePane}
+              data-side-open={rightPanelOpen ? 'true' : 'false'}
               ref={workspaceRef}
               style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
             >
@@ -720,6 +743,7 @@ export function App() {
                           void room.handleCopySnapshotLink();
                         }}
                         onOpenHelp={() => {
+                          setRightPanelOpen(true);
                           setActiveRightTab('info');
                           if (typeof window !== 'undefined' && window.innerWidth < 640) {
                             setMobilePane('side');
@@ -793,6 +817,7 @@ export function App() {
             <ConsolePanel
               activeTab={activeRightTab}
               onTabChange={setActiveRightTab}
+              onClosePanel={() => setRightPanelOpen(false)}
               entries={room.entries}
               outputMeta={room.outputMeta}
               language={room.language}

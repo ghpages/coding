@@ -5,6 +5,12 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import {
+  MAX_COMMENT_THREADS,
+  sanitizeCommentThread,
+  sortCommentThreads,
+  type CommentThread,
+} from './comments';
+import {
   decryptBytes,
   deriveOpaqueTopic,
   encryptBytes,
@@ -40,6 +46,7 @@ export const MSG_QUERY_AWARENESS = 2;
 
 const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
+const COMMENT_TX_ORIGIN = 'collab-comment';
 const LANG_TX_ORIGIN = 'collab-lang';
 export const MARKDOWN_SYNC_ORIGIN = 'markdown-wysiwyg-sync';
 const DRAWING_RETRY_DELAY_MS = 350;
@@ -339,6 +346,7 @@ export class CollabSession {
   readonly yOutput: Y.Array<ConsoleEntry>;
   readonly yOutputMeta: Y.Map<unknown>;
   readonly yDrawings: Y.Array<DrawingStroke>;
+  readonly yComments: Y.Map<CommentThread>;
   readonly awareness: awarenessProtocol.Awareness;
   readonly undoManager: Y.UndoManager;
   readonly indexeddbReady: Promise<void>;
@@ -416,6 +424,7 @@ export class CollabSession {
     this.yOutput = this.doc.getArray<ConsoleEntry>('output');
     this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
     this.yDrawings = this.doc.getArray<DrawingStroke>('drawings');
+    this.yComments = this.doc.getMap<CommentThread>('comments');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
     // Unified UndoManager spans BOTH raw code/Markdown source (yText) and WYSIWYG Markdown
     // (yMarkdown) so Undo/Redo works seamlessly across Doc <-> Source switches.
@@ -1389,6 +1398,38 @@ export class CollabSession {
     }, DRAWING_TX_ORIGIN);
   }
 
+  getComments(): CommentThread[] {
+    const threads: CommentThread[] = [];
+    this.yComments.forEach((raw) => {
+      const clean = sanitizeCommentThread(raw);
+      if (clean) threads.push(clean);
+    });
+    return sortCommentThreads(threads);
+  }
+
+  upsertComment(thread: CommentThread): boolean {
+    const clean = sanitizeCommentThread(thread);
+    if (!clean) return false;
+    this.doc.transact(() => {
+      if (!this.yComments.has(clean.id) && this.yComments.size >= MAX_COMMENT_THREADS) {
+        const oldest = this.getComments()[0];
+        if (oldest) {
+          this.yComments.delete(oldest.id);
+        }
+      }
+      this.yComments.set(clean.id, clean);
+    }, COMMENT_TX_ORIGIN);
+    return true;
+  }
+
+  deleteComment(commentId: string): boolean {
+    if (!this.yComments.has(commentId)) return false;
+    this.doc.transact(() => {
+      this.yComments.delete(commentId);
+    }, COMMENT_TX_ORIGIN);
+    return true;
+  }
+
   /**
    * Purges all cached plaintext Yjs state from local IndexedDB and clears the
    * in-memory document. Used when access is revoked or a user deletes a room.
@@ -1404,6 +1445,9 @@ export class CollabSession {
       }
       if (this.yDrawings.length > 0) {
         this.yDrawings.delete(0, this.yDrawings.length);
+      }
+      if (this.yComments.size > 0) {
+        this.yComments.clear();
       }
     }, REMOTE_ORIGIN);
     if (this.indexeddb) {

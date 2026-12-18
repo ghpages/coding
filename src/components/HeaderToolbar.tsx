@@ -10,6 +10,8 @@ import {
   Link2,
   Lock,
   Moon,
+  PanelRight,
+  PanelRightClose,
   Play,
   ShieldCheck,
   Square,
@@ -62,6 +64,7 @@ interface HeaderToolbarProps {
   pendingCount: number;
   isLockedOut: boolean;
   hasLinkedGist?: boolean;
+  rightPanelOpen: boolean;
   activeRightTab: RightPanelTab;
   onChangeLanguage: (lang: Language) => void;
   onRun: () => void;
@@ -76,6 +79,7 @@ interface HeaderToolbarProps {
   onToggleVim: () => void;
   onToggleTheme: () => void;
   onToggleInfoTab: () => void;
+  onToggleRightPanel: () => void;
 }
 
 export function HeaderToolbar({
@@ -95,6 +99,7 @@ export function HeaderToolbar({
   pendingCount,
   isLockedOut,
   hasLinkedGist = false,
+  rightPanelOpen,
   activeRightTab,
   onChangeLanguage,
   onRun,
@@ -109,6 +114,7 @@ export function HeaderToolbar({
   onToggleVim,
   onToggleTheme,
   onToggleInfoTab,
+  onToggleRightPanel,
 }: HeaderToolbarProps) {
   const { copied: roomCopied, trigger: handleCopyRoom } = useCopyFeedback(onCopyRoomLink);
   const { copied: snapCopied, trigger: handleCopySnapshot } = useCopyFeedback(onCopySnapshotLink);
@@ -470,39 +476,65 @@ export function HeaderToolbar({
           </Tooltip>
 
           {!isLockedOut && (
-            <Tooltip>
-              <TooltipTrigger asChild>
-                <Button
-                  variant="toggle"
-                  size="sm"
-                  aria-pressed={activeRightTab === 'info'}
-                  onClick={onToggleInfoTab}
-                  aria-label="Privacy, room access, and sessions"
-                  className="px-2"
-                >
-                  {accessMode === 'approval' ? (
-                    <Lock className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : accessMode === 'e2ee-view' ? (
-                    <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-                  ) : (
-                    <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
-                  )}
-                  <span className="hidden lg:inline">
-                    {accessMode === 'approval'
-                      ? 'Approval'
-                      : accessMode === 'e2ee-view'
-                        ? 'View link'
-                        : 'Edit link'}
-                  </span>
-                  {pendingCount > 0 && (
-                    <Badge variant="attention" className="px-1.5 py-0 text-[11px] tabular-nums">
-                      {pendingCount}
-                    </Badge>
-                  )}
-                </Button>
-              </TooltipTrigger>
-              <TooltipContent>Room access, saved sessions &amp; shortcuts (:help)</TooltipContent>
-            </Tooltip>
+            <>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="toggle"
+                    size="sm"
+                    aria-pressed={rightPanelOpen && activeRightTab === 'info'}
+                    onClick={onToggleInfoTab}
+                    aria-label="Privacy, room access, and sessions"
+                    className="px-2"
+                  >
+                    {accessMode === 'approval' ? (
+                      <Lock className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : accessMode === 'e2ee-view' ? (
+                      <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" aria-hidden="true" />
+                    )}
+                    <span className="hidden lg:inline">
+                      {accessMode === 'approval'
+                        ? 'Approval'
+                        : accessMode === 'e2ee-view'
+                          ? 'View link'
+                          : 'Edit link'}
+                    </span>
+                    {pendingCount > 0 && (
+                      <Badge variant="attention" className="px-1.5 py-0 text-[11px] tabular-nums">
+                        {pendingCount}
+                      </Badge>
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>Room access, saved sessions &amp; shortcuts (:help)</TooltipContent>
+              </Tooltip>
+
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="toggle"
+                    size="icon"
+                    aria-pressed={rightPanelOpen}
+                    onClick={onToggleRightPanel}
+                    aria-label={rightPanelOpen ? 'Hide side panel' : 'Show side panel'}
+                    className="hidden sm:inline-flex"
+                  >
+                    {rightPanelOpen ? (
+                      <PanelRightClose className="h-4 w-4" aria-hidden="true" />
+                    ) : (
+                      <PanelRight className="h-4 w-4" aria-hidden="true" />
+                    )}
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>
+                  {rightPanelOpen
+                    ? 'Hide side panel (Output, AI, History, Access)'
+                    : 'Show side panel (Output, AI, History, Access)'}
+                </TooltipContent>
+              </Tooltip>
+            </>
           )}
         </div>
       </div>
