@@ -71,6 +71,7 @@ import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META, sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
   CANONICAL_CODE_CHAR_WIDTH,
@@ -480,6 +481,7 @@ export function CodeEditor({
   onVimModeChange,
   onCursorChange,
 }: CodeEditorProps) {
+  const { t } = useI18n();
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -982,7 +984,7 @@ export function CodeEditor({
                     className="h-[26px] px-2 text-[12px]"
                   >
                     <PenTool className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span className="hidden sm:inline">Draw</span>
+                    <span className="hidden sm:inline">{t('editor.draw')}</span>
                     {drawings.length > 0 && (
                       <Badge variant="counter" className="tabular-nums">
                         {drawings.length}
@@ -990,7 +992,7 @@ export function CodeEditor({
                     )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Draw over code / Whiteboard (synced via E2EE Yjs)</TooltipContent>
+                <TooltipContent>{t('editor.drawCodeTooltip')}</TooltipContent>
               </Tooltip>
 
               {drawings.length > 0 && !drawMode && (
@@ -1098,14 +1100,16 @@ export function CodeEditor({
                   size="icon"
                   aria-pressed={settings.lineWrap}
                   onClick={onToggleWrap}
-                  aria-label={settings.lineWrap ? 'Disable soft wrap' : 'Enable soft wrap'}
+                  aria-label={
+                    settings.lineWrap ? t('editor.softWrapOnTooltip') : t('editor.softWrapOffTooltip')
+                  }
                   className="h-[26px] w-[26px]"
                 >
                   <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Soft wrap: {settings.lineWrap ? 'On' : 'Off'} (Alt+Z · :set wrap!)
+                {settings.lineWrap ? t('editor.softWrapOnTooltip') : t('editor.softWrapOffTooltip')}
               </TooltipContent>
             </Tooltip>
           )}

@@ -24,6 +24,7 @@ const MarkdownEditor = lazy(() =>
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useI18n } from '@/hooks/useI18n';
 import { useRoomSession } from '@/hooks/useRoomSession';
 import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRuntimeExecution';
 import { useSplitPane } from '@/hooks/useSplitPane';
@@ -43,6 +44,7 @@ import { registerVimCommands } from '@/lib/vimCommands';
 import type { CursorPosition, EditorSettings, RightPanelTab, VimMode } from '@/types';
 
 export function App() {
+  const { t } = useI18n();
   const [localUser, setLocalUser] = useState(() => loadOrCreateLocalUser());
   const [settings, setSettings] = useState<EditorSettings>(() => loadSavedSettings());
   const [vimMode, setVimMode] = useState<VimMode>(() =>
@@ -90,10 +92,10 @@ export function App() {
   const handleToggleWrap = useCallback(() => {
     setSettings((prev) => {
       const next = !prev.lineWrap;
-      showStatus(next ? 'Soft wrap: ON' : 'Soft wrap: OFF');
+      showStatus(next ? t('status.softWrapOn') : t('status.softWrapOff'));
       return { ...prev, lineWrap: next };
     });
-  }, [showStatus]);
+  }, [showStatus, t]);
 
   // Global Alt+Z shortcut (VS Code standard) to toggle soft wrap anywhere
   useEffect(() => {
@@ -572,16 +574,13 @@ export function App() {
             className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--accent-muted)] bg-[var(--accent-subtle)] px-3 py-2 text-[12.5px] text-[var(--fg-default)]"
             role="note"
           >
-            <span>
-              Loaded from shared snapshot. Edits stay in a fresh encrypted live room you can share
-              anytime.
-            </span>
+            <span>{t('banner.snapshotLoaded')}</span>
             <div className="flex items-center gap-1.5 shrink-0">
               <Button variant="default" size="sm" onClick={() => void room.handleCopyRoomLink()}>
-                Switch URL to Live Room
+                {t('banner.forkNewRoom')}
               </Button>
               <Button variant="ghost" size="sm" onClick={() => room.setSnapshotBanner(false)}>
-                Dismiss
+                {t('banner.dismiss')}
               </Button>
             </div>
           </div>
@@ -608,35 +607,35 @@ export function App() {
                 [
                   {
                     id: 'code' as const,
-                    label: room.language === 'markdown' ? 'Doc' : 'Code',
+                    label: room.language === 'markdown' ? t('tabs.doc') : t('tabs.code'),
                     icon: Code2,
                     count: room.drawings.length,
                     attention: false,
                   },
                   {
                     id: 'output' as const,
-                    label: 'Output',
+                    label: t('tabs.output'),
                     icon: Terminal,
                     count: room.entries.length,
                     attention: false,
                   },
                   {
                     id: 'ai' as const,
-                    label: 'AI',
+                    label: t('tabs.ai'),
                     icon: Sparkles,
                     count: 0,
                     attention: false,
                   },
                   {
                     id: 'history' as const,
-                    label: 'History',
+                    label: t('tabs.history'),
                     icon: History,
                     count: room.revisions.length,
                     attention: false,
                   },
                   {
                     id: 'info' as const,
-                    label: 'Access',
+                    label: t('tabs.access'),
                     icon: room.accessMode === 'approval' ? Lock : ShieldCheck,
                     count: room.pendingRequests.length,
                     attention: room.pendingRequests.length > 0,
@@ -790,11 +789,10 @@ export function App() {
                         <Upload className="h-5 w-5" aria-hidden="true" />
                       </div>
                       <p className="text-[14px] font-semibold text-[var(--fg-default)]">
-                        Drop file to edit
+                        {t('editor.dropTitle')}
                       </p>
                       <p className="text-[12px] text-[var(--fg-muted)]">
-                        Auto-detects JS, TS, Python, Kotlin, Dart, Markdown &amp; text files up to
-                        512 KB
+                        {t('editor.dropSubtitle')}
                       </p>
                     </div>
                   </div>

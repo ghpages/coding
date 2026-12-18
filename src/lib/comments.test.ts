@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   appendCommentReply,
+  clampCommentRange,
   createCommentThread,
   formatRelativeCommentTime,
   sanitizeCommentThread,
@@ -100,11 +101,23 @@ describe('inline comments model & helpers', () => {
     expect(shouldShowCommentsSidebar('open', 0, true)).toBe(true);
   });
 
-  it('formats relative timestamps cleanly', () => {
+  it('formats relative timestamps cleanly across locales', () => {
     const now = 10_000_000;
     expect(formatRelativeCommentTime(now - 10_000, now)).toBe('just now');
     expect(formatRelativeCommentTime(now - 5 * 60_000, now)).toBe('5m ago');
     expect(formatRelativeCommentTime(now - 3 * 3600_000, now)).toBe('3h ago');
     expect(formatRelativeCommentTime(now - 2 * 86400_000, now)).toBe('2d ago');
+
+    expect(formatRelativeCommentTime(now - 10_000, now, 'zh-TW')).toBe('剛剛');
+    expect(formatRelativeCommentTime(now - 5 * 60_000, now, 'zh-TW')).toBe('5 分鐘前');
+    expect(formatRelativeCommentTime(now - 3 * 3600_000, now, 'ja')).toBe('3時間前');
+  });
+
+  it('clamps pending comment ranges safely against document bounds', () => {
+    expect(clampCommentRange(4, 18, 100)).toEqual({ from: 4, to: 18 });
+    expect(clampCommentRange(18, 4, 100)).toEqual({ from: 4, to: 18 });
+    expect(clampCommentRange(-5, 200, 40)).toEqual({ from: 0, to: 40 });
+    expect(clampCommentRange(10, 10, 40)).toBeNull();
+    expect(clampCommentRange(50, 60, 40)).toBeNull();
   });
 });

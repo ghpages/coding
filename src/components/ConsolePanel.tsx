@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
   AccessMode,
@@ -154,6 +155,7 @@ export function ConsolePanel({
   onRestoreRevision,
   onApplyAiCode,
 }: ConsolePanelProps) {
+  const { t } = useI18n();
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyOutput);
 
   return (
@@ -169,7 +171,7 @@ export function ConsolePanel({
             <TabsList aria-label="Side panel views">
               <TabsTrigger value="output">
                 <Terminal className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>Output</span>
+                <span>{t('tabs.output')}</span>
                 {entries.length > 0 && (
                   <Badge variant="counter" className="tabular-nums">
                     {entries.length}
@@ -179,12 +181,12 @@ export function ConsolePanel({
 
               <TabsTrigger value="ai">
                 <Sparkles className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>AI</span>
+                <span>{t('tabs.ai')}</span>
               </TabsTrigger>
 
               <TabsTrigger value="history">
                 <History className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span>History</span>
+                <span>{t('tabs.history')}</span>
                 {revisions.length > 0 && (
                   <Badge variant="counter" className="tabular-nums">
                     {revisions.length}
@@ -198,8 +200,8 @@ export function ConsolePanel({
                 ) : (
                   <ShieldCheck className="h-3.5 w-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 )}
-                <span className="hidden @[500px]:inline">Room &amp; Access</span>
-                <span className="@[500px]:hidden">Access</span>
+                <span className="hidden @[500px]:inline">{t('tabs.roomAccess')}</span>
+                <span className="@[500px]:hidden">{t('tabs.access')}</span>
                 {pendingRequests.length > 0 && (
                   <Badge variant="attention" className="tabular-nums">
                     {pendingRequests.length}
@@ -231,7 +233,7 @@ export function ConsolePanel({
                       )}
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Copy output</TooltipContent>
+                  <TooltipContent>{t('tabs.copyOutput')}</TooltipContent>
                 </Tooltip>
 
                 <Tooltip>
@@ -240,12 +242,12 @@ export function ConsolePanel({
                       variant="ghost"
                       size="icon"
                       onClick={onClear}
-                      aria-label="Clear console output"
+                      aria-label={t('tabs.clearOutput')}
                     >
                       <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Clear output (Ctrl/⌘+K or :clear)</TooltipContent>
+                  <TooltipContent>{t('tabs.clearOutput')}</TooltipContent>
                 </Tooltip>
               </>
             )}

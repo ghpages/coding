@@ -7,6 +7,7 @@ import {
   Code2,
   Crown,
   Eye,
+  Globe,
   Link2,
   Lock,
   Moon,
@@ -32,7 +33,9 @@ import {
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { APP_LOCALES, type AppLocale } from '@/lib/i18n';
 import { resolveAppAssetUrl } from '@/lib/snapshot';
 import { formatTimedRemaining } from '@/lib/timedMode';
 import type {
@@ -116,8 +119,10 @@ export function HeaderToolbar({
   onToggleInfoTab,
   onToggleRightPanel,
 }: HeaderToolbarProps) {
+  const { locale, setLocale, t } = useI18n();
   const { copied: roomCopied, trigger: handleCopyRoom } = useCopyFeedback(onCopyRoomLink);
   const { copied: snapCopied, trigger: handleCopySnapshot } = useCopyFeedback(onCopySnapshotLink);
+  const currentLocaleOption = APP_LOCALES.find((opt) => opt.code === locale) ?? APP_LOCALES[0];
   const [editingName, setEditingName] = useState(false);
   const [draftName, setDraftName] = useState(userName);
 
@@ -190,15 +195,21 @@ export function HeaderToolbar({
               >
                 {role === 'host' && <Crown className="h-3 w-3 shrink-0" aria-hidden="true" />}
                 {role === 'viewer' && <Eye className="h-3 w-3 shrink-0" aria-hidden="true" />}
-                <span>{role === 'host' ? 'Host' : role === 'viewer' ? 'View' : 'Editor'}</span>
+                <span>
+                  {role === 'host'
+                    ? t('header.role.host')
+                    : role === 'viewer'
+                      ? t('header.role.viewer')
+                      : t('header.role.editor')}
+                </span>
               </Badge>
             </TooltipTrigger>
             <TooltipContent>
               {role === 'host'
-                ? 'You are the Host — you can manage access, roles & deleting this session resets all clients'
+                ? t('header.role.hostTooltip')
                 : role === 'viewer'
-                  ? 'You joined in View-only mode'
-                  : 'You joined this room as an Editor'}
+                  ? t('header.role.viewerTooltip')
+                  : t('header.role.editorTooltip')}
             </TooltipContent>
           </Tooltip>
         )}
@@ -226,10 +237,12 @@ export function HeaderToolbar({
             </TooltipTrigger>
             <TooltipContent>
               {role === 'host'
-                ? 'Timed Mode active — audience copies auto-delete 4h after you go offline'
+                ? t('header.timed.hostTooltip')
                 : hostOnline
-                  ? 'Timed Mode (4h) — Host is online, local copy stays alive'
-                  : `Timed Mode — Host offline, auto-deletes in ${formatTimedRemaining(timedRemainingMs ?? 0)}`}
+                  ? t('header.timed.onlineTooltip')
+                  : t('header.timed.offlineTooltip', {
+                      remaining: formatTimedRemaining(timedRemainingMs ?? 0),
+                    })}
             </TooltipContent>
           </Tooltip>
         )}
@@ -353,19 +366,19 @@ export function HeaderToolbar({
 
             {language !== 'markdown' &&
               (isRunning ? (
-                <Button variant="destructive" onClick={onStop} aria-label="Stop running code">
+                <Button variant="destructive" onClick={onStop} aria-label={t('header.stop')}>
                   <Square className="h-3 w-3 fill-current" aria-hidden="true" />
-                  <span>Stop</span>
+                  <span>{t('header.stop')}</span>
                 </Button>
               ) : (
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <Button variant="primary" onClick={onRun}>
                       <Play className="h-3 w-3 fill-current" aria-hidden="true" />
-                      <span>Run</span>
+                      <span>{t('header.run')}</span>
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Run code (Ctrl/⌘+Enter or :w)</TooltipContent>
+                  <TooltipContent>{t('header.runTooltip')}</TooltipContent>
                 </Tooltip>
               ))}
           </div>
@@ -382,7 +395,7 @@ export function HeaderToolbar({
                     variant="default"
                     size="sm"
                     onClick={onOpenGistModal}
-                    aria-label="Sync or publish GitHub Gist"
+                    aria-label={t('header.gistTooltip')}
                     className="px-2"
                   >
                     <CloudUpload
@@ -391,10 +404,10 @@ export function HeaderToolbar({
                       }`}
                       aria-hidden="true"
                     />
-                    <span className="hidden lg:inline">Gist</span>
+                    <span className="hidden lg:inline">{t('header.gist')}</span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Load (?gist-url=...) or publish to GitHub Gist</TooltipContent>
+                <TooltipContent>{t('header.gistTooltip')}</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -403,7 +416,7 @@ export function HeaderToolbar({
                     variant="default"
                     size="sm"
                     onClick={() => void handleCopySnapshot()}
-                    aria-label="Copy offline snapshot link"
+                    aria-label={t('header.snapshotTooltip')}
                     className="px-2"
                   >
                     {snapCopied ? (
@@ -415,11 +428,11 @@ export function HeaderToolbar({
                       <Link2 className="h-3.5 w-3.5 text-[var(--fg-muted)]" aria-hidden="true" />
                     )}
                     <span className="hidden lg:inline">
-                      {snapCopied ? 'Copied' : 'Snapshot'}
+                      {snapCopied ? t('header.copied') : t('header.snapshot')}
                     </span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Copy offline compressed URL (#s=...)</TooltipContent>
+                <TooltipContent>{t('header.snapshotTooltip')}</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -432,23 +445,47 @@ export function HeaderToolbar({
                     className="px-2"
                   >
                     <Terminal className="hidden sm:inline h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Vim</span>
+                    <span>{t('header.vim')}</span>
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Toggle Vim keybindings (:set vim / :set novim)</TooltipContent>
+                <TooltipContent>{t('header.vimTooltip')}</TooltipContent>
               </Tooltip>
             </>
           )}
 
+          {/* Interface Language Switcher (i18n) */}
+          <Select value={locale} onValueChange={(value) => setLocale(value as AppLocale)}>
+            <SelectTrigger
+              aria-label={t('header.languageLabel')}
+              title={t('header.languageTooltip')}
+              className="h-[28px] w-auto gap-1 px-2 text-[11.5px] whitespace-nowrap"
+            >
+              <Globe className="h-3.5 w-3.5 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
+              <span className="hidden sm:inline">{currentLocaleOption.shortLabel}</span>
+            </SelectTrigger>
+            <SelectContent align="end" className="min-w-[132px]">
+              {APP_LOCALES.map((opt) => (
+                <SelectItem key={opt.code} value={opt.code}>
+                  <span className="flex w-full items-center justify-between gap-3">
+                    <span>{opt.label}</span>
+                    <span className="font-mono text-[10.5px] text-[var(--fg-muted)]">
+                      {opt.shortLabel}
+                    </span>
+                  </span>
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
           <Tooltip>
             <TooltipTrigger asChild>
-              <Button variant="ghost" size="icon" asChild aria-label="Documentation and guide">
+              <Button variant="ghost" size="icon" asChild aria-label={t('header.docsTooltip')}>
                 <a href={resolveAppAssetUrl('docs.html')} target="_blank" rel="noopener noreferrer">
                   <BookOpen className="h-4 w-4" aria-hidden="true" />
                 </a>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Docs &amp; Guide (EN / 繁中)</TooltipContent>
+            <TooltipContent>{t('header.docsTooltip')}</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -458,9 +495,7 @@ export function HeaderToolbar({
                 size="icon"
                 onClick={onToggleTheme}
                 aria-label={
-                  settings.theme === 'dark'
-                    ? 'Switch to Primer Light theme'
-                    : 'Switch to Primer Dark theme'
+                  settings.theme === 'dark' ? t('header.themeToLight') : t('header.themeToDark')
                 }
               >
                 {settings.theme === 'dark' ? (
@@ -471,7 +506,7 @@ export function HeaderToolbar({
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {settings.theme === 'dark' ? 'Switch to Primer Light' : 'Switch to Primer Dark'}
+              {settings.theme === 'dark' ? t('header.themeToLight') : t('header.themeToDark')}
             </TooltipContent>
           </Tooltip>
 
@@ -484,7 +519,7 @@ export function HeaderToolbar({
                     size="sm"
                     aria-pressed={rightPanelOpen && activeRightTab === 'info'}
                     onClick={onToggleInfoTab}
-                    aria-label="Privacy, room access, and sessions"
+                    aria-label={t('header.accessTooltip')}
                     className="px-2"
                   >
                     {accessMode === 'approval' ? (
@@ -496,10 +531,10 @@ export function HeaderToolbar({
                     )}
                     <span className="hidden lg:inline">
                       {accessMode === 'approval'
-                        ? 'Approval'
+                        ? t('header.access.approval')
                         : accessMode === 'e2ee-view'
-                          ? 'View link'
-                          : 'Edit link'}
+                          ? t('header.access.viewLink')
+                          : t('header.access.editLink')}
                     </span>
                     {pendingCount > 0 && (
                       <Badge variant="attention" className="px-1.5 py-0 text-[11px] tabular-nums">
@@ -508,7 +543,7 @@ export function HeaderToolbar({
                     )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Room access, saved sessions &amp; shortcuts (:help)</TooltipContent>
+                <TooltipContent>{t('header.accessTooltip')}</TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -518,7 +553,9 @@ export function HeaderToolbar({
                     size="icon"
                     aria-pressed={rightPanelOpen}
                     onClick={onToggleRightPanel}
-                    aria-label={rightPanelOpen ? 'Hide side panel' : 'Show side panel'}
+                    aria-label={
+                      rightPanelOpen ? t('header.sidePanel.hide') : t('header.sidePanel.show')
+                    }
                     className="hidden sm:inline-flex"
                   >
                     {rightPanelOpen ? (
@@ -529,9 +566,7 @@ export function HeaderToolbar({
                   </Button>
                 </TooltipTrigger>
                 <TooltipContent>
-                  {rightPanelOpen
-                    ? 'Hide side panel (Output, AI, History, Access)'
-                    : 'Show side panel (Output, AI, History, Access)'}
+                  {rightPanelOpen ? t('header.sidePanel.hide') : t('header.sidePanel.show')}
                 </TooltipContent>
               </Tooltip>
             </>

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Clock, KeyRound, Loader2, Lock, Plus, RefreshCw, ShieldAlert, ShieldCheck, ShieldX } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
+import { useI18n } from '@/hooks/useI18n';
 import type { AccessGateState } from '@/types';
 
 interface WaitingRoomProps {
@@ -23,6 +24,7 @@ export function WaitingRoom({
   onRequestAccess,
   onCreateNewRoom,
 }: WaitingRoomProps) {
+  const { t } = useI18n();
   const [nameDraft, setNameDraft] = useState(userName);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -55,16 +57,16 @@ export function WaitingRoom({
             )}
             <span>
               {isClosed
-                ? 'Session deleted by host'
+                ? t('waiting.closed')
                 : isExpired
-                  ? 'Timed session expired'
+                  ? t('waiting.expired')
                   : isDenied
-                    ? 'Access denied'
+                    ? t('waiting.denied')
                     : isRevoked
-                      ? 'Access revoked'
+                      ? t('waiting.revoked')
                       : isMissingKey
-                        ? 'Encrypted room'
-                        : 'Waiting for host approval'}
+                        ? t('waiting.missingKey')
+                        : t('waiting.pending')}
             </span>
           </div>
           <span className="font-mono text-[11.5px] text-[var(--fg-muted)] truncate max-w-[160px]">
@@ -81,17 +83,14 @@ export function WaitingRoom({
                   className="mt-0.5 h-4 w-4 shrink-0 animate-spin text-[var(--accent-fg)]"
                   aria-hidden="true"
                 />
-                <p className="m-0 leading-relaxed">
-                  Your access request has been sent. Once the host approves, the room encryption key
-                  is transferred via signed ECDH P-256 + HKDF and the editor unlocks automatically.
-                </p>
+                <p className="m-0 leading-relaxed">{t('waiting.pendingDesc')}</p>
               </div>
 
               {sasCode ? (
                 <div className="flex items-center justify-between gap-2 rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2 text-[12px]">
                   <span className="inline-flex items-center gap-1.5 text-[var(--fg-muted)]">
                     <ShieldCheck className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
-                    <span>Verification code (match with host)</span>
+                    <span>{t('waiting.sasLabel')}</span>
                   </span>
                   <code className="font-mono text-[13px] font-semibold tracking-[0.08em] text-[var(--fg-default)] tabular-nums">
                     {sasCode}
@@ -118,31 +117,21 @@ export function WaitingRoom({
           {isDenied && (
             <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p className="m-0 leading-relaxed">
-                The room host declined your request. You can request access again or start your own
-                private room.
-              </p>
+              <p className="m-0 leading-relaxed">{t('waiting.deniedDesc')}</p>
             </div>
           )}
 
           {isRevoked && (
             <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
               <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p className="m-0 leading-relaxed">
-                Your access to this room was revoked, the encryption key was rotated, and local room
-                data was cleared from this browser.
-              </p>
+              <p className="m-0 leading-relaxed">{t('waiting.revokedDesc')}</p>
             </div>
           )}
 
           {isMissingKey && (
             <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--attention-fg)]">
               <KeyRound className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-              <p className="m-0 leading-relaxed">
-                This URL does not include an encryption key (<code className="font-mono">#k=...</code>
-                ) or host approval signature (<code className="font-mono">#h=...</code>). Ask the
-                host for the full invite link, or request host approval below.
-              </p>
+              <p className="m-0 leading-relaxed">{t('waiting.missingKeyDesc')}</p>
             </div>
           )}
 
@@ -150,15 +139,12 @@ export function WaitingRoom({
             <div className="space-y-4">
               <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--danger-fg)]">
                 <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
-                <p className="m-0 leading-relaxed">
-                  The room host deleted this session. Your editor buffer, local edit history, AI
-                  chat history, and room keys for this session have been reset.
-                </p>
+                <p className="m-0 leading-relaxed">{t('waiting.closedDesc')}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="accent" onClick={onCreateNewRoom}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Start a New Room</span>
+                  <span>{t('waiting.startNewRoom')}</span>
                 </Button>
               </div>
             </div>
@@ -168,16 +154,12 @@ export function WaitingRoom({
             <div className="space-y-4">
               <div className="flex items-start gap-2.5 rounded-[6px] border border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2.5 text-[12.5px] text-[var(--fg-default)]">
                 <Clock className="mt-0.5 h-4 w-4 shrink-0 text-[var(--attention-fg)]" aria-hidden="true" />
-                <p className="m-0 leading-relaxed">
-                  This room was in <strong>Timed Mode (4h)</strong> and the host has been offline
-                  for over 4 hours. Your local editor cache, edit history, AI chat history, and room
-                  keys have been automatically deleted.
-                </p>
+                <p className="m-0 leading-relaxed">{t('waiting.expiredDesc')}</p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Button type="button" variant="accent" onClick={onCreateNewRoom}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Start a New Room</span>
+                  <span>{t('waiting.startNewRoom')}</span>
                 </Button>
               </div>
             </div>
@@ -190,25 +172,25 @@ export function WaitingRoom({
                   htmlFor="waiting-room-name"
                   className="block text-[12px] font-medium text-[var(--fg-muted)]"
                 >
-                  Display name shown to the host
+                  {t('waiting.displayNameLabel')}
                 </label>
                 <Input
                   id="waiting-room-name"
                   value={nameDraft}
                   onChange={(e) => setNameDraft(e.target.value)}
                   maxLength={24}
-                  placeholder="Your name"
+                  placeholder={t('waiting.displayNamePlaceholder')}
                 />
               </div>
 
               <div className="flex flex-wrap items-center gap-2 pt-1">
                 <Button type="submit" variant="accent">
                   <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>{isWaiting ? 'Update Name & Re-send' : 'Request Host Approval'}</span>
+                  <span>{isWaiting ? t('waiting.resend') : t('waiting.requestApproval')}</span>
                 </Button>
                 <Button type="button" variant="default" onClick={onCreateNewRoom}>
                   <Plus className="h-3.5 w-3.5" aria-hidden="true" />
-                  <span>Create New Room</span>
+                  <span>{t('waiting.createNewRoom')}</span>
                 </Button>
               </div>
             </form>

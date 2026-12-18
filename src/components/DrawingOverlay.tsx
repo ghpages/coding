@@ -16,7 +16,9 @@ import {
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useI18n } from '@/hooks/useI18n';
 import type { CollabSession } from '@/lib/collab';
+import type { TranslationKey } from '@/lib/i18n';
 import { randomId } from '@/lib/crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from '@/lib/defaults';
 import {
@@ -367,13 +369,13 @@ function renderAuthorPill(params: {
   );
 }
 
-const TOOL_ITEMS: Array<{ id: DrawingToolMode; label: string; icon: typeof PenTool }> = [
-  { id: 'pan', label: 'Scroll / Pan document (1-finger scroll)', icon: Hand },
-  { id: 'pen', label: 'Pen', icon: PenTool },
-  { id: 'highlighter', label: 'Highlighter', icon: Highlighter },
-  { id: 'arrow', label: 'Arrow', icon: ArrowUpRight },
-  { id: 'rect', label: 'Box', icon: Square },
-  { id: 'eraser', label: "Eraser (click or drag over anyone's strokes)", icon: Eraser },
+const TOOL_ITEMS: Array<{ id: DrawingToolMode; labelKey: TranslationKey; icon: typeof PenTool }> = [
+  { id: 'pan', labelKey: 'draw.pan', icon: Hand },
+  { id: 'pen', labelKey: 'draw.pen', icon: PenTool },
+  { id: 'highlighter', labelKey: 'draw.highlighter', icon: Highlighter },
+  { id: 'arrow', labelKey: 'draw.arrow', icon: ArrowUpRight },
+  { id: 'rect', labelKey: 'draw.rect', icon: Square },
+  { id: 'eraser', labelKey: 'draw.eraser', icon: Eraser },
 ];
 
 /**
@@ -391,6 +393,7 @@ export function DrawingToolbar({
   onToggleWhiteboard,
   onExitDrawMode,
 }: DrawingToolbarProps) {
+  const { t } = useI18n();
   if (!active || readOnly || toolState.toolbarCollapsed) return null;
 
   const { palette, tool, setTool, color, selectColor, width, setWidth, setToolbarCollapsed } =
@@ -404,23 +407,26 @@ export function DrawingToolbar({
     >
       <div className="min-w-0 flex-1 overflow-x-auto">
         <div className="flex min-w-max items-center gap-1">
-          {TOOL_ITEMS.map(({ id, label, icon: Icon }) => (
-          <Tooltip key={id}>
-            <TooltipTrigger asChild>
-              <Button
-                variant="toggle"
-                size="icon"
-                aria-pressed={tool === id}
-                aria-label={label}
-                onClick={() => setTool(id)}
-                className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
-              >
-                <Icon className="h-3.5 w-3.5" aria-hidden="true" />
-              </Button>
-            </TooltipTrigger>
-            <TooltipContent>{label}</TooltipContent>
-          </Tooltip>
-        ))}
+          {TOOL_ITEMS.map(({ id, labelKey, icon: Icon }) => {
+            const label = t(labelKey);
+            return (
+              <Tooltip key={id}>
+                <TooltipTrigger asChild>
+                  <Button
+                    variant="toggle"
+                    size="icon"
+                    aria-pressed={tool === id}
+                    aria-label={label}
+                    onClick={() => setTool(id)}
+                    className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
+                  >
+                    <Icon className="h-3.5 w-3.5" aria-hidden="true" />
+                  </Button>
+                </TooltipTrigger>
+                <TooltipContent>{label}</TooltipContent>
+              </Tooltip>
+            );
+          })}
 
         <Separator orientation="vertical" className="mx-0.5 h-4 shrink-0" />
 
@@ -477,11 +483,11 @@ export function DrawingToolbar({
               className="h-[28px] sm:h-[26px] px-2 text-[11.5px]"
             >
               <LayoutGrid className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Board</span>
+              <span className="hidden sm:inline">{t('draw.board')}</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>
-            {whiteboard ? 'Switch to Draw Over Code (transparent)' : 'Switch to solid Whiteboard'}
+            {whiteboard ? t('draw.boardToOverlay') : t('draw.boardToWhiteboard')}
           </TooltipContent>
         </Tooltip>
 
@@ -492,13 +498,13 @@ export function DrawingToolbar({
               size="icon"
               disabled={strokesCount === 0}
               onClick={() => session.undoLastDrawingStroke()}
-              aria-label="Undo last stroke"
+              aria-label={t('draw.undo')}
               className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
             >
               <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Undo last drawing stroke</TooltipContent>
+          <TooltipContent>{t('draw.undo')}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -508,13 +514,13 @@ export function DrawingToolbar({
               size="icon"
               disabled={strokesCount === 0}
               onClick={() => session.clearDrawings()}
-              aria-label="Clear all drawings"
+              aria-label={t('draw.clear')}
               className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px] text-[var(--danger-fg)] hover:text-[var(--danger-fg)]"
             >
               <Trash2 className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Clear all room drawings</TooltipContent>
+          <TooltipContent>{t('draw.clear')}</TooltipContent>
         </Tooltip>
         </div>
       </div>
@@ -526,13 +532,13 @@ export function DrawingToolbar({
               variant="ghost"
               size="icon"
               onClick={() => setToolbarCollapsed(true)}
-              aria-label="Hide drawing toolbar"
+              aria-label={t('draw.hideToolbar')}
               className="h-[28px] w-[28px] sm:h-[26px] sm:w-[26px]"
             >
               <ChevronUp className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Hide toolbar (keep drawing)</TooltipContent>
+          <TooltipContent>{t('draw.hideToolbar')}</TooltipContent>
         </Tooltip>
 
         <Tooltip>
@@ -541,14 +547,14 @@ export function DrawingToolbar({
               variant="default"
               size="sm"
               onClick={onExitDrawMode}
-              aria-label="Exit draw mode"
+              aria-label={t('draw.exitTooltip')}
               className="h-[28px] sm:h-[26px] px-2 text-[11.5px]"
             >
               <X className="h-3.5 w-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">Done</span>
+              <span className="hidden sm:inline">{t('draw.done')}</span>
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Exit draw mode and resume editing</TooltipContent>
+          <TooltipContent>{t('draw.exitTooltip')}</TooltipContent>
         </Tooltip>
       </div>
     </div>
@@ -570,6 +576,7 @@ export function DrawingOverlay({
   onScrollCanvas,
   onExitDrawMode,
 }: DrawingOverlayProps) {
+  const { t } = useI18n();
   const internalToolState = useDrawingToolState(userColor, active);
   const toolState = externalToolState ?? internalToolState;
   const { tool, lastDrawTool, setTool, color, width, toolbarCollapsed, setToolbarCollapsed } =
@@ -1320,7 +1327,7 @@ export function DrawingOverlay({
                 {isPanMode ? (
                   <>
                     <Hand className="h-3.5 w-3.5" aria-hidden="true" />
-                    <span>Scroll</span>
+                    <span>{t('draw.scrollPill')}</span>
                   </>
                 ) : (
                   <>
@@ -1329,13 +1336,13 @@ export function DrawingOverlay({
                       style={{ backgroundColor: color }}
                       aria-hidden="true"
                     />
-                    <span>Draw</span>
+                    <span>{t('draw.drawPill')}</span>
                   </>
                 )}
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {isPanMode ? 'Tap to resume drawing' : 'Tap to scroll document without exiting Draw mode'}
+              {isPanMode ? t('draw.tapToDraw') : t('draw.tapToScroll')}
             </TooltipContent>
           </Tooltip>
 
@@ -1345,13 +1352,13 @@ export function DrawingOverlay({
                 variant="ghost"
                 size="icon"
                 onClick={() => setToolbarCollapsed(false)}
-                aria-label="Show drawing toolbar"
+                aria-label={t('draw.expandToolbar')}
                 className="h-[26px] w-[26px] rounded-full"
               >
                 <ChevronDown className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Expand drawing toolbar</TooltipContent>
+            <TooltipContent>{t('draw.expandToolbar')}</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -1360,13 +1367,13 @@ export function DrawingOverlay({
                 variant="ghost"
                 size="icon"
                 onClick={onExitDrawMode}
-                aria-label="Exit draw mode"
+                aria-label={t('draw.exitTooltip')}
                 className="h-[26px] w-[26px] rounded-full"
               >
                 <X className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Exit draw mode</TooltipContent>
+            <TooltipContent>{t('draw.exitTooltip')}</TooltipContent>
           </Tooltip>
         </div>
       )}

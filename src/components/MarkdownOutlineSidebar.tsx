@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { ListTree, PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useI18n } from '@/hooks/useI18n';
 import type { MarkdownOutlineItem } from '@/lib/markdownOutline';
 
 interface MarkdownOutlineSidebarProps {
@@ -25,6 +26,7 @@ export function MarkdownOutlineSidebar({
   onCollapse,
   onExpand,
 }: MarkdownOutlineSidebarProps) {
+  const { t } = useI18n();
   const [hoverOpen, setHoverOpen] = useState(false);
   const closeTimerRef = useRef<number | null>(null);
 
@@ -132,7 +134,7 @@ export function MarkdownOutlineSidebar({
             <div className="flex h-[34px] shrink-0 items-center justify-between gap-2 border-b border-[var(--border-muted)] px-3">
               <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--fg-subtle)] select-none">
                 <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
-                <span>Outline</span>
+                <span>{t('editor.outline')}</span>
               </div>
               {onExpand && (
                 <Tooltip>
@@ -144,13 +146,13 @@ export function MarkdownOutlineSidebar({
                         setHoverOpen(false);
                         onExpand();
                       }}
-                      aria-label="Pin outline sidebar open"
+                      aria-label={t('editor.outlinePin')}
                       className="h-[22px] w-[22px] text-[var(--fg-subtle)] hover:text-[var(--fg-default)]"
                     >
                       <PanelLeftOpen className="h-3.5 w-3.5" aria-hidden="true" />
                     </Button>
                   </TooltipTrigger>
-                  <TooltipContent>Pin outline sidebar</TooltipContent>
+                  <TooltipContent>{t('editor.outlinePin')}</TooltipContent>
                 </Tooltip>
               )}
             </div>
@@ -208,7 +210,7 @@ export function MarkdownOutlineSidebar({
       <div className="flex h-[36px] shrink-0 items-center justify-between gap-2 px-3 pt-1">
         <div className="flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-[var(--fg-subtle)] select-none">
           <ListTree className="h-3.5 w-3.5" aria-hidden="true" />
-          <span>Outline</span>
+          <span>{t('editor.outline')}</span>
         </div>
         <Tooltip>
           <TooltipTrigger asChild>
@@ -216,23 +218,23 @@ export function MarkdownOutlineSidebar({
               variant="ghost"
               size="icon"
               onClick={onCollapse}
-              aria-label="Collapse document outline"
+              aria-label={t('editor.outlineHide')}
               className="h-[22px] w-[22px] text-[var(--fg-subtle)] hover:text-[var(--fg-default)]"
             >
               <PanelLeftClose className="h-3.5 w-3.5" aria-hidden="true" />
             </Button>
           </TooltipTrigger>
-          <TooltipContent>Collapse outline to minimap</TooltipContent>
+          <TooltipContent>{t('editor.outlineHide')}</TooltipContent>
         </Tooltip>
       </div>
 
       <nav
-        aria-label="Document headings"
+        aria-label={t('editor.outline')}
         className="flex-1 min-h-0 overflow-y-auto px-2 pb-4 pt-1"
       >
         {items.length === 0 ? (
           <p className="px-2 py-2 text-[12px] leading-relaxed text-[var(--fg-subtle)]">
-            Add <code className="font-mono text-[11px]">#</code> headings to build an outline.
+            {t('editor.outlineEmpty')}
           </p>
         ) : (
           <ul className="space-y-0.5">

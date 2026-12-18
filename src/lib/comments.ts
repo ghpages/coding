@@ -1,4 +1,14 @@
 import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import { translate, type AppLocale } from './i18n';
+
+export type CommentAnchorScope = 'selection' | 'block';
+
+export interface PendingCommentTarget {
+  from: number;
+  to: number;
+  quote: string;
+  scope: CommentAnchorScope;
+}
 
 export interface CommentReply {
   id: string;
@@ -164,13 +174,35 @@ export function shouldShowCommentsSidebar(
   return openCount > 0;
 }
 
-export function formatRelativeCommentTime(timestamp: number, now = Date.now()): string {
+/**
+ * Safely clamps a pending `[from, to]` ProseMirror selection range against the current
+ * document size so concurrent remote edits can never throw RangeError when applying a mark.
+ */
+export function clampCommentRange(
+  from: number,
+  to: number,
+  docSize: number,
+): { from: number; to: number } | null {
+  if (!Number.isFinite(from) || !Number.isFinite(to) || !Number.isFinite(docSize) || docSize < 2) {
+    return null;
+  }
+  const start = Math.max(0, Math.min(Math.floor(Math.min(from, to)), docSize));
+  const end = Math.max(0, Math.min(Math.floor(Math.max(from, to)), docSize));
+  if (end <= start) return null;
+  return { from: start, to: end };
+}
+
+export function formatRelativeCommentTime(
+  timestamp: number,
+  now = Date.now(),
+  locale: AppLocale = 'en',
+): string {
   const diffSec = Math.max(0, Math.floor((now - timestamp) / 1000));
-  if (diffSec < 45) return 'just now';
+  if (diffSec < 45) return translate(locale, 'comments.time.justNow');
   const diffMin = Math.floor(diffSec / 60);
-  if (diffMin < 60) return `${diffMin}m ago`;
+  if (diffMin < 60) return translate(locale, 'comments.time.minutesAgo', { count: diffMin });
   const diffHr = Math.floor(diffMin / 60);
-  if (diffHr < 24) return `${diffHr}h ago`;
+  if (diffHr < 24) return translate(locale, 'comments.time.hoursAgo', { count: diffHr });
   const diffDay = Math.floor(diffHr / 24);
-  return `${diffDay}d ago`;
+  return translate(locale, 'comments.time.daysAgo', { count: diffDay });
 }

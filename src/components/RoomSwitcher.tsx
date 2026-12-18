@@ -4,6 +4,7 @@ import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type { AccessMode, SessionRecord } from '@/types';
 
@@ -38,6 +39,7 @@ export function RoomSwitcher({
   onSwitchSession,
   onDeleteSession,
 }: RoomSwitcherProps) {
+  const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState('');
   const wrapperRef = useRef<HTMLDivElement | null>(null);
@@ -153,18 +155,18 @@ export function RoomSwitcher({
             <Plus className="h-4 w-4" aria-hidden="true" />
           </Button>
         </TooltipTrigger>
-        <TooltipContent>New encrypted room</TooltipContent>
+        <TooltipContent>{t('room.newRoom')}</TooltipContent>
       </Tooltip>
 
       {open && (
         <div
           role="dialog"
-          aria-label="Room switcher"
+          aria-label={t('room.savedSessions')}
           className="fixed sm:absolute left-2 right-2 sm:left-0 sm:right-auto top-[46px] sm:top-[34px] z-50 sm:w-[320px] rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-overlay)] shadow-[var(--shadow-overlay)] overflow-hidden"
         >
           <div className="flex items-center justify-between gap-2 border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 py-2">
             <span className="text-[12px] font-semibold text-[var(--fg-default)]">
-              Rooms ({pastSessions.length})
+              {t('room.savedSessions')} ({pastSessions.length})
             </span>
             <Button
               variant="default"
@@ -176,7 +178,7 @@ export function RoomSwitcher({
               }}
             >
               <Plus className="h-3 w-3" aria-hidden="true" />
-              <span>New room</span>
+              <span>{t('room.newRoom')}</span>
             </Button>
           </div>
 
@@ -190,8 +192,8 @@ export function RoomSwitcher({
                 <Input
                   value={filter}
                   onChange={(e) => setFilter(e.target.value)}
-                  placeholder="Filter rooms…"
-                  aria-label="Filter saved rooms"
+                  placeholder={t('room.searchPlaceholder')}
+                  aria-label={t('room.searchPlaceholder')}
                   autoFocus
                   className="h-[26px] pl-7 text-[12px]"
                 />
@@ -201,12 +203,12 @@ export function RoomSwitcher({
 
           <div
             role="listbox"
-            aria-label="Saved rooms"
+            aria-label={t('room.savedSessions')}
             className="max-h-[300px] overflow-y-auto divide-y divide-[var(--border-muted)] bg-[var(--bg-canvas-default)]"
           >
             {filteredSessions.length === 0 ? (
               <div className="px-3 py-4 text-center text-[12px] text-[var(--fg-muted)]">
-                No matching rooms
+                {t('room.noMatches')}
               </div>
             ) : (
               filteredSessions.map((item) => {

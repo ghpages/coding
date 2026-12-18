@@ -1,4 +1,5 @@
 import { Radio, Wifi, WifiOff } from 'lucide-react';
+import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
   ActiveSyncTransport,
@@ -60,6 +61,7 @@ export function StatusBar({
   onToggleRelativeNumbers,
   onToggleWrap,
 }: StatusBarProps) {
+  const { t } = useI18n();
   const modeTag =
     manualP2pStatus === 'connected'
       ? 'Direct P2P'
@@ -84,19 +86,19 @@ export function StatusBar({
   const syncLabel =
     manualP2pStatus === 'connected'
       ? peerCount > 1
-        ? `Direct P2P · ${peerCount} online`
-        : 'Direct P2P · ready'
+        ? `Direct P2P · ${t('status.online', { count: peerCount })}`
+        : `Direct P2P · ${t('status.ready')}`
       : syncState === 'connected'
         ? peerCount > 1
-          ? `${modeTag} · ${peerCount} online`
-          : `${modeTag} · ready`
+          ? `${modeTag} · ${t('status.online', { count: peerCount })}`
+          : `${modeTag} · ${t('status.ready')}`
         : syncState === 'connecting'
-          ? `${modeTag} · connecting`
+          ? `${modeTag} · ${t('status.connecting')}`
           : syncState === 'offline'
-            ? 'Offline · local'
+            ? t('status.offlineLocal')
             : peerCount > 1
-              ? `Tabs · ${peerCount} synced`
-              : 'Local only';
+              ? t('status.tabsSynced', { count: peerCount })
+              : t('status.localOnly');
 
   const isDocMode = language === 'markdown';
   const showVimBadge = !isDocMode || vimMode !== 'OFF';
@@ -112,7 +114,7 @@ export function StatusBar({
           <span
             className={`vim-badge inline-flex h-[28px] min-w-[66px] sm:min-w-[78px] shrink-0 items-center justify-center px-2 sm:px-2.5 text-[10.5px] sm:text-[11px] font-semibold tracking-[0.04em] ${getVimBadgeClasses(vimMode)}`}
           >
-            {vimMode === 'OFF' ? 'STANDARD' : vimMode}
+            {vimMode === 'OFF' ? t('status.standard') : vimMode}
           </span>
         )}
 
@@ -144,7 +146,7 @@ export function StatusBar({
             <button
               type="button"
               onClick={onToggleRelativeNumbers}
-              title="Toggle relative line numbers (:set rnu!)"
+              title={t('status.toggleRnu')}
               className="hidden sm:inline-block rounded-[4px] px-1.5 py-0.5 text-[11.5px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
             >
               {settings.relativeLineNumbers ? 'RNU' : settings.lineNumbers ? 'NU' : 'NONU'}
@@ -154,7 +156,7 @@ export function StatusBar({
               type="button"
               onClick={onToggleWrap}
               aria-pressed={settings.lineWrap}
-              title="Toggle soft wrap (Alt+Z · :set wrap!)"
+              title={t('status.toggleWrap')}
               className={`rounded-[4px] px-1.5 py-0.5 text-[11.5px] cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
                 settings.lineWrap
                   ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)] font-medium'
@@ -172,7 +174,7 @@ export function StatusBar({
           {language === 'python' && runtimeState === 'ready' ? ' (Wasm)' : ''}
         </span>
         <span className="pl-1 font-medium text-[var(--fg-default)] whitespace-nowrap">
-          Ln {cursor.line}, Col {cursor.col}
+          {t('status.lnCol', { line: cursor.line, col: cursor.col })}
         </span>
       </div>
     </footer>

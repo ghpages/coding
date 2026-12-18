@@ -59,15 +59,18 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip';
 import { useCopyFeedback } from '@/hooks/useCopyFeedback';
+import { useI18n } from '@/hooks/useI18n';
 import { copyText } from '@/lib/clipboard';
 import { MARKDOWN_SYNC_ORIGIN, type CollabSession } from '@/lib/collab';
 import {
   appendCommentReply,
+  clampCommentRange,
   createCommentThread,
   shouldShowCommentsSidebar,
   toggleResolveThread,
   type CommentThread,
   type CommentsSidebarPref,
+  type PendingCommentTarget,
 } from '@/lib/comments';
 import { randomId } from '@/lib/crypto';
 import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
@@ -189,6 +192,7 @@ export function MarkdownEditor({
   onUpdateSettings,
   onStatusMessage,
 }: MarkdownEditorProps) {
+  const { t } = useI18n();
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
   const [outlineItems, setOutlineItems] = useState<MarkdownOutlineItem[]>([]);
@@ -203,8 +207,13 @@ export function MarkdownEditor({
   const [comments, setComments] = useState<CommentThread[]>(() => session.getComments());
   const [commentsPref, setCommentsPref] = useState<CommentsSidebarPref>('auto');
   const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const [commentPromptOpen, setCommentPromptOpen] = useState(false);
-  const [commentDraft, setCommentDraft] = useState('');
+  const [pendingCommentTarget, setPendingCommentTarget] = useState<PendingCommentTarget | null>(null);
+  const [hoverCommentTrigger, setHoverCommentTrigger] = useState<
+    (PendingCommentTarget & { top: number }) | null
+  >(null);
+  const [selectionCommentTrigger, setSelectionCommentTrigger] = useState<
+    (PendingCommentTarget & { top: number }) | null
+  >(null);
   const [showDocLineNumbers, setShowDocLineNumbers] = useState(() => {
     try {
       return typeof localStorage !== 'undefined' && localStorage.getItem('coding-pages:md-doc-line-numbers') === '1';
@@ -859,32 +868,55 @@ export function MarkdownEditor({
     }
   }, []);
 
-  const handleCreateComment = useCallback(
-    (e: React.FormEvent) => {
-      e.preventDefault();
-      if (!editor || editor.isDestroyed || readOnly) return;
-      const text = commentDraft.trim();
+  const handleStartPendingComment = useCallback(
+    (target: PendingCommentTarget) => {
+      if (readOnly) return;
+      setGutterOpen(false);
+      setLinkPromptOpen(false);
+      setPendingCommentTarget(target);
+      setCommentsPref('open');
+    },
+    [readOnly],
+  );
+
+  const handleCancelPendingComment = useCallback(() => {
+    setPendingCommentTarget(null);
+  }, []);
+
+  const handleSubmitPendingComment = useCallback(
+    (rawText: string) => {
+      if (!editor || editor.isDestroyed || readOnly || !pendingCommentTarget) return;
+      const text = rawText.trim();
       if (!text) return;
-      const { from, to } = editor.state.selection;
-      if (from === to) return;
-      const quote = editor.state.doc.textBetween(from, to, ' ');
+      const range = clampCommentRange(
+        pendingCommentTarget.from,
+        pendingCommentTarget.to,
+        editor.state.doc.content.size,
+      );
+      if (!range) {
+        setPendingCommentTarget(null);
+        return;
+      }
+      const liveQuote =
+        editor.state.doc.textBetween(range.from, range.to, ' ').trim() ||
+        pendingCommentTarget.quote;
       const commentId = `c-${randomId(10)}`;
       const thread = createCommentThread({
         id: commentId,
-        quote,
+        quote: liveQuote,
         author: userName,
         color: userColor,
         text,
       });
       if (!thread) return;
-      editor.chain().focus().setMark('comment', { commentId }).run();
+      editor.chain().focus().setTextSelection(range).setMark('comment', { commentId }).run();
       session.upsertComment(thread);
       setActiveCommentId(commentId);
       setCommentsPref('open');
-      setCommentDraft('');
-      setCommentPromptOpen(false);
+      setPendingCommentTarget(null);
+      setSelectionCommentTrigger(null);
     },
-    [commentDraft, editor, readOnly, session, userColor, userName],
+    [editor, pendingCommentTarget, readOnly, session, userColor, userName],
   );
 
   const handleReplyComment = useCallback(
@@ -1100,26 +1132,78 @@ export function MarkdownEditor({
 
       if (bestEl) {
         const rect = bestEl.getBoundingClientRect();
-        const top = rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 13;
-        setGutterTop(Math.max(0, Math.round(top)));
+        const top = Math.max(0, Math.round(rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 13));
+        setGutterTop(top);
         try {
           const pos = editor.view.posAtDOM(bestEl, 0);
           setGutterBlockPos(pos);
+          const safePos = Math.max(0, Math.min(pos, editor.state.doc.content.size));
+          const $pos = editor.state.doc.resolve(safePos);
+          if ($pos.depth >= 1) {
+            const blockStart = $pos.start(1);
+            const blockEnd = $pos.end(1);
+            const blockQuote =
+              blockEnd > blockStart
+                ? editor.state.doc.textBetween(blockStart, blockEnd, ' ').trim()
+                : '';
+            if (blockQuote.length > 0) {
+              setHoverCommentTrigger({
+                from: blockStart,
+                to: blockEnd,
+                quote: blockQuote.slice(0, 180),
+                scope: 'block',
+                top,
+              });
+            } else {
+              setHoverCommentTrigger(null);
+            }
+          } else {
+            setHoverCommentTrigger(null);
+          }
         } catch {
           setGutterBlockPos(null);
+          setHoverCommentTrigger(null);
         }
+      } else {
+        setHoverCommentTrigger(null);
       }
     },
     [drawEnabled, editor, gutterOpen, readOnly],
   );
 
-  // Also keep `+` positioned at active selection line for keyboard & touch users
+  // Also keep `+` positioned at active selection line for keyboard & touch users,
+  // and position the right-side comment trigger whenever a text range is selected.
   useEffect(() => {
-    if (!editor || readOnly) return;
+    if (!editor || readOnly) {
+      setSelectionCommentTrigger(null);
+      return;
+    }
     const syncCursorGutter = () => {
-      if (!articleWrapRef.current || gutterOpen) return;
+      if (!articleWrapRef.current) return;
       try {
-        const { from } = editor.state.selection;
+        const { from, to } = editor.state.selection;
+        const wrapRect = articleWrapRef.current.getBoundingClientRect();
+
+        if (!drawEnabled && to > from) {
+          const quote = editor.state.doc.textBetween(from, to, ' ').trim();
+          if (quote.length > 0) {
+            const coords = editor.view.coordsAtPos(from);
+            const selTop = Math.max(0, Math.round(coords.top - wrapRect.top - 2));
+            setSelectionCommentTrigger({
+              from,
+              to,
+              quote: quote.slice(0, 180),
+              scope: 'selection',
+              top: selTop,
+            });
+          } else {
+            setSelectionCommentTrigger(null);
+          }
+        } else {
+          setSelectionCommentTrigger(null);
+        }
+
+        if (gutterOpen) return;
         const domAt = editor.view.domAtPos(from);
         let node: globalThis.Node | null = domAt.node;
         const proseRoot = articleWrapRef.current.querySelector('.ProseMirror');
@@ -1128,7 +1212,6 @@ export function MarkdownEditor({
           node = node.parentNode;
         }
         if (node instanceof HTMLElement) {
-          const wrapRect = articleWrapRef.current.getBoundingClientRect();
           const rect = node.getBoundingClientRect();
           const top = rect.top - wrapRect.top + Math.min(rect.height / 2, 16) - 13;
           setGutterTop(Math.max(0, Math.round(top)));
@@ -1142,7 +1225,7 @@ export function MarkdownEditor({
     return () => {
       editor.off('selectionUpdate', syncCursorGutter);
     };
-  }, [editor, gutterOpen, readOnly]);
+  }, [drawEnabled, editor, gutterOpen, readOnly]);
 
   const focusGutterTarget = useCallback(() => {
     if (!editor) return;
@@ -1224,6 +1307,8 @@ export function MarkdownEditor({
     setLinkDraft('');
   };
 
+  const rightCommentTrigger = selectionCommentTrigger ?? hoverCommentTrigger;
+
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas-default)]">
       {/* Minimalist Document Header (40px — aligns with right pane UnderlineNav, zero formatting toolbar clutter) */}
@@ -1247,10 +1332,10 @@ export function MarkdownEditor({
             </TooltipTrigger>
             <TooltipContent>
               {outlineVisible
-                ? 'Hide document outline'
+                ? t('editor.outlineHide')
                 : outlineItems.length > 0
-                  ? `Show document outline (${outlineItems.length})`
-                  : 'Document outline (auto-opens when headings are added)'}
+                  ? `${t('editor.outlineShow')} (${outlineItems.length})`
+                  : t('editor.outlineShow')}
             </TooltipContent>
           </Tooltip>
           <FileText className="h-3.5 w-3.5 shrink-0 text-[var(--accent-fg)]" aria-hidden="true" />
@@ -1260,15 +1345,15 @@ export function MarkdownEditor({
           <span className="text-[var(--fg-subtle)]" aria-hidden="true">
             ·
           </span>
-          <span className="tabular-nums whitespace-nowrap">{wordCount} words</span>
+          <span className="tabular-nums whitespace-nowrap">{t('editor.words', { count: wordCount })}</span>
           {readOnly && (
             <Badge variant="attention" className="ml-0.5">
-              View-only
+              {t('editor.readOnly')}
             </Badge>
           )}
           {drawings.length > 0 && !drawEnabled && (
             <Badge variant="done" className="hidden sm:inline-flex tabular-nums">
-              {drawings.length} sketch{drawings.length === 1 ? '' : 'es'}
+              {drawings.length}
             </Badge>
           )}
         </div>
@@ -1285,7 +1370,7 @@ export function MarkdownEditor({
               aria-pressed="true"
               className="rounded-[4px] bg-[var(--accent-subtle)] px-2 py-0.5 font-semibold text-[var(--accent-fg)] cursor-default"
             >
-              Doc
+              {t('editor.doc')}
             </button>
             <button
               type="button"
@@ -1293,7 +1378,7 @@ export function MarkdownEditor({
               onClick={handleSwitchToSource}
               className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
             >
-              Source
+              {t('editor.source')}
             </button>
           </div>
 
@@ -1304,7 +1389,7 @@ export function MarkdownEditor({
                 size="sm"
                 aria-pressed={commentsVisible}
                 onClick={handleToggleComments}
-                aria-label={commentsVisible ? 'Hide inline comments' : 'Show inline comments'}
+                aria-label={commentsVisible ? t('comments.hide') : t('comments.show')}
                 className="h-[24px] px-2 text-[11.5px] gap-1"
               >
                 <MessageSquare className="h-3 w-3" aria-hidden="true" />
@@ -1315,10 +1400,10 @@ export function MarkdownEditor({
             </TooltipTrigger>
             <TooltipContent>
               {commentsVisible
-                ? 'Hide inline comments'
+                ? t('comments.hide')
                 : openCommentsCount > 0
-                  ? `Show inline comments (${openCommentsCount} open)`
-                  : 'Inline comments (select text to comment)'}
+                  ? t('comments.showWithCount', { count: openCommentsCount })
+                  : t('comments.show')}
             </TooltipContent>
           </Tooltip>
 
@@ -1335,14 +1420,16 @@ export function MarkdownEditor({
                     return next;
                   });
                 }}
-                aria-label="Toggle Draw Over Document"
+                aria-label={t('editor.drawTooltip')}
                 className="h-[24px] px-2 text-[11.5px]"
               >
                 <Pencil className="h-3 w-3" aria-hidden="true" />
-                <span className="hidden sm:inline">{drawEnabled ? 'Drawing' : 'Draw'}</span>
+                <span className="hidden sm:inline">
+                  {drawEnabled ? t('editor.drawing') : t('editor.draw')}
+                </span>
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Draw over Markdown or toggle Whiteboard</TooltipContent>
+            <TooltipContent>{t('editor.drawTooltip')}</TooltipContent>
           </Tooltip>
 
           {!readOnly && editor && (
@@ -1354,13 +1441,13 @@ export function MarkdownEditor({
                     size="icon"
                     disabled={!canUndo}
                     onClick={() => editor.chain().focus().undo().run()}
-                    aria-label="Undo"
+                    aria-label={t('editor.undo')}
                     className="h-[24px] w-[24px]"
                   >
                     <Undo2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Undo (Ctrl/⌘+Z)</TooltipContent>
+                <TooltipContent>{t('editor.undo')}</TooltipContent>
               </Tooltip>
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -1369,13 +1456,13 @@ export function MarkdownEditor({
                     size="icon"
                     disabled={!canRedo}
                     onClick={() => editor.chain().focus().redo().run()}
-                    aria-label="Redo"
+                    aria-label={t('editor.redo')}
                     className="h-[24px] w-[24px]"
                   >
                     <Redo2 className="h-3.5 w-3.5" aria-hidden="true" />
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent>Redo (Ctrl/⌘+Shift+Z)</TooltipContent>
+                <TooltipContent>{t('editor.redo')}</TooltipContent>
               </Tooltip>
             </>
           )}
@@ -1397,14 +1484,16 @@ export function MarkdownEditor({
                     return next;
                   });
                 }}
-                aria-label={showDocLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+                aria-label={
+                  showDocLineNumbers ? t('editor.lineNumbersHide') : t('editor.lineNumbersShow')
+                }
                 className="h-[24px] w-[24px]"
               >
                 <Hash className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
             <TooltipContent>
-              {showDocLineNumbers ? 'Hide line numbers' : 'Show line numbers'}
+              {showDocLineNumbers ? t('editor.lineNumbersHide') : t('editor.lineNumbersShow')}
             </TooltipContent>
           </Tooltip>
 
@@ -1416,14 +1505,16 @@ export function MarkdownEditor({
                   size="icon"
                   aria-pressed={lineWrap}
                   onClick={onToggleWrap}
-                  aria-label={lineWrap ? 'Disable soft wrap in code blocks' : 'Enable soft wrap in code blocks'}
+                  aria-label={
+                    lineWrap ? t('editor.softWrapOnTooltip') : t('editor.softWrapOffTooltip')
+                  }
                   className="h-[24px] w-[24px]"
                 >
                   <WrapText className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
               <TooltipContent>
-                Soft wrap: {lineWrap ? 'On' : 'Off'} (Alt+Z · :set wrap!)
+                {lineWrap ? t('editor.softWrapOnTooltip') : t('editor.softWrapOffTooltip')}
               </TooltipContent>
             </Tooltip>
           )}
@@ -1435,13 +1526,13 @@ export function MarkdownEditor({
                   variant="ghost"
                   size="icon"
                   onClick={onUploadFile}
-                  aria-label="Upload file to edit"
+                  aria-label={t('editor.upload')}
                   className="h-[24px] w-[24px]"
                 >
                   <Upload className="h-3.5 w-3.5" aria-hidden="true" />
                 </Button>
               </TooltipTrigger>
-              <TooltipContent>Upload local file to edit (or drag &amp; drop)</TooltipContent>
+              <TooltipContent>{t('editor.upload')}</TooltipContent>
             </Tooltip>
           )}
 
@@ -1451,13 +1542,13 @@ export function MarkdownEditor({
                 variant="ghost"
                 size="icon"
                 onClick={handleDownloadMarkdown}
-                aria-label={`Download ${activeFilename}`}
+                aria-label={t('editor.download', { filename: activeFilename })}
                 className="h-[24px] w-[24px]"
               >
                 <Download className="h-3.5 w-3.5" aria-hidden="true" />
               </Button>
             </TooltipTrigger>
-            <TooltipContent>Download {activeFilename}</TooltipContent>
+            <TooltipContent>{t('editor.download', { filename: activeFilename })}</TooltipContent>
           </Tooltip>
 
           <Tooltip>
@@ -1466,7 +1557,7 @@ export function MarkdownEditor({
                 variant="ghost"
                 size="icon"
                 onClick={() => void handleCopy()}
-                aria-label="Copy Markdown"
+                aria-label={t('editor.copyMarkdown')}
                 className="h-[24px] w-[24px]"
               >
                 {copied ? (
@@ -1476,7 +1567,9 @@ export function MarkdownEditor({
                 )}
               </Button>
             </TooltipTrigger>
-            <TooltipContent>{copied ? 'Copied Markdown' : 'Copy Markdown'}</TooltipContent>
+            <TooltipContent>
+              {copied ? t('editor.copiedMarkdown') : t('editor.copyMarkdown')}
+            </TooltipContent>
           </Tooltip>
         </div>
       </div>
@@ -1516,16 +1609,61 @@ export function MarkdownEditor({
           onMouseMove={handleCanvasMouseMove}
           onMouseLeave={() => {
             if (!gutterOpen) setGutterTop(null);
+            setHoverCommentTrigger(null);
           }}
           className="h-full overflow-y-auto overflow-x-hidden px-4 sm:px-8 py-6 sm:py-9"
         >
           <div
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
-            className={`relative mx-auto max-w-[740px] pr-2 transition-[padding] duration-150 ${
+            className={`relative mx-auto max-w-[740px] pr-10 sm:pr-11 transition-[padding] duration-150 ${
               showDocLineNumbers ? 'pl-14 sm:pl-16' : 'pl-9 sm:pl-11'
             }`}
           >
+            {/* Right-margin Hover & Selection Comment Trigger (Google Docs / Notion style) */}
+            {!readOnly && !drawEnabled && editor && rightCommentTrigger && (
+              <div
+                style={{ top: `${rightCommentTrigger.top}px` }}
+                className="absolute right-0 z-30 transition-[top] duration-100"
+              >
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        // Preserve ProseMirror text selection when clicking the right-margin trigger
+                        e.preventDefault();
+                      }}
+                      onClick={() =>
+                        handleStartPendingComment({
+                          from: rightCommentTrigger.from,
+                          to: rightCommentTrigger.to,
+                          quote: rightCommentTrigger.quote,
+                          scope: rightCommentTrigger.scope,
+                        })
+                      }
+                      aria-label={
+                        rightCommentTrigger.scope === 'selection'
+                          ? t('comments.addOnSelectionTooltip')
+                          : t('comments.addOnBlockTooltip')
+                      }
+                      className={`inline-flex h-[26px] w-[26px] items-center justify-center rounded-full border transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+                        rightCommentTrigger.scope === 'selection'
+                          ? 'border-[var(--attention-fg)] bg-[var(--attention-subtle)] text-[var(--attention-fg)] shadow-xs scale-105'
+                          : 'border-[var(--border-default)] bg-[var(--bg-canvas-default)] text-[var(--fg-muted)] hover:border-[var(--attention-fg)] hover:bg-[var(--attention-subtle)] hover:text-[var(--attention-fg)]'
+                      }`}
+                    >
+                      <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent side="left">
+                    {rightCommentTrigger.scope === 'selection'
+                      ? t('comments.addOnSelectionTooltip')
+                      : t('comments.addOnBlockTooltip')}
+                  </TooltipContent>
+                </Tooltip>
+              </div>
+            )}
             {/* Medium-style Hover Left-Gutter `+` Button & Compact Floating Insert Toolbar */}
             {!readOnly && !drawEnabled && editor && gutterTop !== null && (
               <div
@@ -1720,51 +1858,18 @@ export function MarkdownEditor({
                 editor={editor}
                 className="flex items-center gap-0.5 rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-overlay)] px-1.5 py-1 shadow-[var(--shadow-overlay)]"
               >
-                {commentPromptOpen ? (
-                  <form onSubmit={handleCreateComment} className="flex items-center gap-1 px-0.5">
-                    <Input
-                      value={commentDraft}
-                      onChange={(e) => setCommentDraft(e.target.value)}
-                      placeholder="Add a comment…"
-                      aria-label="Inline comment text"
-                      autoFocus
-                      className="h-[24px] w-[200px] sm:w-[230px] text-[11.5px]"
-                    />
-                    <Button
-                      type="submit"
-                      variant="accent"
-                      size="sm"
-                      disabled={!commentDraft.trim()}
-                      className="h-[24px] px-2 text-[11px]"
-                    >
-                      Post
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="ghost"
-                      size="icon"
-                      onClick={() => {
-                        setCommentPromptOpen(false);
-                        setCommentDraft('');
-                      }}
-                      aria-label="Cancel comment"
-                      className="h-[22px] w-[22px]"
-                    >
-                      <X className="h-3 w-3" />
-                    </Button>
-                  </form>
-                ) : linkPromptOpen ? (
+                {linkPromptOpen ? (
                   <form onSubmit={handleApplyLink} className="flex items-center gap-1 px-0.5">
                     <Input
                       value={linkDraft}
                       onChange={(e) => setLinkDraft(e.target.value)}
                       placeholder="https://…"
-                      aria-label="Link URL"
+                      aria-label={t('format.link')}
                       autoFocus
                       className="h-[24px] w-[190px] font-mono text-[11.5px]"
                     />
                     <Button type="submit" variant="accent" size="sm" className="h-[24px] px-2 text-[11px]">
-                      Set
+                      {t('format.set')}
                     </Button>
                     <Button
                       type="button"
@@ -1780,28 +1885,28 @@ export function MarkdownEditor({
                   <>
                     <BubbleIconButton
                       active={editor.isActive('bold')}
-                      label="Bold"
+                      label={t('format.bold')}
                       onClick={() => editor.chain().focus().toggleBold().run()}
                     >
                       <Bold className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('italic')}
-                      label="Italic"
+                      label={t('format.italic')}
                       onClick={() => editor.chain().focus().toggleItalic().run()}
                     >
                       <Italic className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('strike')}
-                      label="Strikethrough"
+                      label={t('format.strike')}
                       onClick={() => editor.chain().focus().toggleStrike().run()}
                     >
                       <Strikethrough className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('code')}
-                      label="Inline code"
+                      label={t('format.code')}
                       onClick={() => editor.chain().focus().toggleCode().run()}
                     >
                       <Code className="h-3.5 w-3.5" />
@@ -1809,30 +1914,29 @@ export function MarkdownEditor({
                     <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
                     <BubbleIconButton
                       active={editor.isActive('heading', { level: 2 })}
-                      label="Heading 2"
+                      label={t('format.heading2')}
                       onClick={() => editor.chain().focus().toggleHeading({ level: 2 }).run()}
                     >
                       <Heading2 className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('heading', { level: 3 })}
-                      label="Heading 3"
+                      label={t('format.heading3')}
                       onClick={() => editor.chain().focus().toggleHeading({ level: 3 }).run()}
                     >
                       <Heading3 className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('blockquote')}
-                      label="Quote"
+                      label={t('format.quote')}
                       onClick={() => editor.chain().focus().toggleBlockquote().run()}
                     >
                       <Quote className="h-3.5 w-3.5" />
                     </BubbleIconButton>
                     <BubbleIconButton
                       active={editor.isActive('link')}
-                      label="Link"
+                      label={t('format.link')}
                       onClick={() => {
-                        setCommentPromptOpen(false);
                         setLinkDraft(String(editor.getAttributes('link').href || ''));
                         setLinkPromptOpen(true);
                       }}
@@ -1842,17 +1946,25 @@ export function MarkdownEditor({
                     <span className="mx-0.5 h-4 w-px bg-[var(--border-muted)]" />
                     <button
                       type="button"
-                      title="Add inline comment"
-                      aria-label="Add inline comment"
+                      title={t('comments.addOnSelectionTooltip')}
+                      aria-label={t('comments.addOnSelectionTooltip')}
+                      onMouseDown={(e) => e.preventDefault()}
                       onClick={() => {
-                        setLinkPromptOpen(false);
-                        setCommentDraft('');
-                        setCommentPromptOpen(true);
+                        const { from, to } = editor.state.selection;
+                        if (to <= from) return;
+                        const quote = editor.state.doc.textBetween(from, to, ' ').trim();
+                        if (!quote) return;
+                        handleStartPendingComment({
+                          from,
+                          to,
+                          quote: quote.slice(0, 180),
+                          scope: 'selection',
+                        });
                       }}
                       className="inline-flex h-[26px] items-center gap-1 rounded-[5px] px-2 text-[11.5px] font-medium text-[var(--fg-default)] hover:bg-[var(--attention-subtle)] hover:text-[var(--attention-fg)] cursor-pointer transition-colors"
                     >
                       <MessageSquarePlus className="h-3.5 w-3.5" aria-hidden="true" />
-                      <span>Comment</span>
+                      <span>{t('comments.addOnSelection')}</span>
                     </button>
                   </>
                 )}
@@ -1892,14 +2004,20 @@ export function MarkdownEditor({
         <MarkdownCommentsSidebar
           threads={comments}
           activeCommentId={activeCommentId}
-          visible={commentsVisible}
+          pendingTarget={pendingCommentTarget}
+          visible={commentsVisible || Boolean(pendingCommentTarget)}
           isCompact={isCompactComments}
           readOnly={readOnly}
+          onSubmitPendingComment={handleSubmitPendingComment}
+          onCancelPendingComment={handleCancelPendingComment}
           onSelectThread={handleSelectCommentThread}
           onReplyThread={handleReplyComment}
           onToggleResolveThread={handleToggleResolveComment}
           onDeleteThread={handleDeleteComment}
-          onCollapse={() => setCommentsPref('closed')}
+          onCollapse={() => {
+            setPendingCommentTarget(null);
+            setCommentsPref('closed');
+          }}
         />
       </div>
 
