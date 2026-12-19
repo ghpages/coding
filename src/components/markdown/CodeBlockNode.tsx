@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import {
   NodeViewContent,
@@ -6,34 +6,108 @@ import {
   ReactNodeViewRenderer,
   type NodeViewProps,
 } from '@tiptap/react';
-import { Check, Code2, Columns2, Copy, Eye } from 'lucide-react';
+import {
+  Check,
+  CheckCircle2,
+  Code2,
+  Columns2,
+  Copy,
+  Eye,
+  Loader2,
+  Play,
+  ShieldAlert,
+  Square,
+  Terminal,
+  X,
+  XCircle,
+} from 'lucide-react';
 import {
   MermaidBlockPreview,
   isMermaidLanguageTag,
 } from '@/components/markdown/MermaidBlockPreview';
 import { useI18n } from '@/hooks/useI18n';
+import {
+  isExternalLangConfirmed,
+  markExternalLangConfirmed,
+} from '@/hooks/useRuntimeExecution';
 import { copyText } from '@/lib/clipboard';
+import { LANGUAGE_META } from '@/lib/defaults';
+import { parseRoomFromLocation } from '@/lib/snapshot';
 import {
   CODE_BLOCK_LANGUAGES,
   ensureHighlightLanguage,
   markdownLowlight,
   resolveHighlightLanguage,
+  resolveRunnableCodeBlockLanguage,
+  type RunnableCodeLanguage,
 } from '@/lib/syntaxHighlight';
+import {
+  runMarkdownCodeBlock,
+  type CodeBlockRunHandle,
+} from '@/runtime/codeBlockRunner';
+import type { ConsoleLevel } from '@/types';
 
 type MermaidViewMode = 'preview' | 'split' | 'code';
+type BlockRunStatus = 'idle' | 'running' | 'ok' | 'error' | 'aborted';
+
+interface BlockOutputEntry {
+  id: number;
+  level: ConsoleLevel;
+  text: string;
+}
+
+const MAX_BLOCK_OUTPUT_ENTRIES = 200;
+
+function resolveCurrentRoomScope(): string {
+  if (typeof window === 'undefined') return 'local';
+  return parseRoomFromLocation(window.location.pathname, window.location.search) ?? 'local';
+}
 
 function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const { t } = useI18n();
   const [copied, setCopied] = useState(false);
+  const [copiedOutput, setCopiedOutput] = useState(false);
   const rawLang = typeof node.attrs.language === 'string' ? node.attrs.language : '';
   const isMermaid = isMermaidLanguageTag(rawLang);
   const canonical = isMermaid
     ? 'mermaid'
     : (resolveHighlightLanguage(rawLang) ?? (rawLang.trim().toLowerCase() || 'plaintext'));
+  const runnableLang: RunnableCodeLanguage | null = isMermaid
+    ? null
+    : resolveRunnableCodeBlockLanguage(rawLang || canonical);
   const readOnly = !editor.isEditable;
   const [mermaidView, setMermaidView] = useState<MermaidViewMode>(() =>
     node.textContent.trim().length > 0 ? 'preview' : 'split',
   );
+
+  // Per-block inline execution state
+  const [runStatus, setRunStatus] = useState<BlockRunStatus>('idle');
+  const [runDetail, setRunDetail] = useState('');
+  const [runDurationMs, setRunDurationMs] = useState<number | null>(null);
+  const [outputEntries, setOutputEntries] = useState<BlockOutputEntry[]>([]);
+  const [pendingExternalConfirm, setPendingExternalConfirm] =
+    useState<RunnableCodeLanguage | null>(null);
+  const runHandleRef = useRef<CodeBlockRunHandle | null>(null);
+  const entrySeqRef = useRef(0);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      runHandleRef.current?.stop();
+      runHandleRef.current = null;
+    };
+  }, []);
+
+  // Cancel active run & clear confirmation if language changes
+  useEffect(() => {
+    setPendingExternalConfirm(null);
+    if (runHandleRef.current) {
+      runHandleRef.current.stop();
+      runHandleRef.current = null;
+    }
+  }, [runnableLang]);
 
   useEffect(() => {
     if (!isMermaid || readOnly) return;
@@ -77,13 +151,94 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     }
   };
 
+  const executeBlockNow = (lang: RunnableCodeLanguage) => {
+    const code = node.textContent;
+    if (!code.trim()) return;
+    setPendingExternalConfirm(null);
+    setOutputEntries([]);
+    setRunDurationMs(null);
+    setRunStatus('running');
+    setRunDetail(LANGUAGE_META[lang].runtimeLabel);
+
+    runHandleRef.current?.stop();
+    runHandleRef.current = runMarkdownCodeBlock(lang, code, {
+      onLog: (level, text) => {
+        if (!mountedRef.current) return;
+        setOutputEntries((prev) => {
+          if (prev.length >= MAX_BLOCK_OUTPUT_ENTRIES) return prev;
+          return [...prev, { id: ++entrySeqRef.current, level, text }];
+        });
+      },
+      onClear: () => {
+        if (!mountedRef.current) return;
+        setOutputEntries([]);
+      },
+      onRuntimeState: (_state, detail) => {
+        if (!mountedRef.current) return;
+        if (detail) setRunDetail(detail);
+      },
+      onComplete: ({ ok, durationMs, aborted }) => {
+        if (!mountedRef.current) return;
+        runHandleRef.current = null;
+        setRunDurationMs(durationMs);
+        setRunStatus(aborted ? 'aborted' : ok ? 'ok' : 'error');
+      },
+    });
+  };
+
+  const handleRunClick = () => {
+    if (!runnableLang || !node.textContent.trim()) return;
+    const scope = resolveCurrentRoomScope();
+    if (
+      LANGUAGE_META[runnableLang].locality === 'external' &&
+      !isExternalLangConfirmed(scope, runnableLang)
+    ) {
+      setPendingExternalConfirm(runnableLang);
+      return;
+    }
+    executeBlockNow(runnableLang);
+  };
+
+  const handleConfirmExternal = () => {
+    if (!pendingExternalConfirm) return;
+    const lang = pendingExternalConfirm;
+    markExternalLangConfirmed(resolveCurrentRoomScope(), lang);
+    executeBlockNow(lang);
+  };
+
+  const handleStopClick = () => {
+    runHandleRef.current?.stop();
+    runHandleRef.current = null;
+  };
+
+  const handleClearOutput = () => {
+    runHandleRef.current?.stop();
+    runHandleRef.current = null;
+    setOutputEntries([]);
+    setRunStatus('idle');
+    setRunDurationMs(null);
+    setRunDetail('');
+  };
+
+  const handleCopyOutput = async () => {
+    if (outputEntries.length === 0) return;
+    const ok = await copyText(outputEntries.map((e) => e.text).join('\n'));
+    if (ok) {
+      setCopiedOutput(true);
+      window.setTimeout(() => setCopiedOutput(false), 1600);
+    }
+  };
+
   const activeMermaidView: MermaidViewMode = readOnly ? 'preview' : mermaidView;
   const showCodeEditor = !isMermaid || activeMermaidView !== 'preview';
   const showMermaidPreview = isMermaid && activeMermaidView !== 'code';
+  const showOutputDrawer = runStatus !== 'idle' || outputEntries.length > 0;
+  const hasCodeContent = node.textContent.trim().length > 0;
 
   return (
     <NodeViewWrapper
       data-mermaid-block={isMermaid ? 'true' : undefined}
+      data-runnable-lang={runnableLang ?? undefined}
       className="markdown-code-block group relative my-4 overflow-hidden rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)]"
     >
       <div
@@ -164,6 +319,33 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             </div>
           )}
 
+          {runnableLang &&
+            (runStatus === 'running' ? (
+              <button
+                type="button"
+                data-testid="code-block-stop"
+                onClick={handleStopClick}
+                aria-label={`${t('codeBlock.stop')} ${LANGUAGE_META[runnableLang].label}`}
+                className="inline-flex h-[22px] items-center gap-1 rounded-[4px] border border-[var(--danger-muted)] bg-[var(--danger-subtle)] px-1.5 font-sans text-[11px] font-medium text-[var(--danger-fg)] hover:brightness-110 cursor-pointer transition-colors"
+              >
+                <Square className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                <span>{t('codeBlock.stop')}</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                data-testid="code-block-run"
+                onClick={handleRunClick}
+                disabled={!hasCodeContent}
+                aria-label={`${t('codeBlock.run')} ${LANGUAGE_META[runnableLang].label}`}
+                title={`${t('codeBlock.run')} (${LANGUAGE_META[runnableLang].runtimeLabel})`}
+                className="inline-flex h-[22px] items-center gap-1 rounded-[4px] border border-[var(--success-muted)] bg-[var(--success-subtle)] px-1.5 font-sans text-[11px] font-medium text-[var(--success-fg)] hover:bg-[var(--success-emphasis)] hover:text-white disabled:opacity-40 disabled:pointer-events-none cursor-pointer transition-colors"
+              >
+                <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+                <span>{t('codeBlock.run')}</span>
+              </button>
+            ))}
+
           <button
             type="button"
             onClick={() => void handleCopy()}
@@ -184,6 +366,44 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           </button>
         </div>
       </div>
+
+      {pendingExternalConfirm && (
+        <div
+          contentEditable={false}
+          role="alertdialog"
+          aria-label="Confirm external code execution"
+          data-testid="code-block-external-confirm"
+          className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--attention-muted)] bg-[var(--attention-subtle)] px-3 py-2 text-[11.5px] text-[var(--fg-default)] select-none"
+        >
+          <div className="flex items-start gap-2 min-w-0 flex-1">
+            <ShieldAlert
+              className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--attention-fg)]"
+              aria-hidden="true"
+            />
+            <span className="leading-[1.45]">
+              {LANGUAGE_META[pendingExternalConfirm].privacySummary}
+            </span>
+          </div>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPendingExternalConfirm(null)}
+              className="inline-flex h-[24px] items-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11px] font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+            >
+              {t('comments.cancel')}
+            </button>
+            <button
+              type="button"
+              data-testid="code-block-external-confirm-run"
+              onClick={handleConfirmExternal}
+              className="inline-flex h-[24px] items-center gap-1 rounded-[5px] bg-[var(--accent-emphasis)] px-2.5 text-[11px] font-semibold text-white hover:brightness-110 cursor-pointer transition-colors"
+            >
+              <Play className="h-2.5 w-2.5 fill-current" aria-hidden="true" />
+              <span>{t('codeBlock.runExternal')}</span>
+            </button>
+          </div>
+        </div>
+      )}
 
       {showMermaidPreview && (
         <div
@@ -214,6 +434,99 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
         />
       </pre>
+
+      {showOutputDrawer && (
+        <div
+          contentEditable={false}
+          data-testid="code-block-output"
+          className="border-t border-[var(--border-default)] bg-[var(--bg-canvas-default)]"
+        >
+          <div className="flex h-[28px] items-center justify-between gap-2 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-2.5 text-[11px] select-none">
+            <div className="flex items-center gap-1.5 min-w-0">
+              <Terminal className="h-3 w-3 shrink-0 text-[var(--fg-muted)]" aria-hidden="true" />
+              <span className="font-sans font-medium text-[var(--fg-muted)]">
+                {t('codeBlock.output')}
+              </span>
+              {runStatus === 'running' && (
+                <span className="inline-flex items-center gap-1 text-[var(--accent-fg)] truncate">
+                  <Loader2 className="h-3 w-3 animate-spin shrink-0" aria-hidden="true" />
+                  <span className="truncate">{runDetail}</span>
+                </span>
+              )}
+              {runStatus === 'ok' && (
+                <span className="inline-flex items-center gap-1 text-[var(--success-fg)] font-mono tabular-nums">
+                  <CheckCircle2 className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{runDurationMs !== null ? `${runDurationMs}ms` : 'OK'}</span>
+                </span>
+              )}
+              {runStatus === 'error' && (
+                <span className="inline-flex items-center gap-1 text-[var(--danger-fg)] font-mono tabular-nums">
+                  <XCircle className="h-3 w-3 shrink-0" aria-hidden="true" />
+                  <span>{runDurationMs !== null ? `${runDurationMs}ms` : 'Error'}</span>
+                </span>
+              )}
+              {runStatus === 'aborted' && (
+                <span className="text-[var(--fg-subtle)]">{t('codeBlock.stopped')}</span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-0.5 shrink-0">
+              {outputEntries.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => void handleCopyOutput()}
+                  aria-label={t('codeBlock.copyOutput')}
+                  title={t('codeBlock.copyOutput')}
+                  className="inline-flex h-[20px] items-center gap-1 rounded-[4px] px-1.5 text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+                >
+                  {copiedOutput ? (
+                    <Check className="h-3 w-3 text-[var(--success-fg)]" aria-hidden="true" />
+                  ) : (
+                    <Copy className="h-3 w-3" aria-hidden="true" />
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                data-testid="code-block-output-clear"
+                onClick={handleClearOutput}
+                aria-label={t('codeBlock.clearOutput')}
+                title={t('codeBlock.clearOutput')}
+                className="inline-flex h-[20px] w-[20px] items-center justify-center rounded-[4px] text-[var(--fg-muted)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+              >
+                <X className="h-3 w-3" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <div className="max-h-[260px] overflow-auto px-3.5 py-2 font-mono text-[12px] leading-[1.55] select-text">
+            {outputEntries.length > 0 ? (
+              outputEntries.map((entry) => (
+                <div
+                  key={entry.id}
+                  className={`whitespace-pre-wrap break-words py-0.5 ${
+                    entry.level === 'error'
+                      ? 'rounded-[3px] bg-[var(--danger-subtle)]/40 px-1.5 text-[var(--danger-fg)]'
+                      : entry.level === 'warn'
+                        ? 'rounded-[3px] bg-[var(--attention-subtle)]/40 px-1.5 text-[var(--attention-fg)]'
+                        : entry.level === 'result'
+                          ? 'text-[var(--accent-fg)]'
+                          : entry.level === 'info' || entry.level === 'system'
+                            ? 'text-[var(--fg-muted)]'
+                            : 'text-[var(--fg-default)]'
+                  }`}
+                >
+                  {entry.level === 'result' ? `← ${entry.text}` : entry.text}
+                </div>
+              ))
+            ) : runStatus === 'running' ? (
+              <div className="text-[var(--fg-subtle)]">{runDetail || '…'}</div>
+            ) : (
+              <div className="text-[var(--fg-subtle)]">{t('codeBlock.noOutput')}</div>
+            )}
+          </div>
+        </div>
+      )}
     </NodeViewWrapper>
   );
 }

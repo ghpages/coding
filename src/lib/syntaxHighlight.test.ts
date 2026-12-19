@@ -5,6 +5,7 @@ import {
   highlightCodeTokens,
   markdownLowlight,
   resolveHighlightLanguage,
+  resolveRunnableCodeBlockLanguage,
   type HastChildNode,
 } from './syntaxHighlight';
 
@@ -90,5 +91,29 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
 
     // Second call is an idempotent no-op
     expect(await ensureHighlightLanguage('elixir')).toBe(false);
+  });
+
+  it('resolves runnable Markdown code block languages while excluding non-runnable tags', () => {
+    expect(resolveRunnableCodeBlockLanguage('js')).toBe('javascript');
+    expect(resolveRunnableCodeBlockLanguage('JavaScript')).toBe('javascript');
+    expect(resolveRunnableCodeBlockLanguage('mjs')).toBe('javascript');
+    expect(resolveRunnableCodeBlockLanguage('ts')).toBe('typescript');
+    expect(resolveRunnableCodeBlockLanguage('typescript')).toBe('typescript');
+    expect(resolveRunnableCodeBlockLanguage('py')).toBe('python');
+    expect(resolveRunnableCodeBlockLanguage('python')).toBe('python');
+    expect(resolveRunnableCodeBlockLanguage('kt')).toBe('kotlin');
+    expect(resolveRunnableCodeBlockLanguage('kotlin')).toBe('kotlin');
+    expect(resolveRunnableCodeBlockLanguage('dart')).toBe('dart');
+    expect(resolveRunnableCodeBlockLanguage('swift')).toBe('swift');
+
+    expect(resolveRunnableCodeBlockLanguage('jsx')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('tsx')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('mermaid')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('bash')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('json')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('rust')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('plaintext')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage(null)).toBeNull();
   });
 });

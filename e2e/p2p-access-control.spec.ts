@@ -1177,4 +1177,84 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await peer.context.close();
     }
   });
+
+  test('14. Runnable Markdown code blocks show Run button, execute inline (JS/TS), gate external APIs (Kotlin), and hide Run on non-runnable blocks', async ({
+    browser,
+  }) => {
+    const peer = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    try {
+      await peer.page.goto('/');
+      const doc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(doc).toBeVisible({ timeout: 15_000 });
+
+      await peer.page.getByRole('button', { name: /^Source$/i }).click();
+      const cmContent = peer.page.locator('.cm-content');
+      await expect(cmContent).toBeVisible();
+      await cmContent.click();
+      const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+      await peer.page.keyboard.press(selectAllShortcut);
+      await peer.page.keyboard.press('Backspace');
+
+      const runnableMd = [
+        '# Interactive Code Notebook',
+        '',
+        '```js',
+        'console.log("JS_RESULT:", 6 * 7);',
+        '```',
+        '',
+        '```ts',
+        'const add = (a: number, b: number): number => a + b;',
+        'console.log("TS_RESULT:", add(19, 23));',
+        '```',
+        '',
+        '```kt',
+        'fun main() { println("KT_HELLO") }',
+        '```',
+        '',
+        '```json',
+        '{ "runnable": false }',
+        '```',
+      ].join('\n');
+      await peer.page.keyboard.insertText(runnableMd);
+      await peer.page.getByRole('button', { name: /^Doc$/i }).click();
+
+      const jsBlock = peer.page.locator('[data-runnable-lang="javascript"]').first();
+      const tsBlock = peer.page.locator('[data-runnable-lang="typescript"]').first();
+      const ktBlock = peer.page.locator('[data-runnable-lang="kotlin"]').first();
+      const allCodeBlocks = peer.page.locator('.markdown-code-block');
+
+      await expect(allCodeBlocks).toHaveCount(4, { timeout: 10_000 });
+      await expect(jsBlock.getByTestId('code-block-run')).toBeVisible();
+      await expect(tsBlock.getByTestId('code-block-run')).toBeVisible();
+      await expect(ktBlock.getByTestId('code-block-run')).toBeVisible();
+      // Non-runnable JSON block (4th code block) must NOT have a Run button
+      await expect(allCodeBlocks.nth(3).getByTestId('code-block-run')).toHaveCount(0);
+
+      // 1. Run JS block -> executes in sandbox and shows stdout inline right under the block
+      await jsBlock.getByTestId('code-block-run').click();
+      const jsOutput = jsBlock.getByTestId('code-block-output');
+      await expect(jsOutput).toBeVisible({ timeout: 10_000 });
+      await expect(jsOutput).toContainText('JS_RESULT: 42', { timeout: 10_000 });
+
+      // 2. Run TS block -> transpiles with Sucrase and prints TS_RESULT: 42 while JS output stays intact
+      await tsBlock.getByTestId('code-block-run').click();
+      const tsOutput = tsBlock.getByTestId('code-block-output');
+      await expect(tsOutput).toContainText('TS_RESULT: 42', { timeout: 10_000 });
+      await expect(jsOutput).toContainText('JS_RESULT: 42');
+
+      // Clear JS output drawer cleanly
+      await jsBlock.getByTestId('code-block-output-clear').click();
+      await expect(jsOutput).toBeHidden();
+
+      // 3. Clicking Run on external-API Kotlin block shows inline privacy confirmation first
+      await ktBlock.getByTestId('code-block-run').click();
+      const ktConfirm = ktBlock.getByTestId('code-block-external-confirm');
+      await expect(ktConfirm).toBeVisible();
+      await expect(ktConfirm).toContainText('api.kotlinlang.org');
+      await ktConfirm.getByRole('button', { name: /Cancel/i }).click();
+      await expect(ktConfirm).toBeHidden();
+    } finally {
+      await peer.context.close();
+    }
+  });
 });
