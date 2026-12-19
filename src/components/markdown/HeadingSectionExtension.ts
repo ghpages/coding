@@ -9,11 +9,19 @@ import {
   computeHiddenBlockIndices,
 } from '@/lib/markdownOutline';
 
+export interface FallbackCommentHighlight {
+  id: string;
+  from: number;
+  to: number;
+  active: boolean;
+}
+
 export interface HeadingDecorationsState {
   collapsedSlugs: ReadonlySet<string>;
   blockAttributions: ReadonlyMap<number, LineAuthorAttribution>;
   showAttribution: boolean;
   highlightSlug: string | null;
+  fallbackCommentHighlights: ReadonlyArray<FallbackCommentHighlight>;
 }
 
 export const HEADING_SECTION_PLUGIN_KEY = new PluginKey<HeadingDecorationsState>(
@@ -25,6 +33,7 @@ const DEFAULT_PLUGIN_STATE: HeadingDecorationsState = {
   blockAttributions: new Map(),
   showAttribution: false,
   highlightSlug: null,
+  fallbackCommentHighlights: [],
 };
 
 /**
@@ -48,8 +57,21 @@ export const HeadingSectionExtension = Extension.create({
             const meta = tr.getMeta(HEADING_SECTION_PLUGIN_KEY) as
               | Partial<HeadingDecorationsState>
               | undefined;
-            if (!meta) return prev;
-            return { ...prev, ...meta };
+            if (meta) {
+              return { ...prev, ...meta };
+            }
+            if (tr.docChanged && prev.fallbackCommentHighlights.length > 0) {
+              const docSize = tr.doc.content.size;
+              const mapped = prev.fallbackCommentHighlights
+                .map((h) => {
+                  const from = Math.max(1, Math.min(tr.mapping.map(h.from, 1), docSize));
+                  const to = Math.max(from, Math.min(tr.mapping.map(h.to, -1), docSize));
+                  return { ...h, from, to };
+                })
+                .filter((h) => h.to > h.from);
+              return { ...prev, fallbackCommentHighlights: mapped };
+            }
+            return prev;
           },
         },
         props: {
@@ -60,6 +82,7 @@ export const HeadingSectionExtension = Extension.create({
               blockAttributions,
               showAttribution,
               highlightSlug,
+              fallbackCommentHighlights,
             } = pluginState;
 
             const topBlocks: Array<{
@@ -149,6 +172,21 @@ export const HeadingSectionExtension = Extension.create({
                 }
                 decorations.push(Decoration.node(blk.pos, blk.pos + blk.nodeSize, attrs));
               }
+            }
+
+            const docSize = state.doc.content.size;
+            for (const highlight of fallbackCommentHighlights) {
+              const from = Math.max(1, Math.min(Math.floor(highlight.from), docSize));
+              const to = Math.max(from, Math.min(Math.floor(highlight.to), docSize));
+              if (to <= from) continue;
+              const attrs: Record<string, string> = {
+                class: 'md-inline-comment',
+                'data-comment-id': highlight.id,
+              };
+              if (highlight.active) {
+                attrs['data-comment-active'] = 'true';
+              }
+              decorations.push(Decoration.inline(from, to, attrs));
             }
 
             return DecorationSet.create(state.doc, decorations);

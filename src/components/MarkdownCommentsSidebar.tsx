@@ -399,10 +399,12 @@ export function MarkdownMarginComments({
       });
     }
     for (const thread of openThreads) {
+      const measuredTop = anchorTops.get(thread.id);
+      if (measuredTop === undefined) continue;
       const baseHeight = 112 + (thread.quote ? 26 : 0) + thread.replies.length * 46;
       items.push({
         id: thread.id,
-        desiredTop: anchorTops.get(thread.id) ?? 0,
+        desiredTop: measuredTop,
         estimatedHeight: baseHeight,
       });
     }
@@ -431,7 +433,7 @@ export function MarkdownMarginComments({
       {!readOnly && pendingTarget && (
         <div
           style={{ top: `${layoutPositions.get('__pending__') ?? 0}px` }}
-          className="absolute inset-x-0 z-20 -translate-x-1 transition-[top] duration-150"
+          className="absolute inset-x-0 z-20 -translate-x-1"
         >
           <NewCommentComposerCard
             pendingTarget={pendingTarget}
@@ -442,13 +444,14 @@ export function MarkdownMarginComments({
       )}
 
       {openThreads.map((thread) => {
-        const top = layoutPositions.get(thread.id) ?? 0;
+        const top = layoutPositions.get(thread.id);
+        if (top === undefined) return null;
         const isActive = thread.id === activeCommentId;
         return (
           <div
             key={thread.id}
             style={{ top: `${top}px` }}
-            className={`absolute inset-x-0 transition-[top,transform] duration-150 ${
+            className={`absolute inset-x-0 transition-transform duration-150 ${
               isActive ? 'z-20 -translate-x-1.5' : 'z-10'
             }`}
           >

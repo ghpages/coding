@@ -3,6 +3,7 @@ import {
   appendCommentReply,
   clampCommentRange,
   createCommentThread,
+  findNormalizedQuoteSpans,
   formatRelativeCommentTime,
   layoutMarginCommentCards,
   sanitizeCommentThread,
@@ -140,5 +141,48 @@ describe('inline comments model & helpers', () => {
     expect(layout.get('c-2')).toBe(130);
     // c-3 stays aligned at its exact anchor 400
     expect(layout.get('c-3')).toBe(400);
+  });
+
+  it('preserves valid anchorFrom/anchorTo offsets and drops invalid ones during sanitization', () => {
+    const valid = createCommentThread({
+      id: 'c-code',
+      quote: 'const x = 1;',
+      anchorFrom: 42.9,
+      anchorTo: 54.2,
+      author: 'Alice',
+      color: '#1f6feb',
+      text: 'Nice snippet',
+      createdAt: 100,
+    });
+    expect(valid?.anchorFrom).toBe(42);
+    expect(valid?.anchorTo).toBe(54);
+
+    const invalid = createCommentThread({
+      id: 'c-bad',
+      quote: 'const x = 1;',
+      anchorFrom: 50,
+      anchorTo: 50,
+      author: 'Alice',
+      color: '#1f6feb',
+      text: 'Invalid range',
+      createdAt: 100,
+    });
+    expect(invalid?.anchorFrom).toBeUndefined();
+    expect(invalid?.anchorTo).toBeUndefined();
+  });
+
+  it('matches normalized quotes back to raw multiline code block character spans', () => {
+    const code = 'function greet(name: string) {\n  return `Hi ${name}`;\n}\nconsole.log(greet("world"));';
+    const spans = findNormalizedQuoteSpans(code, 'function greet(name: string) { return `Hi ${name}`; }');
+    expect(spans).toHaveLength(1);
+    expect(code.slice(spans[0].start, spans[0].end)).toBe(
+      'function greet(name: string) {\n  return `Hi ${name}`; \n}'.replace(' \n', '\n'),
+    );
+
+    const repeated = 'foo bar\n  foo   bar';
+    const multi = findNormalizedQuoteSpans(repeated, 'foo bar');
+    expect(multi).toHaveLength(2);
+    expect(repeated.slice(multi[0].start, multi[0].end)).toBe('foo bar');
+    expect(repeated.slice(multi[1].start, multi[1].end)).toBe('foo   bar');
   });
 });

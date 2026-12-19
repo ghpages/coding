@@ -803,8 +803,8 @@
   outline: none;
 }
 
-/* Collaborative Inline Comments highlight */
-.markdown-prose mark.md-inline-comment {
+/* Collaborative Inline Comments highlight (supports both <mark> marks and inline decorations in code blocks) */
+.markdown-prose .md-inline-comment {
   background-color: var(--attention-subtle);
   color: inherit;
   border-bottom: 1.5px solid var(--attention-muted);
@@ -814,17 +814,21 @@
   transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
 }
 
-.markdown-prose mark.md-inline-comment:hover,
-.markdown-prose mark.md-inline-comment[data-comment-active="true"] {
+.markdown-prose pre .md-inline-comment {
+  padding: 0;
+}
+
+.markdown-prose .md-inline-comment:hover,
+.markdown-prose .md-inline-comment[data-comment-active="true"] {
   background-color: color-mix(in srgb, var(--attention-emphasis) 24%, transparent);
   border-bottom-color: var(--attention-fg);
 }
 
-.markdown-prose mark.md-inline-comment[data-comment-active="true"] {
+.markdown-prose .md-inline-comment[data-comment-active="true"] {
   box-shadow: 0 0 0 1px var(--attention-muted);
 }
 
-.markdown-prose mark.md-inline-comment[data-comment-resolved="true"] {
+.markdown-prose .md-inline-comment[data-comment-resolved="true"] {
   background-color: transparent;
   border-bottom-color: transparent;
   box-shadow: none;

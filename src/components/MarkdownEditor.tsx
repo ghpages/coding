@@ -6,6 +6,7 @@ import TaskItem from '@tiptap/extension-task-item';
 import TaskList from '@tiptap/extension-task-list';
 import { Placeholder } from '@tiptap/extensions';
 import { Markdown } from '@tiptap/markdown';
+import type { Node as ProseMirrorNode } from '@tiptap/pm/model';
 import { TextSelection } from '@tiptap/pm/state';
 import { EditorContent, useEditor } from '@tiptap/react';
 import { BubbleMenu } from '@tiptap/react/menus';
@@ -61,6 +62,7 @@ import { GitHubGistNode } from '@/components/markdown/GistNode';
 import {
   HEADING_SECTION_PLUGIN_KEY,
   HeadingSectionExtension,
+  type FallbackCommentHighlight,
 } from '@/components/markdown/HeadingSectionExtension';
 import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
 import {
@@ -90,6 +92,7 @@ import {
   appendCommentReply,
   clampCommentRange,
   createCommentThread,
+  findNormalizedQuoteSpans,
   toggleResolveThread,
   type CommentThread,
   type CommentsSidebarPref,
@@ -213,6 +216,74 @@ function outlineItemsEqual(a: MarkdownOutlineItem[], b: MarkdownOutlineItem[]): 
   return true;
 }
 
+function collectCommentMarkIds(doc: ProseMirrorNode): Set<string> {
+  const ids = new Set<string>();
+  doc.descendants((node) => {
+    if (!node.isText || node.marks.length === 0) return;
+    for (const mark of node.marks) {
+      if (mark.type.name === 'comment' && typeof mark.attrs.commentId === 'string') {
+        ids.add(mark.attrs.commentId);
+      }
+    }
+  });
+  return ids;
+}
+
+/**
+ * Resolves a ProseMirror document range for an open comment thread that has no inline
+ * `<mark>` in the document (for example, comments anchored inside a `codeBlock` where
+ * ProseMirror schema sets `marks: ""`, or threads restored after raw-Markdown edits).
+ */
+function resolveCommentFallbackRange(
+  doc: ProseMirrorNode,
+  thread: CommentThread,
+): { from: number; to: number } | null {
+  const docSize = doc.content.size;
+  if (docSize < 2) return null;
+  const preferred = thread.anchorFrom ?? 1;
+
+  const findBestQuoteMatch = (needle: string): { from: number; to: number } | null => {
+    if (!needle) return null;
+    let best: { from: number; to: number } | null = null;
+    let bestDist = Infinity;
+    doc.descendants((node, pos) => {
+      if (!node.isTextblock) return;
+      const text = node.textContent;
+      if (!text) return;
+      const spans = findNormalizedQuoteSpans(text, needle);
+      for (const span of spans) {
+        const from = pos + 1 + span.start;
+        const to = pos + 1 + span.end;
+        if (to <= from || to > docSize) continue;
+        const dist = Math.abs(from - preferred);
+        if (dist < bestDist) {
+          bestDist = dist;
+          best = { from, to };
+        }
+      }
+    });
+    return best;
+  };
+
+  if (thread.quote) {
+    const exact = findBestQuoteMatch(thread.quote);
+    if (exact) return exact;
+    if (thread.quote.length > 24) {
+      const prefix = findBestQuoteMatch(thread.quote.slice(0, 40).trim());
+      if (prefix) return prefix;
+    }
+  }
+
+  if (typeof thread.anchorFrom === 'number' && typeof thread.anchorTo === 'number') {
+    const clamped = clampCommentRange(thread.anchorFrom, thread.anchorTo, docSize);
+    if (clamped) {
+      return { from: Math.max(1, clamped.from), to: Math.max(2, clamped.to) };
+    }
+  }
+
+  return null;
+}
+
 export function MarkdownEditor({
   session,
   drawings,
@@ -245,6 +316,7 @@ export function MarkdownEditor({
   const { locale, t } = useI18n();
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
+  const [docRevision, setDocRevision] = useState(0);
   const [outlineItems, setOutlineItems] = useState<MarkdownOutlineItem[]>([]);
   const [outlinePref, setOutlinePref] = useState<OutlineSidebarPref>('auto');
   const [activeHeadingIndex, setActiveHeadingIndex] = useState(0);
@@ -448,6 +520,7 @@ export function MarkdownEditor({
       onUpdate: ({ editor: ed, transaction }) => {
         const plain = ed.getText().trim();
         setWordCount(plain ? plain.split(/\s+/).length : 0);
+        setDocRevision((v) => v + 1);
         const nextOutline = extractOutlineFromDoc(ed.state.doc);
         setOutlineItems((prev) => (outlineItemsEqual(prev, nextOutline) ? prev : nextOutline));
 
@@ -1162,51 +1235,137 @@ export function MarkdownEditor({
     };
   }, [session]);
 
-  // Sync active & resolved highlight attributes onto rendered <mark data-comment-id> elements
-  // and measure each open comment anchor's vertical position for right-margin floating cards
+  // Resolve fallback ProseMirror inline highlight ranges for open comment threads that have
+  // no `<mark>` in the document (e.g. comments inside a `codeBlock` where `marks: ""`, or
+  // comments restored after switching through raw Markdown source).
+  const fallbackCommentHighlights = useMemo<FallbackCommentHighlight[]>(() => {
+    if (!editor || editor.isDestroyed) return [];
+    const openThreads = comments.filter((c) => !c.resolved);
+    if (openThreads.length === 0) return [];
+    const doc = editor.state.doc;
+    const markedIds = collectCommentMarkIds(doc);
+    const result: FallbackCommentHighlight[] = [];
+    for (const thread of openThreads) {
+      if (markedIds.has(thread.id)) continue;
+      const range = resolveCommentFallbackRange(doc, thread);
+      if (!range) continue;
+      result.push({
+        id: thread.id,
+        from: range.from,
+        to: range.to,
+        active: thread.id === activeCommentId,
+      });
+    }
+    return result;
+  }, [activeCommentId, comments, docRevision, editor, wordCount]);
+
+  // Sync active & resolved highlight attributes onto rendered `.md-inline-comment` elements
+  // (both `<mark>` schema marks and code-block inline decorations) and measure each open
+  // comment anchor's vertical position for right-margin floating cards.
   useEffect(() => {
     const article = articleWrapRef.current;
     if (!article) return;
-    const resolvedSet = new Set(comments.filter((c) => c.resolved).map((c) => c.id));
-    const marks = article.querySelectorAll('mark.md-inline-comment[data-comment-id]');
-    const wrapRect = article.getBoundingClientRect();
-    const nextTops = new Map<string, number>();
 
-    marks.forEach((el) => {
-      const id = el.getAttribute('data-comment-id');
-      if (!id) return;
-      if (id === activeCommentId) {
-        el.setAttribute('data-comment-active', 'true');
-      } else {
-        el.removeAttribute('data-comment-active');
-      }
-      if (resolvedSet.has(id)) {
-        el.setAttribute('data-comment-resolved', 'true');
-      } else {
-        el.removeAttribute('data-comment-resolved');
-        if (!nextTops.has(id)) {
-          const rect = el.getBoundingClientRect();
-          if (rect.height > 0) {
-            nextTops.set(id, Math.max(0, Math.round(rect.top - wrapRect.top - 4)));
+    const measureAnchorTops = () => {
+      const wrapEl = articleWrapRef.current;
+      if (!wrapEl) return;
+      const openThreads = comments.filter((c) => !c.resolved);
+      const resolvedSet = new Set(comments.filter((c) => c.resolved).map((c) => c.id));
+      const elements = wrapEl.querySelectorAll('.md-inline-comment[data-comment-id]');
+      const wrapRect = wrapEl.getBoundingClientRect();
+      const nextTops = new Map<string, number>();
+
+      elements.forEach((el) => {
+        const id = el.getAttribute('data-comment-id');
+        if (!id) return;
+        if (id === activeCommentId) {
+          el.setAttribute('data-comment-active', 'true');
+        } else {
+          el.removeAttribute('data-comment-active');
+        }
+        if (resolvedSet.has(id)) {
+          el.setAttribute('data-comment-resolved', 'true');
+        } else {
+          el.removeAttribute('data-comment-resolved');
+          if (!nextTops.has(id)) {
+            const rect = el.getBoundingClientRect();
+            if (rect.height > 0) {
+              nextTops.set(id, Math.max(0, Math.round(rect.top - wrapRect.top - 4)));
+            }
           }
         }
-      }
-    });
+      });
 
-    setCommentAnchorTops((prev) => {
-      if (prev.size === nextTops.size) {
-        let same = true;
-        for (const [k, v] of nextTops) {
-          if (Math.abs((prev.get(k) ?? -999) - v) > 1) {
-            same = false;
-            break;
+      // Fallback measurement via ProseMirror coordsAtPos for open comments inside code blocks
+      // or nodes whose inline decoration hasn't painted yet
+      if (editor && !editor.isDestroyed && openThreads.length > 0) {
+        const fallbackById = new Map(fallbackCommentHighlights.map((h) => [h.id, h]));
+        const docSize = editor.state.doc.content.size;
+        for (const thread of openThreads) {
+          if (nextTops.has(thread.id)) continue;
+          const range =
+            fallbackById.get(thread.id) ?? resolveCommentFallbackRange(editor.state.doc, thread);
+          if (range && docSize >= 2) {
+            try {
+              const safeFrom = Math.max(1, Math.min(range.from, docSize));
+              const coords = editor.view.coordsAtPos(safeFrom);
+              nextTops.set(thread.id, Math.max(0, Math.round(coords.top - wrapRect.top - 4)));
+              continue;
+            } catch {
+              // fall through to 0 below
+            }
           }
+          nextTops.set(thread.id, 0);
         }
-        if (same) return prev;
       }
-      return nextTops;
-    });
-  }, [activeCommentId, collapsedHeadingSlugs, comments, editor, outlineVisible, showMarginComments, wordCount]);
+
+      setCommentAnchorTops((prev) => {
+        if (prev.size === nextTops.size) {
+          let same = true;
+          for (const [k, v] of nextTops) {
+            if (Math.abs((prev.get(k) ?? -999) - v) > 1) {
+              same = false;
+              break;
+            }
+          }
+          if (same) return prev;
+        }
+        return nextTops;
+      });
+    };
+
+    measureAnchorTops();
+
+    let rafId: number | null = null;
+    const schedule = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        measureAnchorTops();
+      });
+    };
+
+    let ro: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(schedule);
+      ro.observe(article);
+    }
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
+    };
+  }, [
+    activeCommentId,
+    collapsedHeadingSlugs,
+    comments,
+    docRevision,
+    editor,
+    fallbackCommentHighlights,
+    lineWrap,
+    outlineVisible,
+    showMarginComments,
+    wordCount,
+  ]);
 
   const handleToggleComments = useCallback(() => {
     if (isCompactComments) {
@@ -1232,39 +1391,66 @@ export function MarkdownEditor({
     }
   }, [comments.length, isCompactComments, pendingCommentTarget, showCommentsDrawer, showMarginComments]);
 
-  const handleSelectCommentThread = useCallback((commentId: string) => {
-    setActiveCommentId(commentId);
-    const article = articleWrapRef.current;
-    const container = scrollContainerRef.current;
-    if (!article) return;
-    const target = article.querySelector(
-      `mark.md-inline-comment[data-comment-id="${CSS.escape(commentId)}"]`,
-    ) as HTMLElement | null;
-    if (!target) return;
-    if (container) {
-      const targetRect = target.getBoundingClientRect();
-      const containerRect = container.getBoundingClientRect();
-      const margin = 16;
-      // Only scroll if the anchored text is actually outside the current viewport
-      if (
-        targetRect.top >= containerRect.top + margin &&
-        targetRect.bottom <= containerRect.bottom - margin
-      ) {
-        return;
+  const handleSelectCommentThread = useCallback(
+    (commentId: string) => {
+      setActiveCommentId(commentId);
+      const article = articleWrapRef.current;
+      const container = scrollContainerRef.current;
+      if (!article) return;
+      const target = article.querySelector(
+        `.md-inline-comment[data-comment-id="${CSS.escape(commentId)}"]`,
+      ) as HTMLElement | null;
+
+      let targetTop: number | null = null;
+      let targetBottom: number | null = null;
+      if (target) {
+        const rect = target.getBoundingClientRect();
+        if (rect.height > 0) {
+          targetTop = rect.top;
+          targetBottom = rect.bottom;
+        }
       }
-      const desiredTop = Math.max(
-        0,
-        Math.round(
-          container.scrollTop +
-            (targetRect.top - containerRect.top) -
-            containerRect.height * 0.35,
-        ),
-      );
-      container.scrollTo({ top: desiredTop, behavior: 'smooth' });
-    } else {
-      target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-    }
-  }, []);
+      if (targetTop === null && editor && !editor.isDestroyed) {
+        const thread = comments.find((c) => c.id === commentId);
+        const range = thread ? resolveCommentFallbackRange(editor.state.doc, thread) : null;
+        if (range) {
+          try {
+            const safeFrom = Math.max(1, Math.min(range.from, editor.state.doc.content.size));
+            const coords = editor.view.coordsAtPos(safeFrom);
+            targetTop = coords.top;
+            targetBottom = coords.bottom;
+          } catch {
+            // ignore transient coordinate failure
+          }
+        }
+      }
+
+      if (targetTop === null || targetBottom === null) return;
+      if (container) {
+        const containerRect = container.getBoundingClientRect();
+        const margin = 16;
+        // Only scroll if the anchored text is actually outside the current viewport
+        if (
+          targetTop >= containerRect.top + margin &&
+          targetBottom <= containerRect.bottom - margin
+        ) {
+          return;
+        }
+        const desiredTop = Math.max(
+          0,
+          Math.round(
+            container.scrollTop +
+              (targetTop - containerRect.top) -
+              containerRect.height * 0.35,
+          ),
+        );
+        container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+      } else if (target) {
+        target.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+    },
+    [comments, editor],
+  );
 
   const handleStartPendingComment = useCallback(
     (target: PendingCommentTarget) => {
@@ -1321,19 +1507,52 @@ export function MarkdownEditor({
       const thread = createCommentThread({
         id: commentId,
         quote: liveQuote,
+        anchorFrom: range.from,
+        anchorTo: range.to,
         author: userName,
         color: userColor,
         text,
       });
       if (!thread) return;
-      editor.chain().focus().setTextSelection(range).setMark('comment', { commentId }).run();
+
+      // Measure anchor top synchronously BEFORE inserting the thread so the card mounts
+      // immediately beside its line instead of flashing at top: 0 and sliding down.
+      let initialTop = pendingCommentTarget.top ?? 0;
+      if (articleWrapRef.current) {
+        try {
+          const safeFrom = Math.max(1, Math.min(range.from, editor.state.doc.content.size));
+          const coords = editor.view.coordsAtPos(safeFrom);
+          const wrapRect = articleWrapRef.current.getBoundingClientRect();
+          initialTop = Math.max(0, Math.round(coords.top - wrapRect.top - 4));
+        } catch {
+          // keep pendingCommentTarget.top
+        }
+      }
+
+      // Apply the comment mark via transaction without editor.chain().focus() so posting
+      // never scrolls the viewport (codeBlock nodes safely ignore marks and use fallback highlights).
+      const commentMarkType = editor.state.schema.marks.comment;
+      if (commentMarkType) {
+        const tr = editor.state.tr.addMark(
+          range.from,
+          range.to,
+          commentMarkType.create({ commentId }),
+        );
+        editor.view.dispatch(tr);
+      }
+
+      setCommentAnchorTops((prev) => {
+        const next = new Map(prev);
+        next.set(commentId, initialTop);
+        return next;
+      });
       session.upsertComment(thread);
       setActiveCommentId(commentId);
-      setCommentsPref('open');
+      setCommentsPref(isCompactComments ? 'open' : 'auto');
       setPendingCommentTarget(null);
       setSelectionCommentTrigger(null);
     },
-    [editor, pendingCommentTarget, readOnly, session, userColor, userName],
+    [editor, isCompactComments, pendingCommentTarget, readOnly, session, userColor, userName],
   );
 
   const handleReplyComment = useCallback(
@@ -1380,7 +1599,7 @@ export function MarkdownEditor({
   const handleDocumentClick = useCallback(
     (e: React.MouseEvent<HTMLDivElement>) => {
       const target = (e.target as HTMLElement | null)?.closest?.(
-        'mark.md-inline-comment[data-comment-id]',
+        '.md-inline-comment[data-comment-id]',
       ) as HTMLElement | null;
       if (!target) return;
       if (target.getAttribute('data-comment-resolved') === 'true') return;
@@ -1447,7 +1666,7 @@ export function MarkdownEditor({
     peerCount,
   );
 
-  // Sync collapsible heading sections + attributed block markers into ProseMirror Decorations
+  // Sync collapsible heading sections + attributed block markers + fallback comment highlights into ProseMirror Decorations
   useEffect(() => {
     if (!editor || editor.isDestroyed) return;
     try {
@@ -1456,6 +1675,7 @@ export function MarkdownEditor({
         blockAttributions,
         showAttribution: showBlockAttribution,
         highlightSlug: highlightHeadingSlug,
+        fallbackCommentHighlights,
       });
       tr.setMeta('addToHistory', false);
       editor.view.dispatch(tr);
@@ -1466,6 +1686,7 @@ export function MarkdownEditor({
     blockAttributions,
     collapsedHeadingSlugs,
     editor,
+    fallbackCommentHighlights,
     highlightHeadingSlug,
     showBlockAttribution,
   ]);
@@ -1996,13 +2217,20 @@ export function MarkdownEditor({
           setGutterBlockPos(pos);
           const safePos = Math.max(0, Math.min(pos, editor.state.doc.content.size));
           const $pos = editor.state.doc.resolve(safePos);
+          let blockStart = 0;
+          let blockEnd = 0;
           if ($pos.depth >= 1) {
-            const blockStart = $pos.start(1);
-            const blockEnd = $pos.end(1);
-            const blockQuote =
-              blockEnd > blockStart
-                ? editor.state.doc.textBetween(blockStart, blockEnd, ' ').trim()
-                : '';
+            blockStart = $pos.start(1);
+            blockEnd = $pos.end(1);
+          } else {
+            const nodeAt = editor.state.doc.nodeAt(safePos);
+            if (nodeAt && nodeAt.nodeSize > 2) {
+              blockStart = safePos + 1;
+              blockEnd = safePos + nodeAt.nodeSize - 1;
+            }
+          }
+          if (blockEnd > blockStart) {
+            const blockQuote = editor.state.doc.textBetween(blockStart, blockEnd, ' ').trim();
             if (blockQuote.length > 0) {
               setHoverCommentTrigger({
                 from: blockStart,

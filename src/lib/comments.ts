@@ -24,6 +24,9 @@ export interface CommentThread {
   id: string;
   /** Quoted anchor text from the document */
   quote: string;
+  /** Optional ProseMirror anchor offsets (used for code blocks / nodes that disallow inline marks) */
+  anchorFrom?: number;
+  anchorTo?: number;
   author: string;
   color: string;
   text: string;
@@ -79,9 +82,20 @@ export function sanitizeCommentThread(raw: unknown): CommentThread | null {
     if (clean) replies.push(clean);
   }
   const resolved = Boolean(t.resolved);
+  const rawFrom =
+    typeof t.anchorFrom === 'number' && Number.isFinite(t.anchorFrom)
+      ? Math.floor(t.anchorFrom)
+      : undefined;
+  const rawTo =
+    typeof t.anchorTo === 'number' && Number.isFinite(t.anchorTo)
+      ? Math.floor(t.anchorTo)
+      : undefined;
+  const hasValidAnchor =
+    rawFrom !== undefined && rawTo !== undefined && rawFrom >= 1 && rawTo > rawFrom;
   return {
     id,
     quote: sanitizeCommentQuote(t.quote),
+    ...(hasValidAnchor ? { anchorFrom: rawFrom, anchorTo: rawTo } : {}),
     author: sanitizeDisplayName(t.author),
     color: sanitizeHexColor(t.color),
     text,
@@ -99,6 +113,8 @@ export function sanitizeCommentThread(raw: unknown): CommentThread | null {
 export function createCommentThread(params: {
   id: string;
   quote: string;
+  anchorFrom?: number;
+  anchorTo?: number;
   author: string;
   color: string;
   text: string;
@@ -107,6 +123,8 @@ export function createCommentThread(params: {
   return sanitizeCommentThread({
     id: params.id,
     quote: params.quote,
+    anchorFrom: params.anchorFrom,
+    anchorTo: params.anchorTo,
     author: params.author,
     color: params.color,
     text: params.text,
@@ -192,6 +210,57 @@ export function clampCommentRange(
   const end = Math.max(0, Math.min(Math.floor(Math.max(from, to)), docSize));
   if (end <= start) return null;
   return { from: start, to: end };
+}
+
+/**
+ * Matches a whitespace-normalized comment quote against raw textblock content
+ * (e.g. a multiline code block containing newlines and indentation) and returns
+ * every matching raw character span `{ start, end }` inside `blockText`.
+ */
+export function findNormalizedQuoteSpans(
+  blockText: string,
+  normalizedQuote: string,
+): Array<{ start: number; end: number }> {
+  const needle = sanitizeCommentQuote(normalizedQuote);
+  if (!needle || !blockText) return [];
+
+  let norm = '';
+  const rawIndices: number[] = [];
+  let inWhitespace = false;
+
+  for (let i = 0; i < blockText.length; i += 1) {
+    const ch = blockText[i];
+    if (/\s/.test(ch)) {
+      if (norm.length > 0 && !inWhitespace) {
+        norm += ' ';
+        rawIndices.push(i);
+        inWhitespace = true;
+      }
+    } else {
+      norm += ch;
+      rawIndices.push(i);
+      inWhitespace = false;
+    }
+  }
+  if (norm.endsWith(' ')) {
+    norm = norm.slice(0, -1);
+    rawIndices.pop();
+  }
+  if (norm.length < needle.length) return [];
+
+  const spans: Array<{ start: number; end: number }> = [];
+  let searchFrom = 0;
+  while (searchFrom <= norm.length - needle.length) {
+    const idx = norm.indexOf(needle, searchFrom);
+    if (idx === -1) break;
+    const rawStart = rawIndices[idx];
+    const rawEnd = rawIndices[idx + needle.length - 1] + 1;
+    if (rawEnd > rawStart) {
+      spans.push({ start: rawStart, end: rawEnd });
+    }
+    searchFrom = idx + 1;
+  }
+  return spans;
 }
 
 export interface MarginCommentLayoutInput {
