@@ -107,6 +107,7 @@ export function ensureHighlightLanguage(language?: string | null): Promise<boole
 
 // Register popular short fence aliases (e.g. ```kt, ```ts, ```py, ```rs, ```sh, ```yml)
 markdownLowlight.registerAlias({
+  dart: ['flutter'],
   kotlin: ['kt', 'kts'],
   javascript: ['js', 'jsx', 'mjs', 'cjs'],
   typescript: ['ts', 'tsx', 'mts', 'cts'],
@@ -135,6 +136,7 @@ export const CODE_BLOCK_LANGUAGES: CodeBlockLangOption[] = [
   { value: 'javascript', label: 'JavaScript' },
   { value: 'python', label: 'Python' },
   { value: 'dart', label: 'Dart' },
+  { value: 'flutter', label: 'Flutter' },
   { value: 'java', label: 'Java' },
   { value: 'go', label: 'Go' },
   { value: 'rust', label: 'Rust' },
@@ -330,6 +332,7 @@ export type RunnableCodeLanguage =
   | 'cpp'
   | 'kotlin'
   | 'dart'
+  | 'flutter'
   | 'swift';
 
 const RUNNABLE_CODE_LANGUAGE_SET: ReadonlySet<string> = new Set<RunnableCodeLanguage>([
@@ -341,13 +344,14 @@ const RUNNABLE_CODE_LANGUAGE_SET: ReadonlySet<string> = new Set<RunnableCodeLang
   'cpp',
   'kotlin',
   'dart',
+  'flutter',
   'swift',
 ]);
 
 /**
  * Resolves a Markdown fenced code block language tag (e.g. `js`, `ts`, `py`, `go`, `rust`, `cpp`,
- * `kt`, `dart`, `swift`) to a runnable language supported by RuntimeRunner, or `null` if the block
- * is not directly runnable.
+ * `kt`, `dart`, `flutter`, `swift`) to a runnable language supported by RuntimeRunner / FlutterPreview,
+ * or `null` if the block is not directly runnable.
  * Excludes React JSX/TSX snippets and C++ header-only tags (`hpp`, `hh`).
  */
 export function resolveRunnableCodeBlockLanguage(
@@ -357,6 +361,9 @@ export function resolveRunnableCodeBlockLanguage(
   const cleaned = language.trim().toLowerCase();
   if (!cleaned || cleaned === 'jsx' || cleaned === 'tsx' || cleaned === 'hpp' || cleaned === 'hh') {
     return null;
+  }
+  if (cleaned === 'flutter') {
+    return 'flutter';
   }
   const canonical = resolveHighlightLanguage(cleaned);
   if (canonical && RUNNABLE_CODE_LANGUAGE_SET.has(canonical)) {

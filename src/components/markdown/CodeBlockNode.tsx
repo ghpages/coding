@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import {
   NodeViewContent,
@@ -45,7 +45,18 @@ import {
   runMarkdownCodeBlock,
   type CodeBlockRunHandle,
 } from '@/runtime/codeBlockRunner';
-import type { ConsoleLevel } from '@/types';
+import type { ConsoleLevel, ThemeMode } from '@/types';
+
+const LazyFlutterPreviewPane = lazy(() =>
+  import('@/components/FlutterPreviewPane').then((m) => ({
+    default: m.FlutterPreviewPane,
+  })),
+);
+
+function getDocumentTheme(): ThemeMode {
+  if (typeof document === 'undefined') return 'dark';
+  return document.documentElement.dataset.theme === 'light' ? 'light' : 'dark';
+}
 
 type MermaidViewMode = 'preview' | 'split' | 'code';
 type BlockRunStatus = 'idle' | 'running' | 'ok' | 'error' | 'aborted';
@@ -69,9 +80,11 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const [copiedOutput, setCopiedOutput] = useState(false);
   const rawLang = typeof node.attrs.language === 'string' ? node.attrs.language : '';
   const isMermaid = isMermaidLanguageTag(rawLang);
+  const isFlutter = rawLang.trim().toLowerCase() === 'flutter';
   const canonical = isMermaid
     ? 'mermaid'
     : (resolveHighlightLanguage(rawLang) ?? (rawLang.trim().toLowerCase() || 'plaintext'));
+  const selectValue = isFlutter ? 'flutter' : canonical;
   const runnableLang: RunnableCodeLanguage | null = isMermaid
     ? null
     : resolveRunnableCodeBlockLanguage(rawLang || canonical);
@@ -87,9 +100,25 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const [outputEntries, setOutputEntries] = useState<BlockOutputEntry[]>([]);
   const [pendingExternalConfirm, setPendingExternalConfirm] =
     useState<RunnableCodeLanguage | null>(null);
+  const [flutterPreviewOpen, setFlutterPreviewOpen] = useState(false);
+  const [flutterRunVersion, setFlutterRunVersion] = useState(0);
+  const [docTheme, setDocTheme] = useState<ThemeMode>(getDocumentTheme);
   const runHandleRef = useRef<CodeBlockRunHandle | null>(null);
   const entrySeqRef = useRef(0);
   const mountedRef = useRef(true);
+
+  useEffect(() => {
+    if (!flutterPreviewOpen || typeof document === 'undefined') return;
+    setDocTheme(getDocumentTheme());
+    const observer = new MutationObserver(() => {
+      setDocTheme(getDocumentTheme());
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['data-theme'],
+    });
+    return () => observer.disconnect();
+  }, [flutterPreviewOpen]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -103,6 +132,9 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   // Cancel active run & clear confirmation if language changes
   useEffect(() => {
     setPendingExternalConfirm(null);
+    if (runnableLang !== 'flutter') {
+      setFlutterPreviewOpen(false);
+    }
     if (runHandleRef.current) {
       runHandleRef.current.stop();
       runHandleRef.current = null;
@@ -141,7 +173,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     };
   }, [canonical, editor]);
 
-  const hasOption = CODE_BLOCK_LANGUAGES.some((opt) => opt.value === canonical);
+  const hasOption = CODE_BLOCK_LANGUAGES.some((opt) => opt.value === selectValue);
 
   const handleCopy = async () => {
     const ok = await copyText(node.textContent);
@@ -155,6 +187,13 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     const code = node.textContent;
     if (!code.trim()) return;
     setPendingExternalConfirm(null);
+
+    if (lang === 'flutter') {
+      setFlutterPreviewOpen(true);
+      setFlutterRunVersion((v) => v + 1);
+      return;
+    }
+
     setOutputEntries([]);
     setRunDurationMs(null);
     setRunStatus('running');
@@ -249,19 +288,19 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
         <div className="flex items-center gap-2 min-w-0">
           {readOnly ? (
             <span className="font-mono text-[11px] font-medium text-[var(--fg-muted)]">
-              {isMermaid ? 'Mermaid' : rawLang || 'plaintext'}
+              {isMermaid ? 'Mermaid' : isFlutter ? 'Flutter' : rawLang || 'plaintext'}
             </span>
           ) : (
             <select
               aria-label="Code block language"
-              value={canonical}
+              value={selectValue}
               onChange={(e) => {
                 const next = e.target.value;
                 updateAttributes({ language: next === 'plaintext' ? null : next });
               }}
               className="h-[22px] max-w-[140px] rounded-[4px] border border-transparent bg-transparent px-1 font-mono text-[11px] font-medium text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--control-bg)] hover:text-[var(--fg-default)] focus:border-[var(--accent-fg)] focus:outline-none cursor-pointer"
             >
-              {!hasOption && rawLang && <option value={canonical}>{rawLang}</option>}
+              {!hasOption && rawLang && <option value={selectValue}>{rawLang}</option>}
               {CODE_BLOCK_LANGUAGES.map((opt) => (
                 <option key={opt.value} value={opt.value}>
                   {opt.label}
@@ -436,6 +475,31 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
         />
       </pre>
+
+      {flutterPreviewOpen && runnableLang === 'flutter' && (
+        <div
+          contentEditable={false}
+          onMouseDown={(e) => e.stopPropagation()}
+          data-testid="code-block-flutter-preview"
+          className="flex h-[480px] flex-col border-t border-[var(--border-default)] bg-[var(--bg-canvas-default)]"
+        >
+          <Suspense
+            fallback={
+              <div className="flex flex-1 items-center justify-center gap-2 text-[12px] text-[var(--fg-muted)]">
+                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" aria-hidden="true" />
+                <span>Loading Flutter preview…</span>
+              </div>
+            }
+          >
+            <LazyFlutterPreviewPane
+              code={node.textContent}
+              theme={docTheme}
+              runVersion={flutterRunVersion}
+              onClose={() => setFlutterPreviewOpen(false)}
+            />
+          </Suspense>
+        </div>
+      )}
 
       {showOutputDrawer && (
         <div

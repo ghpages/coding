@@ -31,6 +31,7 @@ interface FlutterPreviewPaneProps {
   runVersion: number;
   onLog?: (level: ConsoleLevel, text: string) => void;
   onRunStatus?: (state: 'loading' | 'running' | 'ready' | 'error', detail?: string) => void;
+  onClose?: () => void;
 }
 
 export function FlutterPreviewPane({
@@ -39,6 +40,7 @@ export function FlutterPreviewPane({
   runVersion,
   onLog,
   onRunStatus,
+  onClose,
 }: FlutterPreviewPaneProps) {
   const [compileUrl, setCompileUrl] = useState<string>(() => getSavedFlutterCompileUrl());
   const [configOpen, setConfigOpen] = useState(false);
@@ -278,6 +280,25 @@ export function FlutterPreviewPane({
             </TooltipTrigger>
             <TooltipContent>Open DartPad in new tab</TooltipContent>
           </Tooltip>
+
+          {onClose && (
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="icon"
+                  data-testid="flutter-preview-close"
+                  onClick={onClose}
+                  aria-label="Close Flutter preview"
+                  className="h-[24px] w-[24px]"
+                >
+                  <X className="h-3.5 w-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>Close preview</TooltipContent>
+            </Tooltip>
+          )}
         </div>
       </div>
 

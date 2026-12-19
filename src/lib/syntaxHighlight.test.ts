@@ -110,6 +110,9 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
     expect(resolveRunnableCodeBlockLanguage('kt')).toBe('kotlin');
     expect(resolveRunnableCodeBlockLanguage('kotlin')).toBe('kotlin');
     expect(resolveRunnableCodeBlockLanguage('dart')).toBe('dart');
+    expect(resolveRunnableCodeBlockLanguage('flutter')).toBe('flutter');
+    expect(resolveRunnableCodeBlockLanguage('Flutter')).toBe('flutter');
+    expect(resolveHighlightLanguage('flutter')).toBe('dart');
     expect(resolveRunnableCodeBlockLanguage('swift')).toBe('swift');
 
     expect(resolveRunnableCodeBlockLanguage('jsx')).toBeNull();
