@@ -11,6 +11,7 @@ import {
   parseGistUrl,
   pollGitHubDeviceToken,
   requestGitHubDeviceCode,
+  selectGistFile,
   updateGitHubGist,
 } from './githubGist';
 
@@ -36,6 +37,15 @@ describe('githubGist', () => {
     expect(parseGistUrl('https://gist.github.com/6cad326836d38bd3a7ae#file-main-ts')).toEqual({
       gistId: '6cad326836d38bd3a7ae',
       canonicalUrl: 'https://gist.github.com/6cad326836d38bd3a7ae',
+      fileHint: 'main-ts',
+    });
+
+    expect(
+      parseGistUrl('https://gist.githubusercontent.com/octocat/6cad326836d38bd3a7ae/raw/hello.ts'),
+    ).toEqual({
+      gistId: '6cad326836d38bd3a7ae',
+      owner: 'octocat',
+      canonicalUrl: 'https://gist.github.com/octocat/6cad326836d38bd3a7ae',
     });
 
     expect(parseGistUrl('https://github.com/octocat/hello-world')).toBeNull();
@@ -75,11 +85,29 @@ describe('githubGist', () => {
     expect(second).toBe(first);
   });
 
-  it('infers room language from Gist filename / API language and parses bare IDs', () => {
+  it('infers room language from Gist filename / API language and parses bare IDs, owner/id & file selection', () => {
     expect(parseGistInput('6cad326836d38bd3a7ae')).toEqual({
       gistId: '6cad326836d38bd3a7ae',
       canonicalUrl: 'https://gist.github.com/6cad326836d38bd3a7ae',
     });
+    expect(parseGistInput('octocat/6cad326836d38bd3a7ae')).toEqual({
+      gistId: '6cad326836d38bd3a7ae',
+      owner: 'octocat',
+      canonicalUrl: 'https://gist.github.com/octocat/6cad326836d38bd3a7ae',
+    });
+    expect(parseGistInput('gist.github.com/octocat/6cad326836d38bd3a7ae#file-notes-md')).toEqual({
+      gistId: '6cad326836d38bd3a7ae',
+      owner: 'octocat',
+      canonicalUrl: 'https://gist.github.com/octocat/6cad326836d38bd3a7ae',
+      fileHint: 'notes-md',
+    });
+    const sampleFiles = [
+      { filename: 'README.md', language: 'Markdown', content: '# Hi', size: 4 },
+      { filename: 'app.swift', language: 'Swift', content: 'print(1)', size: 8 },
+    ];
+    expect(selectGistFile(sampleFiles, 'app.swift')?.filename).toBe('app.swift');
+    expect(selectGistFile(sampleFiles, 'app-swift')?.filename).toBe('app.swift');
+    expect(selectGistFile(sampleFiles)?.filename).toBe('README.md');
     expect(inferLanguageFromGistFile('Main.kt', 'Kotlin')).toBe('kotlin');
     expect(inferLanguageFromGistFile('app.dart', 'Dart')).toBe('dart');
     expect(inferLanguageFromGistFile('main.swift', 'Swift')).toBe('swift');

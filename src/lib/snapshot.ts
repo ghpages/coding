@@ -145,7 +145,14 @@ export function parseSyncModeFromSearch(search: string): SyncTransportMode {
 
 export function parseGistUrlFromSearch(search: string): string | null {
   const params = new URLSearchParams(search);
-  const raw = params.get('gist-url') ?? params.get('gist');
+  const raw = params.get('gist') ?? params.get('gist-url');
+  const trimmed = raw?.trim();
+  return trimmed ? trimmed : null;
+}
+
+export function parseGistFileFromSearch(search: string): string | null {
+  const params = new URLSearchParams(search);
+  const raw = params.get('file');
   const trimmed = raw?.trim();
   return trimmed ? trimmed : null;
 }
@@ -188,11 +195,11 @@ export function buildRoomUrl(
   }
 
   if (options?.gistUrl !== undefined) {
-    url.searchParams.delete('gist');
+    url.searchParams.delete('gist-url');
     if (options.gistUrl) {
-      url.searchParams.set('gist-url', options.gistUrl);
+      url.searchParams.set('gist', options.gistUrl);
     } else {
-      url.searchParams.delete('gist-url');
+      url.searchParams.delete('gist');
     }
   }
 

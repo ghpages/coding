@@ -48,6 +48,7 @@ import {
   X,
 } from 'lucide-react';
 import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
+import { CursorNavigationPill } from '@/components/CursorNavigationPill';
 import {
   MarkdownCommentsSidebar,
   MarkdownMarginComments,
@@ -121,7 +122,14 @@ import {
 } from '@/lib/markdownOutline';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import { executeExCommandLine } from '@/lib/vimCommands';
-import type { CursorPosition, DrawingStroke, EditorSettings, Language, VimMode } from '@/types';
+import type {
+  CursorPosition,
+  DrawingStroke,
+  EditorSettings,
+  Language,
+  PeerUser,
+  VimMode,
+} from '@/types';
 
 interface MarkdownEditorProps {
   session: CollabSession;
@@ -137,6 +145,11 @@ interface MarkdownEditorProps {
   authorBarsPref?: AuthorBarsPref;
   syncFromSource?: MarkdownViewSyncState | null;
   displayFilename?: string | null;
+  followingPeerId?: number | null;
+  followedPeer?: PeerUser | null;
+  jumpToSelfSeq?: number;
+  onStopFollowing?: () => void;
+  onJumpToMyCursor?: () => void;
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
   onToggleAuthorBars?: (currentlyVisible: boolean) => void;
@@ -298,6 +311,11 @@ export function MarkdownEditor({
   authorBarsPref = 'auto',
   syncFromSource = null,
   displayFilename,
+  followingPeerId = null,
+  followedPeer = null,
+  jumpToSelfSeq = 0,
+  onStopFollowing,
+  onJumpToMyCursor,
   onCopyCode,
   onToggleWrap,
   onToggleAuthorBars,
@@ -316,6 +334,8 @@ export function MarkdownEditor({
   const { locale, t } = useI18n();
   const { copied, trigger: handleCopy } = useCopyFeedback(onCopyCode);
   const [wordCount, setWordCount] = useState(0);
+  const [ownCursorOutOfView, setOwnCursorOutOfView] = useState(false);
+  const lastJumpToSelfSeqRef = useRef(jumpToSelfSeq);
   const [docRevision, setDocRevision] = useState(0);
   const [outlineItems, setOutlineItems] = useState<MarkdownOutlineItem[]>([]);
   const [outlinePref, setOutlinePref] = useState<OutlineSidebarPref>('auto');
@@ -1998,6 +2018,7 @@ export function MarkdownEditor({
 
   const handleJumpToOutlineItem = useCallback(
     (item: MarkdownOutlineItem) => {
+      onStopFollowing?.();
       try {
         const nextUrl = buildSectionLinkUrl(window.location.href, item.slug);
         window.history.replaceState(null, '', nextUrl);
@@ -2006,15 +2027,313 @@ export function MarkdownEditor({
       }
       jumpToHeadingBySlug(item.slug, true);
     },
-    [jumpToHeadingBySlug],
+    [jumpToHeadingBySlug, onStopFollowing],
   );
 
-  const handleScrubToRatio = useCallback((ratio: number) => {
+  const handleScrubToRatio = useCallback(
+    (ratio: number, smooth = false) => {
+      onStopFollowing?.();
+      const el = scrollContainerRef.current;
+      if (!el) return;
+      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
+      const targetTop = Math.max(0, Math.min(maxScroll, ratio * maxScroll));
+      if (smooth) {
+        el.scrollTo({ top: targetTop, behavior: 'smooth' });
+      } else {
+        el.scrollTop = targetTop;
+      }
+    },
+    [onStopFollowing],
+  );
+
+  // Track whether the user's own cursor has scrolled out of the visible viewport
+  useEffect(() => {
     const el = scrollContainerRef.current;
-    if (!el) return;
-    const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-    el.scrollTop = Math.max(0, Math.min(maxScroll, ratio * maxScroll));
-  }, []);
+    if (!el || !editor || editor.isDestroyed || hidden) {
+      setOwnCursorOutOfView(false);
+      return;
+    }
+
+    let rafId: number | null = null;
+    const checkOwnCursorVisibility = () => {
+      rafId = null;
+      if (!editor || editor.isDestroyed) return;
+      if (el.scrollHeight <= el.clientHeight + 24) {
+        setOwnCursorOutOfView((prev) => (prev ? false : prev));
+        return;
+      }
+      try {
+        const safePos = Math.max(1, Math.min(editor.state.selection.head, editor.state.doc.content.size));
+        const coords = editor.view.coordsAtPos(safePos);
+        const rect = el.getBoundingClientRect();
+        const isOut = coords.bottom < rect.top + 8 || coords.top > rect.bottom - 8;
+        setOwnCursorOutOfView((prev) => (prev === isOut ? prev : isOut));
+      } catch {
+        // ignore transient view coordinates
+      }
+    };
+
+    const scheduleCheck = () => {
+      if (rafId !== null) return;
+      rafId = window.requestAnimationFrame(checkOwnCursorVisibility);
+    };
+
+    scheduleCheck();
+    el.addEventListener('scroll', scheduleCheck, { passive: true });
+    editor.on('selectionUpdate', scheduleCheck);
+    editor.on('update', scheduleCheck);
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      el.removeEventListener('scroll', scheduleCheck);
+      editor.off('selectionUpdate', scheduleCheck);
+      editor.off('update', scheduleCheck);
+    };
+  }, [editor, hidden, docRevision]);
+
+  // Quick jump back to user's own cursor position
+  useEffect(() => {
+    if (jumpToSelfSeq === lastJumpToSelfSeqRef.current) return;
+    lastJumpToSelfSeqRef.current = jumpToSelfSeq;
+    if (hidden || !editor || editor.isDestroyed) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const head = Math.max(1, Math.min(editor.state.selection.head, editor.state.doc.content.size));
+    let expandedCount = 0;
+    if (collapsedHeadingSlugs.size > 0) {
+      try {
+        const $head = editor.state.doc.resolve(head);
+        if ($head.depth >= 1) {
+          const sections = computeCurrentSections();
+          const toExpand = findAncestorSectionsToExpand(
+            sections,
+            $head.index(0),
+            collapsedHeadingSlugs,
+          );
+          expandedCount = toExpand.length;
+          if (toExpand.length > 0) {
+            setCollapsedHeadingSlugs((prev) => {
+              const next = new Set(prev);
+              for (const key of toExpand) next.delete(key);
+              return next;
+            });
+          }
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    const scrollToOwnCursor = () => {
+      if (editor.isDestroyed) return;
+      try {
+        const safePos = Math.max(1, Math.min(editor.state.selection.head, editor.state.doc.content.size));
+        const coords = editor.view.coordsAtPos(safePos);
+        const rect = container.getBoundingClientRect();
+        const desiredTop = Math.max(
+          0,
+          Math.round(container.scrollTop + (coords.top - rect.top) - rect.height * 0.36),
+        );
+        container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+        if (!readOnly) {
+          try {
+            editor.view.dom.focus({ preventScroll: true });
+          } catch {
+            editor.view.focus();
+          }
+        }
+        setOwnCursorOutOfView(false);
+      } catch {
+        // ignore transient view coordinates
+      }
+    };
+
+    window.requestAnimationFrame(() => {
+      if (expandedCount > 0) {
+        window.requestAnimationFrame(scrollToOwnCursor);
+      } else {
+        scrollToOwnCursor();
+      }
+    });
+  }, [collapsedHeadingSlugs, computeCurrentSections, editor, hidden, jumpToSelfSeq, readOnly]);
+
+  // Follow a selected collaborator's live cursor across Doc & Source modes
+  useEffect(() => {
+    if (followingPeerId === null || hidden || !editor || editor.isDestroyed) return;
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const tryResolveYTextOffset = (rel: unknown): number | null => {
+      if (!rel || typeof rel !== 'object') return null;
+      try {
+        const abs = Y.createAbsolutePositionFromRelativePosition(
+          Y.createRelativePositionFromJSON(rel),
+          session.doc,
+        );
+        if (abs && abs.type === session.yText) {
+          return abs.index;
+        }
+      } catch {
+        // ignore
+      }
+      return null;
+    };
+
+    const resolvePeerDocPos = (): number | null => {
+      const state = session.awareness.getStates().get(followingPeerId) as
+        | {
+            mdSourceCursor?: { head?: unknown; anchor?: unknown } | null;
+            cursor?: { head?: unknown; anchor?: unknown } | null;
+          }
+        | undefined;
+      if (!state) return null;
+      const mdOffset =
+        tryResolveYTextOffset(state.mdSourceCursor?.head) ??
+        tryResolveYTextOffset(state.cursor?.head);
+      if (mdOffset !== null) {
+        return mapMarkdownOffsetToDocPos(session.getCode(), mdOffset, editor.state.doc);
+      }
+      return null;
+    };
+
+    const findPeerCaretElement = (): HTMLElement | null => {
+      const article = articleWrapRef.current;
+      if (!article) return null;
+      const peerName = followedPeer?.name;
+      if (!peerName) return null;
+      const carets = article.querySelectorAll('.ProseMirror .collaboration-carets__caret');
+      for (let i = 0; i < carets.length; i += 1) {
+        const el = carets[i] as HTMLElement;
+        const label = el.querySelector('.collaboration-carets__label');
+        if (label?.textContent?.trim() === peerName) {
+          return el;
+        }
+      }
+      return null;
+    };
+
+    const scrollToPeerViewportY = (targetTop: number, targetBottom: number, forceCenter: boolean) => {
+      const rect = container.getBoundingClientRect();
+      if (rect.height <= 0) return;
+      const outOfComfortZone =
+        forceCenter ||
+        targetTop < rect.top + rect.height * 0.16 ||
+        targetBottom > rect.bottom - rect.height * 0.2;
+      if (!outOfComfortZone) return;
+      const desiredTop = Math.max(
+        0,
+        Math.round(container.scrollTop + (targetTop - rect.top) - rect.height * 0.36),
+      );
+      if (Math.abs(container.scrollTop - desiredTop) > 4) {
+        container.scrollTo({ top: desiredTop, behavior: 'smooth' });
+      }
+    };
+
+    let rafId: number | null = null;
+    const followPeerNow = (forceCenter: boolean) => {
+      if (editor.isDestroyed) return;
+      const docPos = resolvePeerDocPos();
+      if (docPos !== null) {
+        const safePos = Math.max(1, Math.min(docPos, editor.state.doc.content.size));
+        if (collapsedHeadingSlugs.size > 0) {
+          try {
+            const $pos = editor.state.doc.resolve(safePos);
+            if ($pos.depth >= 1) {
+              const sections = computeCurrentSections();
+              const toExpand = findAncestorSectionsToExpand(
+                sections,
+                $pos.index(0),
+                collapsedHeadingSlugs,
+              );
+              if (toExpand.length > 0) {
+                setCollapsedHeadingSlugs((prev) => {
+                  const next = new Set(prev);
+                  for (const key of toExpand) next.delete(key);
+                  return next;
+                });
+                return;
+              }
+            }
+          } catch {
+            // ignore
+          }
+        }
+        try {
+          const coords = editor.view.coordsAtPos(safePos);
+          scrollToPeerViewportY(coords.top, coords.bottom, forceCenter);
+          return;
+        } catch {
+          // fall through to DOM caret lookup
+        }
+      }
+
+      const caretEl = findPeerCaretElement();
+      if (caretEl) {
+        const caretRect = caretEl.getBoundingClientRect();
+        if (caretRect.height > 0 || caretRect.top > 0) {
+          scrollToPeerViewportY(caretRect.top, caretRect.bottom, forceCenter);
+        }
+      }
+    };
+
+    const scheduleFollow = (forceCenter: boolean) => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        followPeerNow(forceCenter);
+      });
+    };
+
+    // Jump to the followed peer immediately on activation
+    scheduleFollow(true);
+
+    const handleAwarenessChange = (changes: {
+      added: number[];
+      updated: number[];
+      removed: number[];
+    }) => {
+      if (
+        changes.updated.includes(followingPeerId) ||
+        changes.added.includes(followingPeerId)
+      ) {
+        scheduleFollow(false);
+      }
+    };
+
+    const handleDocUpdate = () => {
+      scheduleFollow(false);
+    };
+
+    // Stop following automatically when the user manually scrolls or clicks inside the document
+    const stopOnUserInteraction = () => {
+      onStopFollowing?.();
+    };
+    const proseEl = articleWrapRef.current?.querySelector('.ProseMirror') as HTMLElement | null;
+
+    session.awareness.on('change', handleAwarenessChange);
+    editor.on('update', handleDocUpdate);
+    container.addEventListener('wheel', stopOnUserInteraction, { passive: true });
+    container.addEventListener('touchstart', stopOnUserInteraction, { passive: true });
+    proseEl?.addEventListener('pointerdown', stopOnUserInteraction);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      session.awareness.off('change', handleAwarenessChange);
+      editor.off('update', handleDocUpdate);
+      container.removeEventListener('wheel', stopOnUserInteraction);
+      container.removeEventListener('touchstart', stopOnUserInteraction);
+      proseEl?.removeEventListener('pointerdown', stopOnUserInteraction);
+    };
+  }, [
+    collapsedHeadingSlugs,
+    computeCurrentSections,
+    editor,
+    followedPeer?.name,
+    followingPeerId,
+    hidden,
+    onStopFollowing,
+    session,
+  ]);
 
   // Track available width inside Markdown editor so Outline & Comments stay compact overlays on narrow panes
   useEffect(() => {
@@ -3318,6 +3637,13 @@ export function MarkdownEditor({
             setDrawEnabled(false);
             setWhiteboardMode(false);
           }}
+        />
+        <CursorNavigationPill
+          followedPeer={followedPeer}
+          ownCursorOutOfView={ownCursorOutOfView}
+          userColor={userColor}
+          onJumpToMyCursor={onJumpToMyCursor}
+          onStopFollowing={onStopFollowing}
         />
         </div>
 

@@ -45,6 +45,7 @@ import {
   inferLanguageFromGistFile,
   loadGitHubAuth,
   parseGistInput,
+  selectGistFile,
   type GitHubGistData,
 } from '@/lib/githubGist';
 import {
@@ -70,6 +71,7 @@ import {
   buildRoomUrl,
   buildSnapshotUrl,
   parseAccessModeFromSearch,
+  parseGistFileFromSearch,
   parseGistUrlFromSearch,
   parseHostFingerprintFromHash,
   parseKeyFromHash,
@@ -113,11 +115,13 @@ interface InitialRoute {
   pendingManualOffer: string | null;
   rejectedOfferConflict?: boolean;
   initialGistUrl: string | null;
+  initialGistFile: string | null;
 }
 
 function resolveInitialRoute(): InitialRoute {
   const urlSyncMode = parseSyncModeFromSearch(window.location.search);
   const initialGistUrl = parseGistUrlFromSearch(window.location.search);
+  const initialGistFile = parseGistFileFromSearch(window.location.search);
 
   // 0. 1-on-1 Direct P2P Offer link (#p2p=...)
   const rawManualOffer = parseManualP2pFromHash(window.location.hash);
@@ -144,6 +148,7 @@ function resolveInitialRoute(): InitialRoute {
           pendingManualOffer: keyMismatch ? null : rawManualOffer,
           rejectedOfferConflict: keyMismatch,
           initialGistUrl,
+          initialGistFile,
         };
       }
 
@@ -161,6 +166,7 @@ function resolveInitialRoute(): InitialRoute {
         gateState: roomKeyB64 ? 'granted' : 'missing-key',
         pendingManualOffer: rawManualOffer,
         initialGistUrl,
+        initialGistFile,
       };
     }
   }
@@ -183,6 +189,7 @@ function resolveInitialRoute(): InitialRoute {
       gateState: 'granted',
       pendingManualOffer: null,
       initialGistUrl: null,
+      initialGistFile: null,
     };
   }
 
@@ -220,6 +227,7 @@ function resolveInitialRoute(): InitialRoute {
         gateState: 'granted',
         pendingManualOffer: null,
         initialGistUrl,
+        initialGistFile,
       };
     }
 
@@ -240,6 +248,7 @@ function resolveInitialRoute(): InitialRoute {
         gateState: 'granted',
         pendingManualOffer: null,
         initialGistUrl,
+        initialGistFile,
       };
     }
 
@@ -256,6 +265,7 @@ function resolveInitialRoute(): InitialRoute {
         gateState: 'waiting',
         pendingManualOffer: null,
         initialGistUrl,
+        initialGistFile,
       };
     }
 
@@ -272,6 +282,7 @@ function resolveInitialRoute(): InitialRoute {
       gateState: 'missing-key',
       pendingManualOffer: null,
       initialGistUrl,
+      initialGistFile,
     };
   }
 
@@ -298,6 +309,7 @@ function resolveInitialRoute(): InitialRoute {
     gateState: 'granted',
     pendingManualOffer: null,
     initialGistUrl,
+    initialGistFile,
   };
 }
 
@@ -424,10 +436,12 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     isNewRoom: boolean;
     snapshot: SnapshotPayload | null;
     gistUrl: string | null;
+    gistFile: string | null;
   }>({
     isNewRoom: initialRouteRef.current.isNewRoom,
     snapshot: initialRouteRef.current.snapshot,
     gistUrl: initialRouteRef.current.initialGistUrl,
+    gistFile: initialRouteRef.current.initialGistFile,
   });
 
   const [session, setSession] = useState<CollabSession | null>(null);
@@ -595,13 +609,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
                 `${localUserRef.current.name}:${selfPeer.clientId}`,
               );
               if (distinctColor.toLowerCase() !== localColor.toLowerCase()) {
-                setLocalUser((prev) => {
-                  const updated = { ...prev, color: distinctColor };
-                  localUserRef.current = updated;
-                  saveLocalUserName(updated.name, updated.color);
-                  return updated;
-                });
-                nextSession.updateLocalUser(localUserRef.current.name, distinctColor);
+                // Update ref synchronously BEFORE updateLocalUser so re-entrant awareness
+                // emission never recurses infinitely.
+                const updatedUser = { ...localUserRef.current, color: distinctColor };
+                localUserRef.current = updatedUser;
+                saveLocalUserName(updatedUser.name, updatedUser.color);
+                setLocalUser(updatedUser);
+                nextSession.updateLocalUser(updatedUser.name, distinctColor);
               }
             }
           }
@@ -939,15 +953,22 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
     void initAccessController();
 
-    const { isNewRoom, snapshot, gistUrl: initialGistUrl } = pendingSeedRef.current;
+    const {
+      isNewRoom,
+      snapshot,
+      gistUrl: initialGistUrl,
+      gistFile: initialGistFile,
+    } = pendingSeedRef.current;
 
     void nextSession.indexeddbReady.then(async () => {
       if (!active) return;
-      pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null };
       let activeLang: Language = languageRef.current;
       const existingLinkedGist = nextSession.getLinkedGist();
       if (existingLinkedGist) {
         setLinkedGist(existingLinkedGist);
+        if (existingLinkedGist.filename) {
+          setUploadedFilename(existingLinkedGist.filename);
+        }
       }
       if (roleRef.current === 'host') {
         nextSession.setTimedMode(Boolean(savedHostRecord?.timedMode), TIMED_MODE_TTL_MS);
@@ -992,10 +1013,24 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         nextSession.replaceContent(snapshot.code, snapshot.lang);
         activeLang = snapshot.lang;
         setLanguage(snapshot.lang);
+        pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
         showStatus(`Loaded ${snapshot.lang} snapshot into room ${roomId}`);
       } else if (initialGistUrl && gateStateRef.current === 'granted' && roleRef.current !== 'viewer') {
         const parsedGist = parseGistInput(initialGistUrl);
-        if (parsedGist) {
+        const alreadyLoadedSameGist =
+          !isNewRoom &&
+          Boolean(parsedGist) &&
+          Boolean(existingLinkedGist?.url) &&
+          parseGistInput(existingLinkedGist!.url)?.gistId === parsedGist!.gistId &&
+          nextSession.getCode().trim().length > 0;
+        if (alreadyLoadedSameGist) {
+          pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
+          const persistedLang = nextSession.getLanguage();
+          if (persistedLang) {
+            activeLang = persistedLang;
+            setLanguage(persistedLang);
+          }
+        } else if (parsedGist) {
           showStatus('Loading GitHub Gist…');
           try {
             const auth = loadGitHubAuth();
@@ -1003,26 +1038,34 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
               token: auth?.token,
             });
             if (!active) return;
-            const firstFile = gistData.files[0];
-            if (firstFile) {
+            const chosenFile = selectGistFile(
+              gistData.files,
+              initialGistFile ?? parsedGist.fileHint,
+            );
+            if (chosenFile) {
               const inferredLang = inferLanguageFromGistFile(
-                firstFile.filename,
-                firstFile.language,
+                chosenFile.filename,
+                chosenFile.language,
               );
-              nextSession.replaceContent(firstFile.content, inferredLang);
+              nextSession.replaceContent(chosenFile.content, inferredLang);
               const linked = {
                 url: gistData.htmlUrl,
-                filename: firstFile.filename,
+                filename: chosenFile.filename,
                 owner: gistData.ownerLogin,
               };
               nextSession.setLinkedGist(linked);
               setLinkedGist(linked);
+              setUploadedFilename(chosenFile.filename);
               activeLang = inferredLang;
               setLanguage(inferredLang);
-              showStatus(`Synced Gist ${gistData.ownerLogin}/${firstFile.filename}`);
+              pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
+              showStatus(`Synced Gist ${gistData.ownerLogin}/${chosenFile.filename}`);
+            } else {
+              pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
             }
           } catch (err) {
             if (!active) return;
+            pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
             if (isNewRoom) {
               nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
               activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
@@ -1032,16 +1075,21 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
               err instanceof Error ? `Gist load failed: ${err.message}` : 'Failed to load Gist URL',
             );
           }
-        } else if (isNewRoom) {
-          nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
-          activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
-          setLanguage(activeLang);
+        } else {
+          pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
+          if (isNewRoom) {
+            nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
+            activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
+            setLanguage(activeLang);
+          }
         }
       } else if (isNewRoom) {
+        pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
         nextSession.seedIfEmpty(getStarterCode(DEFAULT_LANGUAGE), DEFAULT_LANGUAGE);
         activeLang = nextSession.getLanguage() ?? DEFAULT_LANGUAGE;
         setLanguage(activeLang);
       } else {
+        pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
         const persistedLang = nextSession.getLanguage();
         if (persistedLang) {
           activeLang = persistedLang;
@@ -1171,7 +1219,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     const nextKey = generateRoomKeyBase64Url();
     saveHostRoomRecord(nextRoom, { roomKeyB64: nextKey, accessMode: 'approval' });
 
-    pendingSeedRef.current = { isNewRoom: true, snapshot: null, gistUrl: null };
+    pendingSeedRef.current = { isNewRoom: true, snapshot: null, gistUrl: null, gistFile: null };
     roomKeyB64Ref.current = nextKey;
     hostFingerprintRef.current = null;
     accessModeRef.current = 'approval';
@@ -1226,7 +1274,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           ? 'waiting'
           : 'missing-key';
 
-      pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null };
+      pendingSeedRef.current = { isNewRoom: false, snapshot: null, gistUrl: null, gistFile: null };
       setLinkedGist(null);
       roomKeyB64Ref.current = nextKey;
       hostFingerprintRef.current = nextHostFp;
@@ -2043,13 +2091,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         token: token ?? loadGitHubAuth()?.token,
         bypassCache: true,
       });
-      const firstFile = gistData.files[0];
+      const firstFile = selectGistFile(gistData.files, parsed.fileHint);
       if (!firstFile) {
         throw new Error('This Gist has no files.');
       }
       const inferredLang = inferLanguageFromGistFile(firstFile.filename, firstFile.language);
       const activeSession = sessionRef.current;
-      setUploadedFilename(null);
+      setUploadedFilename(firstFile.filename);
       if (activeSession) {
         if (historyTrackerRef.current) {
           await historyTrackerRef.current.recordNow('checkpoint', {

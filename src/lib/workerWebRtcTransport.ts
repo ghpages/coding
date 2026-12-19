@@ -36,8 +36,8 @@ export function saveSignalingWsUrl(url: string | null): void {
 const MAX_RTC_PEERS = 12;
 const MAX_SDP_CHARS = 65_536;
 const SIGNAL_PING_INTERVAL_MS = 25_000;
-const CONNECT_TIMEOUT_MS = 4_000;
-const WEBRTC_CONNECT_TIMEOUT_MS = 6_000;
+const CONNECT_TIMEOUT_MS = 2_500;
+const WEBRTC_CONNECT_TIMEOUT_MS = 2_000;
 const MAX_RECONNECT_ATTEMPTS = 3;
 
 const DEFAULT_ICE_SERVERS: RTCIceServer[] = [

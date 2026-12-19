@@ -1,4 +1,4 @@
-import { Radio, Wifi, WifiOff } from 'lucide-react';
+import { LocateFixed, Radio, Wifi, WifiOff } from 'lucide-react';
 import { useI18n } from '@/hooks/useI18n';
 import { LANGUAGE_META } from '@/lib/defaults';
 import type {
@@ -27,6 +27,7 @@ interface StatusBarProps {
   statusMessage: string;
   onToggleRelativeNumbers: () => void;
   onToggleWrap: () => void;
+  onJumpToMyCursor?: () => void;
 }
 
 function getVimBadgeClasses(vimMode: VimMode): string {
@@ -60,6 +61,7 @@ export function StatusBar({
   statusMessage,
   onToggleRelativeNumbers,
   onToggleWrap,
+  onJumpToMyCursor,
 }: StatusBarProps) {
   const { t } = useI18n();
   const modeTag =
@@ -173,9 +175,23 @@ export function StatusBar({
           {LANGUAGE_META[language].short}
           {language === 'python' && runtimeState === 'ready' ? ' (Wasm)' : ''}
         </span>
-        <span className="pl-1 font-medium text-[var(--fg-default)] whitespace-nowrap">
-          {t('status.lnCol', { line: cursor.line, col: cursor.col })}
-        </span>
+        {onJumpToMyCursor ? (
+          <button
+            type="button"
+            data-testid="statusbar-jump-cursor"
+            onClick={onJumpToMyCursor}
+            title={t('cursor.returnToSelfTooltip')}
+            aria-label={t('cursor.returnToSelfTooltip')}
+            className="inline-flex items-center gap-1 rounded-[4px] px-1.5 py-0.5 font-medium text-[var(--fg-default)] hover:bg-[var(--control-bg-hover)] hover:text-[var(--accent-fg)] whitespace-nowrap cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)]"
+          >
+            <LocateFixed className="h-3 w-3 text-[var(--fg-subtle)] shrink-0" aria-hidden="true" />
+            <span>{t('status.lnCol', { line: cursor.line, col: cursor.col })}</span>
+          </button>
+        ) : (
+          <span className="pl-1 font-medium text-[var(--fg-default)] whitespace-nowrap">
+            {t('status.lnCol', { line: cursor.line, col: cursor.col })}
+          </span>
+        )}
       </div>
     </footer>
   );

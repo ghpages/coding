@@ -396,7 +396,7 @@ export function GistPublishModal({
     const ok = await copyText(shareUrl);
     if (ok) {
       setCopiedShareLink(true);
-      onStatusMessage('Copied room link with ?gist-url= sync parameter');
+      onStatusMessage('Copied room link with ?gist= sync parameter');
       window.setTimeout(() => setCopiedShareLink(false), 1800);
     }
   };
@@ -454,7 +454,7 @@ export function GistPublishModal({
             <p className="text-[12px] text-[var(--fg-muted)] m-0 leading-relaxed">
               Paste any public or secret Gist URL — or share a room link with{' '}
               <code className="rounded bg-[var(--bg-canvas-inset)] px-1 py-0.5 font-mono text-[11px] text-[var(--fg-default)]">
-                ?gist-url=...
+                ?gist=...
               </code>
               . Peers receive the synced document over Yjs automatically.
             </p>
@@ -513,7 +513,7 @@ export function GistPublishModal({
                     ) : (
                       <Copy className="h-3 w-3" aria-hidden="true" />
                     )}
-                    <span>{copiedShareLink ? 'Copied' : 'Copy ?gist-url='}</span>
+                    <span>{copiedShareLink ? 'Copied' : 'Copy ?gist='}</span>
                   </Button>
                   <a
                     href={linkedGist.url}
@@ -908,7 +908,7 @@ export function GistPublishModal({
                       className="h-[26px] text-[11.5px]"
                     >
                       <Copy className="h-3 w-3" aria-hidden="true" />
-                      <span>Copy Room Link with ?gist-url=</span>
+                      <span>Copy Room Link with ?gist=</span>
                     </Button>
                   </div>
                 )}

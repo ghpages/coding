@@ -777,6 +777,7 @@ export class AccessController {
       topic,
       retainedTopic: `${topic}/cmd`,
       deferRetainedSubscribe: true,
+      webrtcTimeoutMs: 1_800,
       shouldSkipStandbyMqtt: () =>
         this.isHost && this.autoApproveRole !== null && Boolean(this.roomBridge?.hasRoomP2pPeers()),
       senderId: this.senderId,
@@ -1080,7 +1081,7 @@ export class AccessController {
       if (!this.destroyed && this.isWaiting) {
         void this.publishKnock();
       }
-    }, 3500);
+    }, 1800);
   }
 
   private async publishKnock(): Promise<void> {

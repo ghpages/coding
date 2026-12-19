@@ -11,6 +11,7 @@ export interface ParsedGistUrl {
   gistId: string;
   owner?: string;
   canonicalUrl: string;
+  fileHint?: string;
 }
 
 export interface GistFileData {
@@ -19,6 +20,7 @@ export interface GistFileData {
   content: string;
   size: number;
   rawUrl?: string;
+  truncated?: boolean;
 }
 
 export interface GitHubGistData {
@@ -82,12 +84,51 @@ function normalizeProxyBase(raw: string): string {
   return raw.trim().replace(/\/+$/, '');
 }
 
+function extractGistFileHint(hash: string): string | undefined {
+  const clean = hash.startsWith('#') ? hash.slice(1).trim() : hash.trim();
+  if (!clean.toLowerCase().startsWith('file-')) return undefined;
+  const slug = clean.slice('file-'.length).trim();
+  return slug || undefined;
+}
+
+function normalizeGistFileSlug(name: string): string {
+  return name
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+}
+
+/**
+ * Selects the preferred file from a multi-file Gist when `?file=` or `#file-...` is specified,
+ * falling back to the first available file.
+ */
+export function selectGistFile(
+  files: GistFileData[],
+  preferredFile?: string | null,
+): GistFileData | null {
+  if (files.length === 0) return null;
+  const rawPref = preferredFile?.trim();
+  if (rawPref) {
+    const lowerPref = rawPref.toLowerCase();
+    const exact = files.find((f) => f.filename.toLowerCase() === lowerPref);
+    if (exact) return exact;
+    const slugPref = normalizeGistFileSlug(rawPref.replace(/^file-/i, ''));
+    if (slugPref) {
+      const bySlug = files.find((f) => normalizeGistFileSlug(f.filename) === slugPref);
+      if (bySlug) return bySlug;
+    }
+  }
+  return files[0];
+}
+
 /**
  * Parses a GitHub Gist URL such as:
  *  - https://gist.github.com/octocat/6cad326836d38bd3a7ae
  *  - https://gist.github.com/6cad326836d38bd3a7ae
  *  - https://gist.github.com/octocat/6cad326836d38bd3a7ae.js
  *  - https://gist.github.com/octocat/6cad326836d38bd3a7ae#file-hello-rb
+ *  - https://gist.githubusercontent.com/octocat/6cad326836d38bd3a7ae/raw/...
  */
 export function parseGistUrl(raw: string): ParsedGistUrl | null {
   const trimmed = raw.trim();
@@ -101,30 +142,35 @@ export function parseGistUrl(raw: string): ParsedGistUrl | null {
   }
 
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
-  if (url.hostname !== 'gist.github.com') return null;
+  if (url.hostname !== 'gist.github.com' && url.hostname !== 'gist.githubusercontent.com') {
+    return null;
+  }
 
+  const fileHint = extractGistFileHint(url.hash);
   const segments = url.pathname
     .split('/')
     .map((s) => s.trim())
     .filter(Boolean);
 
   if (segments.length === 1) {
-    const gistId = segments[0].replace(/\.js$/i, '');
+    const gistId = segments[0].replace(/\.(?:js|git)$/i, '');
     if (!GIST_ID_RE.test(gistId)) return null;
     return {
       gistId,
       canonicalUrl: `https://gist.github.com/${gistId}`,
+      ...(fileHint ? { fileHint } : {}),
     };
   }
 
   if (segments.length >= 2) {
     const owner = segments[0];
-    const gistId = segments[1].replace(/\.js$/i, '');
+    const gistId = segments[1].replace(/\.(?:js|git)$/i, '');
     if (!OWNER_RE.test(owner) || !GIST_ID_RE.test(gistId)) return null;
     return {
       gistId,
       owner,
       canonicalUrl: `https://gist.github.com/${owner}/${gistId}`,
+      ...(fileHint ? { fileHint } : {}),
     };
   }
 
@@ -132,16 +178,51 @@ export function parseGistUrl(raw: string): ParsedGistUrl | null {
 }
 
 /**
- * Accepts either a full `https://gist.github.com/...` URL or a bare Gist ID (for `?gist=<id>`).
+ * Accepts:
+ *  - Full `https://gist.github.com/...` or `https://gist.githubusercontent.com/...` URL
+ *  - Scheme-less `gist.github.com/<owner>/<id>` or `gist.github.com/<id>`
+ *  - Shorthand `<owner>/<id>` (e.g. `?gist=octocat/6cad326836d38bd3a7ae`)
+ *  - Bare Gist ID (e.g. `?gist=6cad326836d38bd3a7ae`)
  */
 export function parseGistInput(raw: string): ParsedGistUrl | null {
   const fromUrl = parseGistUrl(raw);
   if (fromUrl) return fromUrl;
+
   const trimmed = raw.trim();
-  if (GIST_ID_RE.test(trimmed)) {
+  if (!trimmed) return null;
+
+  if (/^gist\.github(?:usercontent)?\.com\//i.test(trimmed)) {
+    const withScheme = parseGistUrl(`https://${trimmed}`);
+    if (withScheme) return withScheme;
+  }
+
+  const hashIdx = trimmed.indexOf('#');
+  const pathPart = (hashIdx >= 0 ? trimmed.slice(0, hashIdx) : trimmed).replace(/^\/+|\/+$/g, '');
+  const fileHint = hashIdx >= 0 ? extractGistFileHint(trimmed.slice(hashIdx)) : undefined;
+
+  if (pathPart.includes('/')) {
+    const parts = pathPart.split('/').filter(Boolean);
+    if (parts.length === 2) {
+      const owner = parts[0];
+      const gistId = parts[1].replace(/\.(?:js|git)$/i, '');
+      if (OWNER_RE.test(owner) && GIST_ID_RE.test(gistId)) {
+        return {
+          gistId,
+          owner,
+          canonicalUrl: `https://gist.github.com/${owner}/${gistId}`,
+          ...(fileHint ? { fileHint } : {}),
+        };
+      }
+    }
+    return null;
+  }
+
+  const bareId = pathPart.replace(/\.(?:js|git)$/i, '');
+  if (GIST_ID_RE.test(bareId)) {
     return {
-      gistId: trimmed,
-      canonicalUrl: `https://gist.github.com/${trimmed}`,
+      gistId: bareId,
+      canonicalUrl: `https://gist.github.com/${bareId}`,
+      ...(fileHint ? { fileHint } : {}),
     };
   }
   return null;
@@ -212,6 +293,7 @@ interface RawGistApiResponse {
       content?: string;
       size?: number;
       raw_url?: string;
+      truncated?: boolean;
     }
   >;
 }
@@ -225,6 +307,7 @@ function normalizeGistApiResponse(raw: RawGistApiResponse, fallbackId: string): 
       content: typeof f.content === 'string' ? f.content : '',
       size: typeof f.size === 'number' ? f.size : 0,
       rawUrl: typeof f.raw_url === 'string' ? f.raw_url : undefined,
+      truncated: Boolean(f.truncated),
     }));
 
   return {
@@ -279,6 +362,20 @@ export async function fetchGitHubGist(
 
   const raw = (await res.json()) as RawGistApiResponse;
   const data = normalizeGistApiResponse(raw, gistId);
+  // Fetch full raw content if GitHub API truncated a large file
+  for (const file of data.files) {
+    if (file.truncated && file.rawUrl) {
+      try {
+        const rawRes = await fetch(file.rawUrl, { signal });
+        if (rawRes.ok) {
+          file.content = await rawRes.text();
+          file.truncated = false;
+        }
+      } catch {
+        // keep API snippet if raw_url fails
+      }
+    }
+  }
   gistCache.set(gistId, data);
   return data;
 }

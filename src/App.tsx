@@ -60,6 +60,8 @@ export function App() {
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
   const [markdownViewSync, setMarkdownViewSync] = useState<MarkdownViewSyncState | null>(null);
   const markdownSyncSeqRef = useRef(0);
+  const [followingPeerId, setFollowingPeerId] = useState<number | null>(null);
+  const [jumpToSelfSeq, setJumpToSelfSeq] = useState(0);
   const [authorBarsPref, setAuthorBarsPref] = useState<AuthorBarsPref>(() => {
     try {
       const saved =
@@ -156,7 +158,56 @@ export function App() {
     }
   }, [room.hasInitialManualOffer]);
 
+  // Prefetch the heavy MarkdownEditor chunk in parallel while waiting for Host auto-approval
+  // or manual approval so the editor renders instantaneously the moment access is granted.
+  useEffect(() => {
+    if (room.gateState === 'waiting' || room.gateState === 'missing-key') {
+      void import('@/components/MarkdownEditor');
+    }
+  }, [room.gateState]);
+
   const isLockedOut = room.gateState !== 'granted';
+
+  const followedPeer =
+    followingPeerId !== null
+      ? (room.peers.find((p) => !p.isSelf && p.clientId === followingPeerId) ?? null)
+      : null;
+
+  useEffect(() => {
+    setFollowingPeerId(null);
+  }, [room.roomId, isLockedOut]);
+
+  useEffect(() => {
+    if (followingPeerId !== null && !followedPeer) {
+      setFollowingPeerId(null);
+    }
+  }, [followedPeer, followingPeerId]);
+
+  const handleToggleFollowPeer = useCallback(
+    (clientId: number) => {
+      setFollowingPeerId((prev) => {
+        if (prev === clientId) {
+          showStatus(t('header.stopFollowing'));
+          return null;
+        }
+        const peer = room.peers.find((p) => !p.isSelf && p.clientId === clientId);
+        if (peer) {
+          showStatus(t('header.followBanner', { name: peer.name }));
+        }
+        return clientId;
+      });
+    },
+    [room.peers, showStatus, t],
+  );
+
+  const handleStopFollowing = useCallback(() => {
+    setFollowingPeerId(null);
+  }, []);
+
+  const handleJumpToMyCursor = useCallback(() => {
+    setFollowingPeerId(null);
+    setJumpToSelfSeq((n) => n + 1);
+  }, []);
 
   const runtime = useRuntimeExecution({
     roomId: room.roomId,
@@ -484,6 +535,9 @@ export function App() {
           hasLinkedGist={Boolean(room.linkedGist)}
           rightPanelOpen={rightPanelOpen}
           activeRightTab={activeRightTab}
+          followingPeerId={followingPeerId}
+          onToggleFollowPeer={handleToggleFollowPeer}
+          onJumpToMyCursor={handleJumpToMyCursor}
           onChangeLanguage={handleChangeLanguage}
           onRun={handleRun}
           onStop={runtime.handleStop}
@@ -764,6 +818,11 @@ export function App() {
                         authorBarsPref={authorBarsPref}
                         syncFromSource={markdownViewSync}
                         displayFilename={room.uploadedFilename}
+                        followingPeerId={followingPeerId}
+                        followedPeer={followedPeer}
+                        jumpToSelfSeq={jumpToSelfSeq}
+                        onStopFollowing={handleStopFollowing}
+                        onJumpToMyCursor={handleJumpToMyCursor}
                         onCopyCode={room.handleCopyCode}
                         onToggleWrap={handleToggleWrap}
                         onToggleAuthorBars={handleToggleAuthorBars}
@@ -809,6 +868,11 @@ export function App() {
                     authorBarsPref={authorBarsPref}
                     initialMarkdownSync={room.language === 'markdown' ? markdownViewSync : null}
                     displayFilename={room.uploadedFilename}
+                    followingPeerId={followingPeerId}
+                    followedPeer={followedPeer}
+                    jumpToSelfSeq={jumpToSelfSeq}
+                    onStopFollowing={handleStopFollowing}
+                    onJumpToMyCursor={handleJumpToMyCursor}
                     onRun={handleRun}
                     onClear={runtime.handleClear}
                     onCopyCode={room.handleCopyCode}
@@ -947,6 +1011,7 @@ export function App() {
             }))
           }
           onToggleWrap={handleToggleWrap}
+          onJumpToMyCursor={isLockedOut ? undefined : handleJumpToMyCursor}
         />
         <GistPublishModal
           open={gistModalOpen}

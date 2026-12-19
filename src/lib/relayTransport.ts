@@ -26,6 +26,10 @@ export interface RelayTransportOptions {
   deferRetainedSubscribe?: boolean;
   /** Optional predicate to skip opening a standby public MQTT listener when another P2P channel already covers peers. */
   shouldSkipStandbyMqtt?: () => boolean;
+  /** Optional override for WebRTC ICE connect timeout (ms) before failing over. */
+  webrtcTimeoutMs?: number;
+  /** Optional override for standby fallback timer (ms). */
+  fallbackTimeoutMs?: number;
   senderId: number;
   signalKey?: CryptoKey | null;
   signalSecret?: string | null;
@@ -37,7 +41,7 @@ export interface RelayTransportOptions {
   onRetainedMessage?: (payload: Uint8Array, senderId: number) => void;
 }
 
-const DEFAULT_P2P_FALLBACK_TIMEOUT_MS = 4500;
+const DEFAULT_P2P_FALLBACK_TIMEOUT_MS = 3500;
 const TRYSTERO_APP_ID = 'coding-pages-v1';
 
 // Curated healthy public Nostr relays (explicitly excludes broken relays like soloco.nl & relay.snort.social).
@@ -332,6 +336,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
       senderId: this.senderId,
       signalKey: this.signalKey,
       signalSecret: this.signalSecret,
+      webrtcTimeoutMs: options.webrtcTimeoutMs,
       onConnected: (endpoint) => {
         if (this.destroyed) return;
         this.p2pReady = true;
@@ -409,6 +414,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
 
   private activateMqttFallback(enablePublishImmediately: boolean): void {
     if (this.destroyed) return;
+    const wasPublishActive = this.mqttPublishActive;
     if (enablePublishImmediately) {
       this.mqttPublishActive = true;
       this.updateTransportMode();
@@ -416,6 +422,9 @@ export class HybridP2pFirstTransport implements RelayTransport {
     if (this.mqtt) {
       if (enablePublishImmediately && this.mqttReady) {
         this.flushPendingToMqtt();
+        if (!wasPublishActive) {
+          this.onConnected?.('mqtt-fallback');
+        }
       }
       return;
     }

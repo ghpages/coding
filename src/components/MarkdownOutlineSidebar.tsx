@@ -20,7 +20,7 @@ interface MarkdownOutlineSidebarProps {
   viewportRange?: OutlineViewportRange;
   visibleHeadingRange?: { start: number; end: number } | null;
   onSelectItem: (item: MarkdownOutlineItem) => void;
-  onScrubToRatio?: (ratio: number) => void;
+  onScrubToRatio?: (ratio: number, smooth?: boolean) => void;
   onCollapse: () => void;
   onExpand?: () => void;
 }
@@ -43,11 +43,14 @@ export function MarkdownOutlineSidebar({
   const { t } = useI18n();
   const [hoverOpen, setHoverOpen] = useState(false);
   const [isScrubbing, setIsScrubbing] = useState(false);
+  const [hoveredHeadingIndex, setHoveredHeadingIndex] = useState<number | null>(null);
   const closeTimerRef = useRef<number | null>(null);
   const longPressTimerRef = useRef<number | null>(null);
   const minimapTrackRef = useRef<HTMLDivElement | null>(null);
+  const popupItemRefs = useRef<Map<number, HTMLButtonElement>>(new Map());
   const scrubPointerIdRef = useRef<number | null>(null);
   const scrubStartYRef = useRef<number>(0);
+  const pointerDownHeadingRef = useRef<MarkdownOutlineItem | null>(null);
   const didScrubRef = useRef(false);
 
   const minLevel = useMemo(
@@ -60,8 +63,18 @@ export function MarkdownOutlineSidebar({
     if (visible || items.length === 0) {
       setHoverOpen(false);
       setIsScrubbing(false);
+      setHoveredHeadingIndex(null);
     }
   }, [items.length, visible]);
+
+  // Keep the highlighted popup item scrolled into view when hovering lines on a long minimap
+  useEffect(() => {
+    if (!hoverOpen || hoveredHeadingIndex === null) return;
+    const btn = popupItemRefs.current.get(hoveredHeadingIndex);
+    if (btn && typeof btn.scrollIntoView === 'function') {
+      btn.scrollIntoView({ block: 'nearest' });
+    }
+  }, [hoverOpen, hoveredHeadingIndex]);
 
   useEffect(() => {
     return () => {
@@ -103,17 +116,18 @@ export function MarkdownOutlineSidebar({
     closeTimerRef.current = window.setTimeout(() => {
       closeTimerRef.current = null;
       setHoverOpen(false);
+      setHoveredHeadingIndex(null);
     }, 150);
   };
 
   const scrubAtClientY = useCallback(
-    (clientY: number) => {
+    (clientY: number, smooth = false) => {
       const track = minimapTrackRef.current;
       if (!track || !onScrubToRatio) return;
       const rect = track.getBoundingClientRect();
       if (rect.height <= 0) return;
       const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
-      onScrubToRatio(ratio);
+      onScrubToRatio(ratio, smooth);
     },
     [onScrubToRatio],
   );
@@ -126,7 +140,16 @@ export function MarkdownOutlineSidebar({
   };
 
   const handleMinimapPointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!onScrubToRatio || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const hitRow = (e.target as HTMLElement | null)?.closest?.(
+      '[data-minimap-heading-index]',
+    ) as HTMLElement | null;
+    const hitIdx = hitRow ? Number(hitRow.getAttribute('data-minimap-heading-index')) : NaN;
+    pointerDownHeadingRef.current = Number.isFinite(hitIdx)
+      ? items.find((item) => item.headingIndex === hitIdx) ?? null
+      : null;
+
+    if (!onScrubToRatio) return;
     scrubPointerIdRef.current = e.pointerId;
     scrubStartYRef.current = e.clientY;
     didScrubRef.current = false;
@@ -142,7 +165,9 @@ export function MarkdownOutlineSidebar({
       longPressTimerRef.current = null;
       if (scrubPointerIdRef.current !== e.pointerId) return;
       didScrubRef.current = true;
+      pointerDownHeadingRef.current = null;
       setHoverOpen(false);
+      setHoveredHeadingIndex(null);
       setIsScrubbing(true);
       scrubAtClientY(startY);
     }, LONG_PRESS_SCRUB_MS);
@@ -154,7 +179,9 @@ export function MarkdownOutlineSidebar({
     if (!didScrubRef.current && deltaY >= 4) {
       clearLongPressTimer();
       didScrubRef.current = true;
+      pointerDownHeadingRef.current = null;
       setHoverOpen(false);
+      setHoveredHeadingIndex(null);
       setIsScrubbing(true);
     }
     if (didScrubRef.current) {
@@ -205,9 +232,17 @@ export function MarkdownOutlineSidebar({
           onPointerMove={handleMinimapPointerMove}
           onPointerUp={(e) => {
             const scrubbed = didScrubRef.current;
+            const clickedHeading = pointerDownHeadingRef.current;
+            pointerDownHeadingRef.current = null;
             finishScrub(e);
             if (!scrubbed) {
-              setHoverOpen((prev) => !prev);
+              if (clickedHeading) {
+                onSelectItem(clickedHeading);
+              } else if (onScrubToRatio) {
+                scrubAtClientY(e.clientY, true);
+              } else {
+                setHoverOpen((prev) => !prev);
+              }
             }
           }}
           onPointerCancel={finishScrub}
@@ -224,10 +259,10 @@ export function MarkdownOutlineSidebar({
               onScrubToRatio(Math.max(0, startRatio - 0.1));
             }
           }}
-          className={`group relative flex flex-col items-start gap-[7px] rounded-[8px] px-2 py-2.5 select-none transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
+          className={`group relative flex flex-col items-start rounded-[8px] px-1.5 py-1.5 select-none transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] ${
             isScrubbing
               ? 'cursor-grabbing bg-[var(--bg-canvas-subtle)]/95 shadow-xs'
-              : 'cursor-grab hover:bg-[var(--bg-canvas-subtle)]/80'
+              : 'cursor-pointer hover:bg-[var(--bg-canvas-subtle)]/80'
           }`}
         >
           {/* Visible viewport range indicator overlay */}
@@ -248,25 +283,39 @@ export function MarkdownOutlineSidebar({
             const depth = Math.min(3, Math.max(0, item.level - minLevel));
             const widthClass = MINIMAP_LINE_WIDTHS[depth];
             const isActive = item.headingIndex === activeIndex;
+            const isHovered = hoveredHeadingIndex === item.headingIndex;
             const isInViewport =
               visibleHeadingRange != null &&
               item.headingIndex >= visibleHeadingRange.start &&
               item.headingIndex <= visibleHeadingRange.end;
             const isPassed = item.headingIndex < activeIndex;
             return (
-              <span
+              <div
                 key={item.id}
-                aria-hidden="true"
-                className={`relative z-10 block rounded-full transition-all duration-150 ${widthClass} ${
-                  isActive
-                    ? 'h-[2.5px] bg-[var(--accent-fg)] shadow-[0_0_0_1px_var(--accent-muted)]'
-                    : isInViewport
-                      ? 'h-[2px] bg-[var(--accent-fg)]/70'
-                      : isPassed
-                        ? 'h-[2px] bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg-muted)]'
-                        : 'h-[2px] bg-[var(--border-default)] group-hover:bg-[var(--fg-subtle)]/75'
-                }`}
-              />
+                data-minimap-heading-index={item.headingIndex}
+                title={item.text}
+                onMouseEnter={() => {
+                  if (!isScrubbing) {
+                    setHoveredHeadingIndex(item.headingIndex);
+                  }
+                }}
+                className="relative z-10 flex w-[22px] items-center py-[3.5px] px-[2px] cursor-pointer"
+              >
+                <span
+                  aria-hidden="true"
+                  className={`block rounded-full transition-all duration-120 origin-left ${widthClass} ${
+                    isHovered
+                      ? 'h-[3px] scale-x-115 bg-[var(--accent-fg)] shadow-[0_0_0_1.5px_var(--accent-muted)]'
+                      : isActive
+                        ? 'h-[2.5px] bg-[var(--accent-fg)] shadow-[0_0_0_1px_var(--accent-muted)]'
+                        : isInViewport
+                          ? 'h-[2px] bg-[var(--accent-fg)]/70'
+                          : isPassed
+                            ? 'h-[2px] bg-[var(--fg-muted)]/60 group-hover:bg-[var(--fg-muted)]'
+                            : 'h-[2px] bg-[var(--border-default)] group-hover:bg-[var(--fg-subtle)]/75'
+                  }`}
+                />
+              </div>
             );
           })}
         </div>
@@ -321,6 +370,7 @@ export function MarkdownOutlineSidebar({
                 {items.map((item) => {
                   const depth = Math.min(4, Math.max(0, item.level - minLevel));
                   const isActive = item.headingIndex === activeIndex;
+                  const isMinimapHovered = hoveredHeadingIndex === item.headingIndex;
                   const isInViewport =
                     visibleHeadingRange != null &&
                     item.headingIndex >= visibleHeadingRange.start &&
@@ -328,7 +378,20 @@ export function MarkdownOutlineSidebar({
                   return (
                     <li key={item.id}>
                       <button
+                        ref={(el) => {
+                          if (el) {
+                            popupItemRefs.current.set(item.headingIndex, el);
+                          } else {
+                            popupItemRefs.current.delete(item.headingIndex);
+                          }
+                        }}
                         type="button"
+                        data-outline-popup-index={item.headingIndex}
+                        data-minimap-hovered={isMinimapHovered ? 'true' : undefined}
+                        onMouseEnter={() => setHoveredHeadingIndex(item.headingIndex)}
+                        onMouseLeave={() =>
+                          setHoveredHeadingIndex((cur) => (cur === item.headingIndex ? null : cur))
+                        }
                         onMouseDown={(e) => e.preventDefault()}
                         onClick={() => {
                           onSelectItem(item);
@@ -337,14 +400,16 @@ export function MarkdownOutlineSidebar({
                         aria-current={isActive ? 'location' : undefined}
                         style={{ paddingLeft: `${10 + depth * 12}px` }}
                         className={`relative flex w-full items-center rounded-[5px] py-1 pr-2 text-left text-[12.5px] leading-[1.4] transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-[-1px] ${
-                          isActive
-                            ? 'bg-[var(--bg-canvas-subtle)] font-medium text-[var(--fg-default)]'
-                            : isInViewport
-                              ? 'text-[var(--fg-default)]/90 hover:bg-[var(--bg-canvas-subtle)]/70'
-                              : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
+                          isMinimapHovered
+                            ? 'bg-[var(--accent-subtle)] font-medium text-[var(--accent-fg)]'
+                            : isActive
+                              ? 'bg-[var(--bg-canvas-subtle)] font-medium text-[var(--fg-default)]'
+                              : isInViewport
+                                ? 'text-[var(--fg-default)]/90 hover:bg-[var(--bg-canvas-subtle)]/70'
+                                : 'text-[var(--fg-muted)] hover:bg-[var(--bg-canvas-subtle)]/70 hover:text-[var(--fg-default)]'
                         }`}
                       >
-                        {isActive && (
+                        {(isActive || isMinimapHovered) && (
                           <span
                             className="absolute left-0 top-1 bottom-1 w-[2px] rounded-full bg-[var(--accent-fg)]"
                             aria-hidden="true"

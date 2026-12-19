@@ -74,6 +74,7 @@ import {
   AuthorBarsIcon,
 } from '@/components/AuthorAttributionPopover';
 import { DrawingOverlay, DrawingToolbar, useDrawingToolState } from '@/components/DrawingOverlay';
+import { CursorNavigationPill } from '@/components/CursorNavigationPill';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Separator } from '@/components/ui/separator';
@@ -103,6 +104,7 @@ import type {
   DrawingStroke,
   EditorSettings,
   Language,
+  PeerUser,
   ThemeMode,
   VimMode,
 } from '@/types';
@@ -119,6 +121,11 @@ interface CodeEditorProps {
   authorBarsPref?: AuthorBarsPref;
   initialMarkdownSync?: MarkdownViewSyncState | null;
   displayFilename?: string | null;
+  followingPeerId?: number | null;
+  followedPeer?: PeerUser | null;
+  jumpToSelfSeq?: number;
+  onStopFollowing?: () => void;
+  onJumpToMyCursor?: () => void;
   onUploadFile?: () => void;
   onRun: () => void;
   onClear: () => void;
@@ -595,6 +602,11 @@ export function CodeEditor({
   onSwitchToMarkdownDoc,
   onVimModeChange,
   onCursorChange,
+  followingPeerId = null,
+  followedPeer = null,
+  jumpToSelfSeq = 0,
+  onStopFollowing,
+  onJumpToMyCursor,
 }: CodeEditorProps) {
   const { locale, t } = useI18n();
   const editorBodyRef = useRef<HTMLDivElement | null>(null);
@@ -602,6 +614,8 @@ export function CodeEditor({
   const viewRef = useRef<EditorView | null>(null);
   const [lineCount, setLineCount] = useState(1);
   const [byteCount, setByteCount] = useState(0);
+  const [ownCursorOutOfView, setOwnCursorOutOfView] = useState(false);
+  const lastJumpToSelfSeqRef = useRef(jumpToSelfSeq);
   const [derivedMdFilename, setDerivedMdFilename] = useState(() =>
     language === 'markdown' ? deriveMarkdownFilenameFromSource(session.getCode()) : '',
   );
@@ -821,6 +835,20 @@ export function CodeEditor({
               line: line.number,
               col: head - line.from + 1,
             });
+            try {
+              const scrollerEl = update.view.scrollDOM;
+              if (scrollerEl.scrollHeight <= scrollerEl.clientHeight + 24) {
+                setOwnCursorOutOfView((prev) => (prev ? false : prev));
+              } else {
+                const block = update.view.lineBlockAt(head);
+                const isOut =
+                  block.bottom < scrollerEl.scrollTop + 8 ||
+                  block.top > scrollerEl.scrollTop + scrollerEl.clientHeight - 8;
+                setOwnCursorOutOfView((prev) => (prev === isOut ? prev : isOut));
+              }
+            } catch {
+              // ignore transient geometry
+            }
             const anchorPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.anchor);
             const headPos = Y.createRelativePositionFromTypeIndex(session.yText, sel.head);
             const prevCursor = session.awareness.getLocalState()?.cursor as
@@ -1140,6 +1168,147 @@ export function CodeEditor({
       ]),
     });
   }, [readOnly]);
+
+  // Track whether own cursor is scrolled out of view in CodeMirror
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) {
+      setOwnCursorOutOfView(false);
+      return;
+    }
+    const scroller = view.scrollDOM;
+    if (scroller.scrollHeight <= scroller.clientHeight + 24) {
+      setOwnCursorOutOfView((prev) => (prev ? false : prev));
+      return;
+    }
+    try {
+      const head = Math.min(view.state.selection.main.head, view.state.doc.length);
+      const block = view.lineBlockAt(head);
+      const isOut =
+        block.bottom < scroller.scrollTop + 8 ||
+        block.top > scroller.scrollTop + scroller.clientHeight - 8;
+      setOwnCursorOutOfView((prev) => (prev === isOut ? prev : isOut));
+    } catch {
+      // ignore
+    }
+  }, [scrollOffset, lineCount]);
+
+  // Quick jump back to user's own cursor position in CodeMirror
+  useEffect(() => {
+    if (jumpToSelfSeq === lastJumpToSelfSeqRef.current) return;
+    lastJumpToSelfSeqRef.current = jumpToSelfSeq;
+    const view = viewRef.current;
+    if (!view) return;
+    const head = Math.min(view.state.selection.main.head, view.state.doc.length);
+    view.dispatch({
+      effects: EditorView.scrollIntoView(head, { y: 'center' }),
+    });
+    if (!readOnly) {
+      view.focus();
+    }
+    setOwnCursorOutOfView(false);
+  }, [jumpToSelfSeq, readOnly]);
+
+  // Follow a selected collaborator's live cursor in Code / Raw Source mode
+  useEffect(() => {
+    if (followingPeerId === null) return;
+    const view = viewRef.current;
+    if (!view) return;
+
+    const tryResolveYTextOffset = (rel: unknown): number | null => {
+      if (!rel || typeof rel !== 'object') return null;
+      try {
+        const abs = Y.createAbsolutePositionFromRelativePosition(
+          Y.createRelativePositionFromJSON(rel),
+          session.doc,
+        );
+        if (abs && abs.type === session.yText) {
+          return abs.index;
+        }
+      } catch {
+        // ignore
+      }
+      return null;
+    };
+
+    const resolvePeerOffset = (): number | null => {
+      const state = session.awareness.getStates().get(followingPeerId) as
+        | {
+            cursor?: { head?: unknown } | null;
+            mdSourceCursor?: { head?: unknown } | null;
+          }
+        | undefined;
+      if (!state) return null;
+      const offset =
+        tryResolveYTextOffset(state.cursor?.head) ??
+        tryResolveYTextOffset(state.mdSourceCursor?.head);
+      if (offset === null) return null;
+      return Math.max(0, Math.min(offset, view.state.doc.length));
+    };
+
+    let rafId: number | null = null;
+    const followPeerNow = (forceCenter: boolean) => {
+      const offset = resolvePeerOffset();
+      if (offset === null) return;
+      try {
+        const scroller = view.scrollDOM;
+        const block = view.lineBlockAt(offset);
+        const outOfComfortZone =
+          forceCenter ||
+          block.top < scroller.scrollTop + scroller.clientHeight * 0.16 ||
+          block.bottom > scroller.scrollTop + scroller.clientHeight * 0.82;
+        if (outOfComfortZone) {
+          view.dispatch({
+            effects: EditorView.scrollIntoView(offset, { y: 'center' }),
+          });
+        }
+      } catch {
+        // ignore transient view geometry
+      }
+    };
+
+    const scheduleFollow = (forceCenter: boolean) => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      rafId = window.requestAnimationFrame(() => {
+        rafId = null;
+        followPeerNow(forceCenter);
+      });
+    };
+
+    scheduleFollow(true);
+
+    const handleAwarenessChange = (changes: {
+      added: number[];
+      updated: number[];
+      removed: number[];
+    }) => {
+      if (
+        changes.updated.includes(followingPeerId) ||
+        changes.added.includes(followingPeerId)
+      ) {
+        scheduleFollow(false);
+      }
+    };
+
+    const stopOnUserInteraction = () => {
+      onStopFollowing?.();
+    };
+    const scroller = view.scrollDOM;
+    const contentDom = view.contentDOM;
+
+    session.awareness.on('change', handleAwarenessChange);
+    scroller.addEventListener('wheel', stopOnUserInteraction, { passive: true });
+    scroller.addEventListener('touchstart', stopOnUserInteraction, { passive: true });
+    contentDom.addEventListener('pointerdown', stopOnUserInteraction);
+
+    return () => {
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      session.awareness.off('change', handleAwarenessChange);
+      scroller.removeEventListener('wheel', stopOnUserInteraction);
+      scroller.removeEventListener('touchstart', stopOnUserInteraction);
+      contentDom.removeEventListener('pointerdown', stopOnUserInteraction);
+    };
+  }, [followingPeerId, onStopFollowing, session]);
 
   const handleUndo = () => {
     if (readOnly || !canUndo) return;
@@ -1541,6 +1710,13 @@ export function CodeEditor({
             setWhiteboardMode(false);
             viewRef.current?.focus();
           }}
+        />
+        <CursorNavigationPill
+          followedPeer={followedPeer}
+          ownCursorOutOfView={ownCursorOutOfView}
+          userColor={userColor}
+          onJumpToMyCursor={onJumpToMyCursor}
+          onStopFollowing={onStopFollowing}
         />
       </div>
     </div>

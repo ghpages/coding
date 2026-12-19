@@ -9,8 +9,10 @@ import {
   Eye,
   Globe,
   Link2,
+  LocateFixed,
   Lock,
   Moon,
+  Navigation,
   PanelRight,
   PanelRightClose,
   Play,
@@ -81,6 +83,9 @@ interface HeaderToolbarProps {
   onDeleteSession: (roomId: string) => Promise<void>;
   onRenameUser: (name: string) => void;
   onChangeUserColor: (color: string) => void;
+  followingPeerId: number | null;
+  onToggleFollowPeer: (clientId: number) => void;
+  onJumpToMyCursor: () => void;
   onToggleVim: () => void;
   onToggleTheme: () => void;
   onToggleInfoTab: () => void;
@@ -118,6 +123,9 @@ export function HeaderToolbar({
   onDeleteSession,
   onRenameUser,
   onChangeUserColor,
+  followingPeerId,
+  onToggleFollowPeer,
+  onJumpToMyCursor,
   onToggleVim,
   onToggleTheme,
   onToggleInfoTab,
@@ -128,8 +136,11 @@ export function HeaderToolbar({
   const { copied: snapCopied, trigger: handleCopySnapshot } = useCopyFeedback(onCopySnapshotLink);
   const currentLocaleOption = APP_LOCALES.find((opt) => opt.code === locale) ?? APP_LOCALES[0];
   const [editingProfile, setEditingProfile] = useState(false);
+  const [peersPopoverOpen, setPeersPopoverOpen] = useState(false);
   const [draftName, setDraftName] = useState(userName);
   const profilePopoverRef = useRef<HTMLDivElement | null>(null);
+  const followedPeer =
+    followingPeerId !== null ? peers.find((p) => p.clientId === followingPeerId) ?? null : null;
 
   const isRunning = runtimeState === 'running' || runtimeState === 'loading';
 
@@ -138,16 +149,18 @@ export function HeaderToolbar({
   }, [userName]);
 
   useEffect(() => {
-    if (!editingProfile) return;
+    if (!editingProfile && !peersPopoverOpen) return;
     const handlePointerDown = (e: PointerEvent) => {
       if (profilePopoverRef.current && !profilePopoverRef.current.contains(e.target as Node)) {
         setEditingProfile(false);
+        setPeersPopoverOpen(false);
       }
     };
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setDraftName(userName);
         setEditingProfile(false);
+        setPeersPopoverOpen(false);
       }
     };
     document.addEventListener('pointerdown', handlePointerDown);
@@ -156,7 +169,7 @@ export function HeaderToolbar({
       document.removeEventListener('pointerdown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [editingProfile, userName]);
+  }, [editingProfile, peersPopoverOpen, userName]);
 
   const commitName = () => {
     const trimmed = draftName.trim().slice(0, 24);
@@ -277,24 +290,47 @@ export function HeaderToolbar({
           </Tooltip>
         )}
 
-        {/* Compact peer count pill on mobile/tablet (< xl) when collaborators are present */}
-        {!isLockedOut && peers.length > 1 && (
-          <Badge
-            variant="default"
-            className="xl:hidden shrink-0 gap-1 font-mono text-[11px] tabular-nums"
-          >
-            <span className="h-1.5 w-1.5 rounded-full bg-[var(--success-fg)]" aria-hidden="true" />
-            <span>{peers.length}</span>
-          </Badge>
-        )}
-
-        {/* Self profile trigger + peer presence pills + floating Name & Color popover */}
+        {/* Self profile trigger + peer presence pills + Collaborators follow popover */}
         {!isLockedOut && (
           <div ref={profilePopoverRef} className="relative flex items-center gap-1.5 pl-0.5 sm:pl-1 shrink-0">
+            {/* Compact peer count pill on mobile/tablet (< xl) — click to pick a peer to follow */}
+            {peers.length > 1 && (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditingProfile(false);
+                  setPeersPopoverOpen((v) => !v);
+                }}
+                aria-expanded={peersPopoverOpen}
+                aria-label={t('header.peersListTitle')}
+                title={
+                  followedPeer
+                    ? t('header.followingPeerTooltip', { name: followedPeer.name })
+                    : t('header.peersListTitle')
+                }
+                style={
+                  followedPeer
+                    ? { boxShadow: `0 0 0 1.5px ${followedPeer.color}` }
+                    : undefined
+                }
+                className="xl:hidden inline-flex h-[24px] shrink-0 items-center gap-1 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 font-mono text-[11px] font-medium text-[var(--fg-default)] tabular-nums hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)] cursor-pointer transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1"
+              >
+                <span
+                  className="h-1.5 w-1.5 rounded-full"
+                  style={{
+                    backgroundColor: followedPeer ? followedPeer.color : 'var(--success-fg)',
+                  }}
+                  aria-hidden="true"
+                />
+                <span>{peers.length}</span>
+              </button>
+            )}
+
             {/* Compact self color-dot profile button on < xl screens */}
             <button
               type="button"
               onClick={() => {
+                setPeersPopoverOpen(false);
                 setDraftName(userName);
                 setEditingProfile((v) => !v);
               }}
@@ -310,51 +346,143 @@ export function HeaderToolbar({
               />
             </button>
 
-            {/* Full peer presence pills on wide desktop (xl+) */}
+            {/* Full peer presence pills on wide desktop (xl+) — click any remote peer to follow their cursor */}
             <div
               className="hidden xl:flex items-center gap-1.5 min-w-0"
               aria-label={`${peers.length} participant${peers.length === 1 ? '' : 's'}`}
             >
-              {peers.slice(0, 3).map((peer) => (
+              {peers.slice(0, 3).map((peer) => {
+                const isFollowing = !peer.isSelf && followingPeerId === peer.clientId;
+                const peerLabel = peer.isSelf
+                  ? t('header.renameSelfTooltip', { name: peer.name })
+                  : isFollowing
+                    ? t('header.followingPeerTooltip', { name: peer.name })
+                    : t('header.followPeerTooltip', { name: peer.name });
+                return (
+                  <button
+                    key={peer.clientId}
+                    type="button"
+                    data-peer-client-id={peer.clientId}
+                    onClick={() => {
+                      if (peer.isSelf) {
+                        setPeersPopoverOpen(false);
+                        setDraftName(userName);
+                        setEditingProfile((v) => !v);
+                      } else {
+                        onToggleFollowPeer(peer.clientId);
+                      }
+                    }}
+                    aria-expanded={peer.isSelf ? editingProfile : undefined}
+                    aria-pressed={!peer.isSelf ? isFollowing : undefined}
+                    title={peerLabel}
+                    aria-label={peerLabel}
+                    style={
+                      isFollowing
+                        ? {
+                            borderColor: peer.color,
+                            boxShadow: `0 0 0 1.5px ${peer.color}`,
+                          }
+                        : undefined
+                    }
+                    className={`inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-full border bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] cursor-pointer transition-colors hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)] focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
+                      isFollowing ? 'border-transparent' : 'border-[var(--border-default)]'
+                    }`}
+                  >
+                    <span
+                      className="h-2 w-2 rounded-full shrink-0"
+                      style={{ backgroundColor: peer.isSelf ? userColor : peer.color }}
+                      aria-hidden="true"
+                    />
+                    {peer.isSelf && role === 'host' && (
+                      <Crown className="h-3 w-3 shrink-0 text-[var(--done-fg)]" aria-hidden="true" />
+                    )}
+                    {isFollowing && (
+                      <Navigation
+                        className="h-2.5 w-2.5 shrink-0"
+                        style={{ color: peer.color }}
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span className="max-w-[84px] truncate">{peer.name}</span>
+                  </button>
+                );
+              })}
+              {peers.length > 3 && (
                 <button
-                  key={peer.clientId}
                   type="button"
                   onClick={() => {
-                    if (peer.isSelf) {
-                      setDraftName(userName);
-                      setEditingProfile((v) => !v);
-                    }
+                    setEditingProfile(false);
+                    setPeersPopoverOpen((v) => !v);
                   }}
-                  aria-expanded={peer.isSelf ? editingProfile : undefined}
-                  title={
-                    peer.isSelf ? t('header.renameSelfTooltip', { name: peer.name }) : peer.name
-                  }
-                  aria-label={
-                    peer.isSelf ? t('header.renameSelfTooltip', { name: peer.name }) : peer.name
-                  }
-                  className={`inline-flex h-[24px] shrink-0 items-center gap-1.5 rounded-full border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-2 text-[11.5px] font-medium text-[var(--fg-default)] transition-colors focus-visible:outline-2 focus-visible:outline-[var(--ring)] focus-visible:outline-offset-1 ${
-                    peer.isSelf
-                      ? 'cursor-pointer hover:border-[var(--fg-subtle)] hover:bg-[var(--control-bg-hover)]'
-                      : 'cursor-default'
-                  }`}
+                  aria-expanded={peersPopoverOpen}
+                  aria-label={t('header.peersListTitle')}
+                  className="inline-flex h-[22px] items-center rounded-full border border-[var(--border-muted)] bg-[var(--bg-canvas-default)] px-1.5 text-[11px] font-mono text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:text-[var(--fg-default)] tabular-nums shrink-0 cursor-pointer transition-colors"
                 >
-                  <span
-                    className="h-2 w-2 rounded-full shrink-0"
-                    style={{ backgroundColor: peer.isSelf ? userColor : peer.color }}
-                    aria-hidden="true"
-                  />
-                  {peer.isSelf && role === 'host' && (
-                    <Crown className="h-3 w-3 shrink-0 text-[var(--done-fg)]" aria-hidden="true" />
-                  )}
-                  <span className="max-w-[84px] truncate">{peer.name}</span>
-                </button>
-              ))}
-              {peers.length > 3 && (
-                <span className="text-[11px] font-mono text-[var(--fg-muted)] tabular-nums shrink-0">
                   +{peers.length - 3}
-                </span>
+                </button>
               )}
             </div>
+
+            {/* Collaborators follow popover (for < xl screens or rooms with > 3 peers) */}
+            {peersPopoverOpen && (
+              <div
+                role="dialog"
+                aria-label={t('header.peersListTitle')}
+                className="absolute right-0 sm:left-0 sm:right-auto top-full z-50 mt-1.5 w-[232px] max-w-[calc(100vw-20px)] rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-overlay)] p-2 shadow-[var(--shadow-overlay)] space-y-1"
+              >
+                <div className="flex items-center justify-between px-1.5 py-0.5 text-[11px] font-semibold text-[var(--fg-muted)]">
+                  <span>{t('header.peersListTitle')}</span>
+                  <span className="font-mono tabular-nums">{peers.length}</span>
+                </div>
+                <div className="space-y-0.5 max-h-[240px] overflow-y-auto">
+                  {peers.map((peer) => {
+                    const isFollowing = !peer.isSelf && followingPeerId === peer.clientId;
+                    return (
+                      <button
+                        key={peer.clientId}
+                        type="button"
+                        onClick={() => {
+                          if (peer.isSelf) {
+                            onJumpToMyCursor();
+                          } else {
+                            onToggleFollowPeer(peer.clientId);
+                          }
+                          setPeersPopoverOpen(false);
+                        }}
+                        className={`flex w-full items-center justify-between gap-2 rounded-[6px] px-2 py-1.5 text-left text-[12px] transition-colors cursor-pointer ${
+                          isFollowing
+                            ? 'bg-[var(--accent-subtle)] text-[var(--fg-default)] font-medium'
+                            : 'text-[var(--fg-default)] hover:bg-[var(--control-bg-hover)]'
+                        }`}
+                      >
+                        <span className="flex items-center gap-2 min-w-0">
+                          <span
+                            className="h-2.5 w-2.5 rounded-full shrink-0"
+                            style={{ backgroundColor: peer.isSelf ? userColor : peer.color }}
+                            aria-hidden="true"
+                          />
+                          <span className="truncate">{peer.name}</span>
+                        </span>
+                        {peer.isSelf ? (
+                          <span className="inline-flex items-center gap-1 shrink-0 text-[10.5px] text-[var(--fg-muted)]">
+                            <LocateFixed className="h-3 w-3" aria-hidden="true" />
+                            <span>{t('cursor.returnToSelf')}</span>
+                          </span>
+                        ) : isFollowing ? (
+                          <span
+                            className="inline-flex items-center gap-1 shrink-0 text-[10.5px] font-medium"
+                            style={{ color: peer.color }}
+                          >
+                            <Navigation className="h-3 w-3" aria-hidden="true" />
+                            <span>{t('header.followingBadge')}</span>
+                          </span>
+                        ) : null}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             {editingProfile && (
               <form

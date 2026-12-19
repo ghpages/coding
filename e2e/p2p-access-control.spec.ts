@@ -485,4 +485,277 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await peer.context.close();
     }
   });
+
+  test('7. Bare URL (no #k=) in Anyone Edit mode: fast auto-knock -> auto-approve -> P2P doc sync with ZERO public MQTT', async ({
+    browser,
+  }) => {
+    const host = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    const guest = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+
+    try {
+      await host.page.goto('/');
+      const hostDoc = host.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(hostDoc).toBeVisible();
+      await openRoomAccessTab(host.page);
+      await host.page.getByRole('radio', { name: /Anyone · Edit/i }).click();
+      await host.page.waitForFunction(() => window.location.hash.includes('k='));
+
+      const marker = `BARE_URL_FAST_P2P_${Date.now()}`;
+      await hostDoc.locator('h1').first().click();
+      await host.page.keyboard.press('End');
+      await host.page.keyboard.type(` ${marker}`);
+      await expect(hostDoc).toContainText(marker);
+
+      // Strip #k= completely (bare /<roomId> URL in an incognito-like isolated context)
+      const bareUrl = host.page.url().split('#')[0].split('?')[0];
+      const tStart = Date.now();
+      await guest.page.goto(bareUrl);
+      const guestDoc = guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(guestDoc).toContainText(marker, { timeout: 10_000 });
+      const elapsedMs = Date.now() - tStart;
+
+      expect(elapsedMs).toBeLessThan(6_000);
+      expect(host.wsUrls.filter(isPublicMqttUrl)).toEqual([]);
+      expect(guest.wsUrls.filter(isPublicMqttUrl)).toEqual([]);
+    } finally {
+      await guest.context.close();
+      await host.context.close();
+    }
+  });
+
+  test('8. Outline minimap hover highlights corresponding popup item, direct line click jumps to heading, and clicking empty track jumps to range', async ({
+    browser,
+  }) => {
+    const peer = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    try {
+      await peer.page.goto('/');
+      const doc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(doc).toBeVisible({ timeout: 15_000 });
+
+      // Switch to Raw Source to replace the buffer with a tall multi-section document, then return to Doc
+      await peer.page.getByRole('button', { name: /^Source$/i }).click();
+      const cmContent = peer.page.locator('.cm-content');
+      await expect(cmContent).toBeVisible();
+      await cmContent.click();
+      const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+      await peer.page.keyboard.press(selectAllShortcut);
+      await peer.page.keyboard.press('Backspace');
+
+      const longMd = [
+        '# Top Document Title',
+        '',
+        ...Array.from(
+          { length: 22 },
+          (_, i) => `Intro filler paragraph ${i + 1} with plenty of vertical spacing.\n`,
+        ),
+        '## Middle Section Anchor',
+        '',
+        ...Array.from(
+          { length: 22 },
+          (_, i) => `Middle filler paragraph ${i + 1} with plenty of vertical spacing.\n`,
+        ),
+        '## Deep Bottom Target',
+        '',
+        ...Array.from({ length: 16 }, (_, i) => `Bottom filler paragraph ${i + 1}.\n`),
+      ].join('\n');
+
+      await peer.page.keyboard.insertText(longMd);
+      await peer.page.getByRole('button', { name: /^Doc$/i }).click();
+      await expect(doc).toContainText('Deep Bottom Target', { timeout: 10_000 });
+
+      // Collapse the pinned Outline sidebar so the floating minimap is active
+      const hideOutlineBtn = peer.page.getByRole('button', { name: /Hide document outline/i }).first();
+      if (await hideOutlineBtn.isVisible().catch(() => false)) {
+        await hideOutlineBtn.click();
+      }
+
+      // Hover the 3rd minimap line indicator ("Deep Bottom Target", index 2)
+      const minimapLine = peer.page.locator('[data-minimap-heading-index="2"]');
+      await expect(minimapLine).toBeVisible({ timeout: 10_000 });
+      await minimapLine.hover();
+
+      // The floating outline popup should open and highlight the matching item (index 2)
+      const popupItem = peer.page.locator('[data-outline-popup-index="2"]');
+      await expect(popupItem).toBeVisible({ timeout: 5_000 });
+      await expect(popupItem).toHaveAttribute('data-minimap-hovered', 'true');
+      await expect(popupItem).toContainText('Deep Bottom Target');
+
+      // Direct click on the minimap line indicator should scroll directly to "Deep Bottom Target"
+      await minimapLine.click();
+      await peer.page.waitForFunction(() => {
+        const heading = document.querySelector('[data-heading-slug="deep-bottom-target"]');
+        if (!heading) return false;
+        const rect = heading.getBoundingClientRect();
+        return rect.top >= 0 && rect.top < window.innerHeight * 0.7;
+      }, undefined, { timeout: 5_000 });
+
+      // Clicking the top padding of the minimap track (NOT hitting any heading line indicator)
+      // should still jump cleanly back toward the top range!
+      const minimapTrack = peer.page.getByRole('slider').first();
+      const trackBox = await minimapTrack.boundingBox();
+      expect(trackBox).not.toBeNull();
+      await peer.page.mouse.click(trackBox!.x + trackBox!.width - 2, trackBox!.y + 2);
+      await peer.page.waitForFunction(() => {
+        const scroller = document
+          .querySelector('.markdown-prose')
+          ?.closest('[class*="overflow-y-auto"]') as HTMLElement | null;
+        return Boolean(scroller && scroller.scrollTop < 120);
+      }, undefined, { timeout: 5_000 });
+    } finally {
+      await peer.context.close();
+    }
+  });
+
+  test('9. Click peer to follow cursor across P2P contexts and jump back to own cursor', async ({
+    browser,
+  }) => {
+    const host = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    const guest = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    await host.page.setViewportSize({ width: 1400, height: 800 });
+    await guest.page.setViewportSize({ width: 1400, height: 800 });
+
+    try {
+      await host.page.goto('/');
+      const hostDoc = host.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(hostDoc).toBeVisible({ timeout: 15_000 });
+
+      // Build a tall document so top and bottom are well outside a single viewport
+      await host.page.getByRole('button', { name: /^Source$/i }).click();
+      const hostCm = host.page.locator('.cm-content');
+      await expect(hostCm).toBeVisible();
+      await hostCm.click();
+      const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+      await host.page.keyboard.press(selectAllShortcut);
+      await host.page.keyboard.press('Backspace');
+      const tallMd = [
+        '# Start Anchor Top',
+        '',
+        ...Array.from(
+          { length: 42 },
+          (_, i) => `Filler paragraph number ${i + 1} to guarantee real vertical scroll distance.\n`,
+        ),
+        '## Far Bottom Section',
+        '',
+        'Target paragraph at the very bottom for peer cursor follow test.',
+      ].join('\n');
+      await host.page.keyboard.insertText(tallMd);
+      await host.page.getByRole('button', { name: /^Doc$/i }).click();
+      await expect(hostDoc).toContainText('Far Bottom Section', { timeout: 10_000 });
+
+      // Open Anyone · Edit mode and join from Guest
+      await openRoomAccessTab(host.page);
+      await host.page.getByRole('radio', { name: /Anyone · Edit/i }).click();
+      await host.page.waitForFunction(() => window.location.hash.includes('k='));
+
+      await guest.page.goto(host.page.url());
+      const guestDoc = guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(guestDoc).toContainText('Far Bottom Section', { timeout: 15_000 });
+
+      // Host places own cursor at the very top heading and stays scrolled at top
+      const hostTopHeading = hostDoc.locator('h1').first();
+      await hostTopHeading.scrollIntoViewIfNeeded();
+      await hostTopHeading.click();
+
+      // Guest scrolls to the bottom and clicks inside the final paragraph so Guest's cursor is at the bottom
+      const guestBottomParagraph = guestDoc.getByText('Target paragraph at the very bottom');
+      await guestBottomParagraph.scrollIntoViewIfNeeded();
+      await guestBottomParagraph.click();
+      await guest.page.keyboard.type(' ');
+
+      // On Host (1400px wide = xl+), click the remote peer pill in the header to follow Guest
+      const remotePeerBtn = host.page
+        .locator('header button[aria-label^="Click to follow "]')
+        .first();
+      await expect(remotePeerBtn).toBeVisible({ timeout: 10_000 });
+      await remotePeerBtn.click();
+
+      // Following banner appears and Host viewport scrolls down to show "Far Bottom Section"
+      await expect(host.page.getByTestId('following-peer-banner')).toBeVisible({ timeout: 5_000 });
+      await host.page.waitForFunction(() => {
+        const heading = document.querySelector('[data-heading-slug="far-bottom-section"]');
+        if (!heading) return false;
+        const rect = heading.getBoundingClientRect();
+        return rect.top >= -40 && rect.top < window.innerHeight;
+      }, undefined, { timeout: 8_000 });
+
+      // Clicking "My cursor" pill stops following and scrolls Host smoothly back to top heading
+      await host.page.getByTestId('return-to-my-cursor').click();
+      await expect(host.page.getByTestId('following-peer-banner')).toBeHidden();
+      await host.page.waitForFunction(() => {
+        const h1 = document.querySelector('.markdown-prose h1');
+        if (!h1) return false;
+        const rect = h1.getBoundingClientRect();
+        return rect.top >= 0 && rect.top < window.innerHeight * 0.7;
+      }, undefined, { timeout: 8_000 });
+
+      // Scroll away manually and verify standalone "My cursor" floating pill appears and StatusBar jump works
+      await host.page.evaluate(() => {
+        const scroller = document
+          .querySelector('.markdown-prose')
+          ?.closest('[class*="overflow-y-auto"]') as HTMLElement | null;
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+      await expect(host.page.getByTestId('return-to-my-cursor')).toBeVisible({ timeout: 5_000 });
+      await host.page.getByTestId('statusbar-jump-cursor').click();
+      await host.page.waitForFunction(() => {
+        const h1 = document.querySelector('.markdown-prose h1');
+        if (!h1) return false;
+        const rect = h1.getBoundingClientRect();
+        return rect.top >= 0 && rect.top < window.innerHeight * 0.7;
+      }, undefined, { timeout: 8_000 });
+    } finally {
+      await guest.context.close();
+      await host.context.close();
+    }
+  });
+
+  test('10. Opening /?gist=<id> and /?gist=<owner>/<id> loads Gist content, language & filename automatically', async ({
+    browser,
+  }) => {
+    const peer = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    try {
+      await peer.context.route('https://api.github.com/gists/6cad326836d38bd3a7ae', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: '6cad326836d38bd3a7ae',
+            html_url: 'https://gist.github.com/octocat/6cad326836d38bd3a7ae',
+            description: 'Gist E2E Test',
+            owner: { login: 'octocat' },
+            updated_at: '2026-12-19T00:00:00Z',
+            files: {
+              'guide.md': {
+                filename: 'guide.md',
+                language: 'Markdown',
+                content: '# Hello From Gist\n\nLoaded cleanly via ?gist= parameter!',
+                size: 56,
+              },
+              'demo.py': {
+                filename: 'demo.py',
+                language: 'Python',
+                content: 'print("hello from gist python file")',
+                size: 36,
+              },
+            },
+          }),
+        });
+      });
+
+      // 1. Bare ?gist=<id> loads the Markdown Gist and displays filename
+      await peer.page.goto('/?gist=6cad326836d38bd3a7ae');
+      const doc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(doc).toContainText('Hello From Gist', { timeout: 10_000 });
+      await expect(doc).toContainText('Loaded cleanly via ?gist= parameter!');
+      await expect(peer.page.getByText('guide.md').first()).toBeVisible();
+
+      // 2. Shorthand ?gist=<owner>/<id>&file=demo.py loads the requested Python file directly
+      await peer.page.goto('/?gist=octocat/6cad326836d38bd3a7ae&file=demo.py');
+      const cmContent = peer.page.locator('.cm-content');
+      await expect(cmContent).toContainText('hello from gist python file', { timeout: 10_000 });
+      await expect(peer.page.getByText('demo.py').first()).toBeVisible();
+    } finally {
+      await peer.context.close();
+    }
+  });
 });
