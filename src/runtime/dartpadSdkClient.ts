@@ -300,6 +300,25 @@ export class DartPadSdkSession {
     });
   }
 
+  async pubGet(workspaceId: number): Promise<string> {
+    try {
+      const res = await this.call('workspace/pub', {
+        workspaceId,
+        path: '.',
+        command: 'get',
+        args: ['--offline'],
+      });
+      return typeof res.log === 'string' ? res.log : '';
+    } catch {
+      const res = await this.call('workspace/pub', {
+        workspaceId,
+        path: '.',
+        command: 'get',
+      });
+      return typeof res.log === 'string' ? res.log : '';
+    }
+  }
+
   async writeMainDart(workspaceId: number, mainDartCode: string): Promise<void> {
     await this.call('workspace/writeFileFromText', {
       workspaceId,

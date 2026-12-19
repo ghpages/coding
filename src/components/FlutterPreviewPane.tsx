@@ -148,9 +148,13 @@ export function FlutterPreviewPane({
         const { workspaceId } = await session.createWorkspace();
         sdkWorkspaceIdRef.current = workspaceId;
 
+        setPreviewDetail('Resolving Flutter packages…');
+        onRunStatus?.('running', 'Resolving Flutter packages…');
+        await session.writeFlutterProject(workspaceId, latestCodeRef.current);
+        await session.pubGet(workspaceId);
+
         setPreviewDetail('Compiling Flutter in browser…');
         onRunStatus?.('running', 'Compiling Flutter in browser…');
-        await session.writeFlutterProject(workspaceId, latestCodeRef.current);
 
         const { sandboxId } = await session.connectSandbox(workspaceId, sandboxPort);
         sdkSandboxIdRef.current = sandboxId;
