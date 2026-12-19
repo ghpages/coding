@@ -35,6 +35,7 @@ export interface ShowcaseDemoItem {
   desc: string;
   bullets: string[];
   image: string;
+  video?: string;
   alt: string;
   device?: 'browser' | 'phone';
 }
@@ -191,7 +192,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         replay: 'Replay',
       },
       demosHeading: 'See what you can do inside a single note',
-      demosSubheading: 'Click any tab below to preview real screenshots from the live editor — click any image to zoom.',
+      demosSubheading: 'Real live screencasts and screenshots from the editor — click any image to zoom.',
       clickToZoom: 'Click image to zoom',
       demos: [
         {
@@ -212,17 +213,18 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
         {
           id: 'collab',
-          tabLabel: 'Live Co-Editing',
-          tag: 'E2EE Multi-User',
-          title: 'Co-edit in real time with author color bars, presence & Host Approval',
-          desc: 'Share the room link and watch teammates join live. Every participant gets a customizable name and color, author bars show who wrote each section, and Host Approval keeps private sessions locked to invited guests.',
+          tabLabel: 'Live Co-Editing & Draw',
+          tag: 'Live Screencast · E2EE',
+          title: 'Type side-by-side with live colored cursors, author bars & on-page drawing',
+          desc: 'Share the room link and watch teammates type alongside you in real time. Every participant gets a custom name and color, author bars show who wrote each paragraph, and one click on Draw lets you circle or point at anything right on the note.',
           bullets: [
-            'Real-time Yjs CRDT co-editing with live presence badges & cursors',
-            'Custom display names, personal colors & per-block author attribution bars',
-            'Inline comments, Host Approval (SAS verification) & 4-hour Timed Mode',
+            'Simultaneous multi-user typing with live colored remote cursors & presence',
+            'Per-block author color bars so everyone sees who added each section',
+            'Instant Draw Over Note annotations (rectangles, arrows, pens) synced live via Yjs',
           ],
           image: './docs-demos/demo-collab.webp',
-          alt: 'Two collaborators (MintRobin and IvoryRobin) co-editing a Markdown document with author color bars and Host Approval',
+          video: './docs-demos/demo-collab-draw.mp4',
+          alt: 'Live screencast of two collaborators typing simultaneously with colored cursors, author bars, and real-time drawing annotations',
           device: 'browser',
         },
         {
@@ -632,7 +634,7 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         replay: '重播',
       },
       demosHeading: '一頁筆記就能做到這些事',
-      demosSubheading: '點選下方分頁查看真實操作截圖（點擊圖片可放大檢視）：',
+      demosSubheading: '往下捲動直接看真實操作錄屏與實拍截圖（點擊圖片可放大檢視）：',
       clickToZoom: '點擊圖片可放大',
       demos: [
         {
@@ -653,17 +655,18 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
         },
         {
           id: 'collab',
-          tabLabel: '多人即時共筆',
-          tag: '端對端加密協作',
-          title: '即時多人共筆、作者代表色標記、行內留言與核准制',
-          desc: '把連結分享給夥伴就能立即一起編輯。每個人都能自訂名字與代表色，段落左側即時標示作者色條；重要會議還能開啟「主辦核准制」或 4 小時限時自動清除。',
+          tabLabel: '多人即時共筆 & 繪圖',
+          tag: '真實共筆錄屏 · E2EE',
+          title: '自己與夥伴同時輸入、即時彩色游標、作者色條與邊看邊畫',
+          desc: '把連結分享給夥伴就能立即一起編輯：同時在不同段落輸入時，可以即時看到對方的彩色游標與作者顏色標記；討論重點不夠清楚時，點一下「繪圖」就能直接在文章上畫方框、箭頭即時同步。',
           bullets: [
-            '多人即時同步編輯，頂部顯示在線名單、即時游標與自訂代表色',
-            '段落左側顯示作者顏色標記，誰補充了哪一段一目了然',
-            '支援行內留言討論、主辦核准制（SAS 驗證碼）與 4 小時限時模式',
+            '多人同時輸入即時同步，清楚看到對方的彩色游標與在線名單',
+            '段落左側即時顯示不同作者的代表色條，誰寫了哪一段一目了然',
+            '內建即時繪圖標註（方框、箭頭、畫筆）與一鍵白板，邊討論邊畫重點',
           ],
           image: './docs-demos/demo-collab.webp',
-          alt: '兩人即時共筆 Markdown 文件畫面，顯示在線夥伴徽章、作者顏色標記與核准編輯狀態',
+          video: './docs-demos/demo-collab-draw.mp4',
+          alt: '真實雙人即時共筆錄屏，展示雙方同時輸入、遠端彩色游標、不同作者代表色條與即時繪圖方框箭頭標註',
           device: 'browser',
         },
         {

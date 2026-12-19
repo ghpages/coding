@@ -69,7 +69,6 @@ export function DocsApp() {
   const [locale, setLocale] = useState<DocsLocale>(detectInitialLocale);
   const [theme, setTheme] = useState<ThemeMode>(() => loadSavedSettings().theme);
   const [view, setView] = useState<DocsView>(detectInitialView);
-  const [activeDemoId, setActiveDemoId] = useState<string>('markdown');
   const [videoPlaying, setVideoPlaying] = useState(true);
   const [lightboxDemo, setLightboxDemo] = useState<ShowcaseDemoItem | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -115,8 +114,6 @@ export function DocsApp() {
   }, [lightboxDemo]);
 
   const copy = DOCS_CONTENT[locale];
-  const activeDemo =
-    copy.intro.demos.find((d) => d.id === activeDemoId) ?? copy.intro.demos[0];
   const techSections = copy.sections.filter((s) => s.id !== 'overview');
 
   const switchToView = (nextView: DocsView, sectionId?: string) => {
@@ -403,8 +400,8 @@ export function DocsApp() {
               </p>
             </section>
 
-            {/* Interactive SPA Demo Showcase */}
-            <section id="demos" className="scroll-mt-[76px] space-y-6">
+            {/* Flattened Editorial Demo Showcase (no tabs, alternating rows) */}
+            <section id="demos" className="scroll-mt-[76px] space-y-8">
               <div className="text-center space-y-2">
                 <h2 className="m-0 text-[22px] sm:text-[28px] font-bold tracking-[-0.02em] text-[var(--fg-default)]">
                   {copy.intro.demosHeading}
@@ -414,107 +411,129 @@ export function DocsApp() {
                 </p>
               </div>
 
-              {/* Feature Demo Tabs */}
-              <div
-                role="tablist"
-                aria-label="Interactive feature demos"
-                className="flex flex-wrap items-center justify-center gap-2"
-              >
-                {copy.intro.demos.map((demo) => {
-                  const isActive = demo.id === activeDemo.id;
+              <div className="space-y-6 sm:space-y-8">
+                {copy.intro.demos.map((demo, idx) => {
+                  const mediaFirst = idx % 2 === 1;
                   return (
-                    <button
+                    <article
                       key={demo.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      onClick={() => setActiveDemoId(demo.id)}
-                      className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 text-[13px] font-medium cursor-pointer transition-all ${
-                        isActive
-                          ? 'border-[var(--accent-fg)] bg-[var(--accent-subtle)] text-[var(--accent-fg)] shadow-xs'
-                          : 'border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] text-[var(--fg-muted)] hover:border-[var(--fg-subtle)] hover:text-[var(--fg-default)]'
-                      }`}
+                      className="grid grid-cols-1 lg:grid-cols-12 items-center gap-6 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] p-4 sm:p-6"
                     >
-                      {demo.device === 'phone' && (
-                        <Smartphone className="h-3.5 w-3.5" aria-hidden="true" />
-                      )}
-                      <span>{demo.tabLabel}</span>
-                    </button>
+                      <div
+                        className={`lg:col-span-5 space-y-4 ${
+                          mediaFirst ? 'lg:order-2' : 'lg:order-1'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <Badge
+                            variant={demo.video ? 'done' : 'accent'}
+                            className="font-mono text-[11px]"
+                          >
+                            {demo.tag}
+                          </Badge>
+                          {demo.device === 'phone' && (
+                            <Smartphone
+                              className="h-3.5 w-3.5 text-[var(--fg-muted)]"
+                              aria-hidden="true"
+                            />
+                          )}
+                        </div>
+                        <h3 className="m-0 text-[19px] sm:text-[22px] font-semibold leading-[1.3] text-[var(--fg-default)]">
+                          {demo.title}
+                        </h3>
+                        <p className="m-0 text-[14px] leading-relaxed text-[var(--fg-muted)]">
+                          {demo.desc}
+                        </p>
+                        <ul className="m-0 list-none space-y-2 p-0 text-[13.5px] text-[var(--fg-default)]">
+                          {demo.bullets.map((b) => (
+                            <li key={b} className="flex items-start gap-2">
+                              <Check
+                                className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success-fg)]"
+                                aria-hidden="true"
+                              />
+                              <span>{b}</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+
+                      <div
+                        className={`lg:col-span-7 flex flex-col items-center ${
+                          mediaFirst ? 'lg:order-1' : 'lg:order-2'
+                        }`}
+                      >
+                        {demo.video ? (
+                          <div className="w-full overflow-hidden rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] shadow-[0_14px_34px_-16px_rgba(0,0,0,0.45)]">
+                            <div className="flex items-center justify-between border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-3 py-1.5">
+                              <span className="inline-flex items-center gap-1.5" aria-hidden="true">
+                                <span className="h-2 w-2 rounded-full bg-[#ff5f56]/80" />
+                                <span className="h-2 w-2 rounded-full bg-[#ffbd2e]/80" />
+                                <span className="h-2 w-2 rounded-full bg-[#27c93f]/80" />
+                              </span>
+                              <span className="font-mono text-[10.5px] text-[var(--fg-muted)]">
+                                {copy.intro.video.badge}
+                              </span>
+                            </div>
+                            <video
+                              src={demo.video}
+                              poster={demo.image}
+                              autoPlay
+                              muted
+                              loop
+                              playsInline
+                              controls
+                              preload="metadata"
+                              className="block w-full bg-[#0d1117]"
+                            />
+                          </div>
+                        ) : demo.device === 'phone' ? (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxDemo(demo)}
+                            className="group relative mx-auto w-[240px] sm:w-[270px] overflow-hidden rounded-[28px] border-[6px] border-[var(--border-default)] bg-[#0d1117] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.5)] cursor-zoom-in transition-transform hover:scale-[1.01]"
+                            aria-label={copy.intro.clickToZoom}
+                          >
+                            <img
+                              src={demo.image}
+                              alt={demo.alt}
+                              loading="lazy"
+                              className="block w-full h-auto"
+                            />
+                            <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
+                              <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                              <span>{copy.intro.clickToZoom}</span>
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setLightboxDemo(demo)}
+                            className="group relative w-full overflow-hidden rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] shadow-[0_14px_34px_-16px_rgba(0,0,0,0.45)] cursor-zoom-in text-left transition-transform hover:scale-[1.005]"
+                            aria-label={copy.intro.clickToZoom}
+                          >
+                            <div className="flex items-center justify-between border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-3 py-1.5">
+                              <span className="inline-flex items-center gap-1.5" aria-hidden="true">
+                                <span className="h-2 w-2 rounded-full bg-[#ff5f56]/80" />
+                                <span className="h-2 w-2 rounded-full bg-[#ffbd2e]/80" />
+                                <span className="h-2 w-2 rounded-full bg-[#27c93f]/80" />
+                              </span>
+                              <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] group-hover:text-[var(--accent-fg)] transition-colors">
+                                <Maximize2 className="h-3 w-3" aria-hidden="true" />
+                                <span>{copy.intro.clickToZoom}</span>
+                              </span>
+                            </div>
+                            <img
+                              src={demo.image}
+                              alt={demo.alt}
+                              loading="lazy"
+                              className="block w-full h-auto"
+                            />
+                          </button>
+                        )}
+                      </div>
+                    </article>
                   );
                 })}
-              </div>
-
-              {/* Active Demo Stage */}
-              <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-6 rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] p-4 sm:p-6">
-                <div className="lg:col-span-5 space-y-4">
-                  <Badge variant="accent" className="font-mono text-[11px]">
-                    {activeDemo.tag}
-                  </Badge>
-                  <h3 className="m-0 text-[19px] sm:text-[22px] font-semibold leading-[1.3] text-[var(--fg-default)]">
-                    {activeDemo.title}
-                  </h3>
-                  <p className="m-0 text-[14px] leading-relaxed text-[var(--fg-muted)]">
-                    {activeDemo.desc}
-                  </p>
-                  <ul className="m-0 list-none space-y-2 p-0 text-[13.5px] text-[var(--fg-default)]">
-                    {activeDemo.bullets.map((b) => (
-                      <li key={b} className="flex items-start gap-2">
-                        <Check
-                          className="mt-0.5 h-4 w-4 shrink-0 text-[var(--success-fg)]"
-                          aria-hidden="true"
-                        />
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-
-                <div className="lg:col-span-7 flex flex-col items-center">
-                  {activeDemo.device === 'phone' ? (
-                    <button
-                      type="button"
-                      onClick={() => setLightboxDemo(activeDemo)}
-                      className="group relative mx-auto w-[250px] sm:w-[276px] overflow-hidden rounded-[28px] border-[6px] border-[var(--border-default)] bg-[#0d1117] shadow-[0_18px_40px_-16px_rgba(0,0,0,0.5)] cursor-zoom-in transition-transform hover:scale-[1.01]"
-                      aria-label={copy.intro.clickToZoom}
-                    >
-                      <img
-                        src={activeDemo.image}
-                        alt={activeDemo.alt}
-                        loading="lazy"
-                        className="block w-full h-auto"
-                      />
-                      <span className="pointer-events-none absolute right-2.5 bottom-2.5 inline-flex items-center gap-1 rounded-full bg-black/70 px-2.5 py-1 text-[11px] font-medium text-white opacity-0 transition-opacity group-hover:opacity-100">
-                        <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                        <span>{copy.intro.clickToZoom}</span>
-                      </span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => setLightboxDemo(activeDemo)}
-                      className="group relative w-full overflow-hidden rounded-[10px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] shadow-[0_14px_34px_-16px_rgba(0,0,0,0.45)] cursor-zoom-in text-left transition-transform hover:scale-[1.005]"
-                      aria-label={copy.intro.clickToZoom}
-                    >
-                      <div className="flex items-center justify-between border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-3 py-1.5">
-                        <span className="inline-flex items-center gap-1.5" aria-hidden="true">
-                          <span className="h-2 w-2 rounded-full bg-[#ff5f56]/80" />
-                          <span className="h-2 w-2 rounded-full bg-[#ffbd2e]/80" />
-                          <span className="h-2 w-2 rounded-full bg-[#27c93f]/80" />
-                        </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] text-[var(--fg-muted)] group-hover:text-[var(--accent-fg)] transition-colors">
-                          <Maximize2 className="h-3 w-3" aria-hidden="true" />
-                          <span>{copy.intro.clickToZoom}</span>
-                        </span>
-                      </div>
-                      <img
-                        src={activeDemo.image}
-                        alt={activeDemo.alt}
-                        loading="lazy"
-                        className="block w-full h-auto"
-                      />
-                    </button>
-                  )}
-                </div>
               </div>
             </section>
 
