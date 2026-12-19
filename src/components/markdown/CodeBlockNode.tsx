@@ -297,7 +297,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
       <div
         contentEditable={false}
         onMouseDown={(e) => e.stopPropagation()}
-        className="flex h-[32px] items-center justify-between gap-2 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-2.5 select-none"
+        className="flex min-h-[34px] sm:min-h-[32px] flex-wrap sm:flex-nowrap items-center justify-between gap-1.5 sm:gap-2 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-2 sm:px-2.5 py-1 sm:py-0 select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
           {readOnly ? (
@@ -312,7 +312,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
                 const next = e.target.value;
                 updateAttributes({ language: next === 'plaintext' ? null : next });
               }}
-              className="h-[22px] max-w-[140px] rounded-[4px] border border-transparent bg-transparent px-1 font-mono text-[11px] font-medium text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--control-bg)] hover:text-[var(--fg-default)] focus:border-[var(--accent-fg)] focus:outline-none cursor-pointer"
+              className="h-[22px] max-w-[112px] sm:max-w-[140px] rounded-[4px] border border-transparent bg-transparent px-1 font-mono text-[11px] font-medium text-[var(--fg-muted)] hover:border-[var(--border-default)] hover:bg-[var(--control-bg)] hover:text-[var(--fg-default)] focus:border-[var(--accent-fg)] focus:outline-none cursor-pointer"
             >
               {!hasOption && rawLang && <option value={selectValue}>{rawLang}</option>}
               {CODE_BLOCK_LANGUAGES.map((opt) => (
@@ -444,12 +444,12 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             {copied ? (
               <>
                 <Check className="h-3 w-3 text-[var(--success-fg)]" />
-                <span className="text-[var(--success-fg)]">Copied</span>
+                <span className="hidden sm:inline text-[var(--success-fg)]">Copied</span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>Copy</span>
+                <span className="hidden sm:inline">Copy</span>
               </>
             )}
           </button>
@@ -524,7 +524,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
         <div
           className={`code-block-editor-pane flex min-w-0 ${
             isFlutterSideBySide
-              ? 'md:max-h-[520px] md:overflow-y-auto md:border-r md:border-[var(--border-default)]'
+              ? 'max-h-[260px] overflow-y-auto md:max-h-[520px] md:border-r md:border-[var(--border-default)]'
               : ''
           } ${showCodeEditor ? '' : 'hidden'}`}
         >
@@ -532,13 +532,13 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             contentEditable={false}
             aria-hidden="true"
             data-testid="code-block-line-numbers"
-            className="code-block-line-numbers hidden shrink-0 select-none border-r border-[var(--border-muted)] bg-[var(--bg-canvas-inset)]/50 px-2.5 pt-5 pb-3.5 text-right font-mono text-[13px] leading-[1.6] tabular-nums text-[var(--fg-subtle)]"
+            className="code-block-line-numbers hidden shrink-0 select-none border-r border-[var(--border-muted)] bg-[var(--bg-canvas-inset)]/50 px-1.5 sm:px-2.5 pt-3.5 sm:pt-5 pb-3 sm:pb-3.5 text-right font-mono text-[12px] sm:text-[13px] leading-[1.6] tabular-nums text-[var(--fg-subtle)]"
           >
             {Array.from({ length: lineCount }, (_, idx) => (
               <div key={idx}>{idx + 1}</div>
             ))}
           </div>
-          <pre className="m-0 min-w-0 flex-1 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)]">
+          <pre className="m-0 min-w-0 flex-1 overflow-x-auto bg-transparent px-2.5 sm:px-3.5 pt-3.5 sm:pt-5 pb-3 sm:pb-3.5 font-mono text-[12px] sm:text-[13px] leading-[1.6] text-[var(--fg-default)]">
             <NodeViewContent<'code'>
               as="code"
               className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
@@ -554,8 +554,8 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             data-layout={isFlutterSideBySide ? 'side-by-side' : 'stacked'}
             className={`flex flex-col bg-[var(--bg-canvas-default)] ${
               isFlutterSideBySide
-                ? 'h-[480px] md:h-[520px] border-t border-[var(--border-default)] md:border-t-0'
-                : 'h-[480px]'
+                ? 'h-[360px] sm:h-[440px] md:h-[520px] border-t border-[var(--border-default)] md:border-t-0'
+                : 'h-[380px] sm:h-[460px]'
             } ${showFlutterPreview ? '' : 'hidden'}`}
           >
             <Suspense

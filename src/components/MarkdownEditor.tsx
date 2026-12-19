@@ -3101,7 +3101,7 @@ export function MarkdownEditor({
             setHoverCommentTrigger(null);
             setHoveredHeadingSlug(null);
           }}
-          className="h-full overflow-y-auto overflow-x-hidden pl-12 pr-4 sm:pl-14 sm:pr-8 py-6 sm:py-9"
+          className="h-full overflow-y-auto overflow-x-hidden px-3 sm:pl-14 sm:pr-8 py-4 sm:py-9"
         >
           <div
             className={`relative mx-auto flex items-start justify-center gap-5 ${
@@ -3114,7 +3114,9 @@ export function MarkdownEditor({
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
             data-code-wrap={lineWrap ? 'on' : 'off'}
-            className={`relative pl-10 sm:pl-12 pr-10 sm:pr-11 ${
+            className={`relative ${
+              showDocLineNumbers ? 'pl-8 pr-2' : 'pl-3 pr-2'
+            } sm:pl-12 sm:pr-11 ${
               showMarginComments && !canFloatCommentsInRightGutter
                 ? 'w-[740px] shrink-0'
                 : 'w-full max-w-[740px]'

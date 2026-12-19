@@ -412,9 +412,9 @@ export function FlutterPreviewPane({
   return (
     <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas-default)]">
       {/* Compact Flutter Web Preview Control Bar */}
-      <div className="flex flex-wrap shrink-0 items-center justify-between gap-1.5 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-subtle)] px-3 py-1.5 text-[11.5px]">
+      <div className="flex flex-wrap shrink-0 items-center justify-between gap-1 sm:gap-1.5 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-subtle)] px-2 sm:px-3 py-1.5 text-[11px] sm:text-[11.5px]">
         <div className="flex items-center gap-1.5 min-w-0">
-          <Badge variant={isPurePreview ? 'done' : 'default'} className="font-mono text-[10.5px]">
+          <Badge variant={isPurePreview ? 'done' : 'default'} className="font-mono text-[10px] sm:text-[10.5px] shrink-0">
             {modeBadgeLabel}
           </Badge>
           {previewState === 'loading' && (
@@ -432,10 +432,11 @@ export function FlutterPreviewPane({
                 variant="default"
                 size="sm"
                 onClick={() => void runFlutterPreview(mode !== 'sdk')}
-                className="h-[24px] px-2 text-[11px] gap-1"
+                aria-label={mode === 'sdk' ? 'Hot Restart Flutter preview' : 'Sync Flutter preview'}
+                className="h-[24px] px-1.5 sm:px-2 text-[11px] gap-1"
               >
                 <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                <span>{mode === 'sdk' ? 'Hot Restart' : 'Sync'}</span>
+                <span className="hidden sm:inline">{mode === 'sdk' ? 'Hot Restart' : 'Sync'}</span>
               </Button>
             </TooltipTrigger>
             <TooltipContent>
@@ -547,7 +548,7 @@ export function FlutterPreviewPane({
               <Server className="h-3 w-3" aria-hidden="true" />
               <span>2. Or Custom dart_services API URL (optional)</span>
             </label>
-            <div className="flex items-center gap-1.5">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-1.5">
               <Input
                 value={draftCompileUrl}
                 onChange={(e) => {
@@ -558,7 +559,7 @@ export function FlutterPreviewPane({
                 aria-label="Custom dart_services compile server URL"
                 className="h-[28px] flex-1 font-mono text-[11.5px]"
               />
-              <Button type="submit" variant="accent" size="sm" className="h-[28px] px-2.5 text-[11.5px]">
+              <Button type="submit" variant="accent" size="sm" className="h-[28px] px-2.5 text-[11.5px] shrink-0">
                 Save
               </Button>
             </div>
