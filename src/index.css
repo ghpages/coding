@@ -884,6 +884,26 @@
   top: 0.3em;
 }
 
+/* Code block line numbers follow the Markdown Doc line-number toggle */
+[data-doc-line-numbers="on"] .markdown-code-block .code-block-line-numbers {
+  display: block;
+}
+
+/* Code block soft-wrap follows the editor Wrap toggle */
+[data-code-wrap="on"] .markdown-code-block pre,
+[data-code-wrap="on"] .markdown-code-block pre code {
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+[data-code-wrap="off"] .markdown-code-block pre,
+[data-code-wrap="off"] .markdown-code-block pre code {
+  white-space: pre !important;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
 /* Collapsible Markdown Heading Sections */
 .markdown-prose > .md-section-hidden {
   display: none !important;

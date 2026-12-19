@@ -286,6 +286,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const showMermaidPreview = isMermaid && activeMermaidView !== 'code';
   const showOutputDrawer = runStatus !== 'idle' || outputEntries.length > 0;
   const hasCodeContent = node.textContent.trim().length > 0;
+  const lineCount = Math.max(1, node.textContent.split('\n').length);
 
   return (
     <NodeViewWrapper
@@ -520,18 +521,30 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             : undefined
         }
       >
-        <pre
-          className={`m-0 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)] ${
+        <div
+          className={`code-block-editor-pane flex min-w-0 ${
             isFlutterSideBySide
               ? 'md:max-h-[520px] md:overflow-y-auto md:border-r md:border-[var(--border-default)]'
               : ''
           } ${showCodeEditor ? '' : 'hidden'}`}
         >
-          <NodeViewContent<'code'>
-            as="code"
-            className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
-          />
-        </pre>
+          <div
+            contentEditable={false}
+            aria-hidden="true"
+            data-testid="code-block-line-numbers"
+            className="code-block-line-numbers hidden shrink-0 select-none border-r border-[var(--border-muted)] bg-[var(--bg-canvas-inset)]/50 px-2.5 pt-5 pb-3.5 text-right font-mono text-[13px] leading-[1.6] tabular-nums text-[var(--fg-subtle)]"
+          >
+            {Array.from({ length: lineCount }, (_, idx) => (
+              <div key={idx}>{idx + 1}</div>
+            ))}
+          </div>
+          <pre className="m-0 min-w-0 flex-1 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)]">
+            <NodeViewContent<'code'>
+              as="code"
+              className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
+            />
+          </pre>
+        </div>
 
         {flutterPreviewOpen && runnableLang === 'flutter' && (
           <div
