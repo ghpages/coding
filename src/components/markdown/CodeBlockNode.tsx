@@ -279,6 +279,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const activeMermaidView: MermaidViewMode = readOnly ? 'preview' : mermaidView;
   const showFlutterPreview =
     flutterPreviewOpen && runnableLang === 'flutter' && flutterView === 'preview';
+  const isFlutterSideBySide = showFlutterPreview && flutterPurePreview;
   const showCodeEditor =
     (!isMermaid || activeMermaidView !== 'preview') &&
     (!showFlutterPreview || flutterPurePreview);
@@ -512,47 +513,60 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
         </div>
       )}
 
-      <pre
-        className={`m-0 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)] ${
-          showCodeEditor ? '' : 'hidden'
-        }`}
+      <div
+        className={
+          isFlutterSideBySide
+            ? 'grid grid-cols-1 md:grid-cols-[minmax(0,1fr)_minmax(340px,46%)]'
+            : undefined
+        }
       >
-        <NodeViewContent<'code'>
-          as="code"
-          className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
-        />
-      </pre>
-
-      {flutterPreviewOpen && runnableLang === 'flutter' && (
-        <div
-          contentEditable={false}
-          onMouseDown={(e) => e.stopPropagation()}
-          data-testid="code-block-flutter-preview"
-          className={`flex h-[480px] flex-col bg-[var(--bg-canvas-default)] ${
-            flutterPurePreview ? 'border-t border-[var(--border-default)]' : ''
-          } ${showFlutterPreview ? '' : 'hidden'}`}
+        <pre
+          className={`m-0 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)] ${
+            isFlutterSideBySide
+              ? 'md:max-h-[520px] md:overflow-y-auto md:border-r md:border-[var(--border-default)]'
+              : ''
+          } ${showCodeEditor ? '' : 'hidden'}`}
         >
-          <Suspense
-            fallback={
-              <div className="flex flex-1 items-center justify-center gap-2 text-[12px] text-[var(--fg-muted)]">
-                <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" aria-hidden="true" />
-                <span>Loading Flutter preview…</span>
-              </div>
-            }
+          <NodeViewContent<'code'>
+            as="code"
+            className={canonical && canonical !== 'mermaid' ? `hljs language-${canonical}` : 'hljs'}
+          />
+        </pre>
+
+        {flutterPreviewOpen && runnableLang === 'flutter' && (
+          <div
+            contentEditable={false}
+            onMouseDown={(e) => e.stopPropagation()}
+            data-testid="code-block-flutter-preview"
+            data-layout={isFlutterSideBySide ? 'side-by-side' : 'stacked'}
+            className={`flex flex-col bg-[var(--bg-canvas-default)] ${
+              isFlutterSideBySide
+                ? 'h-[480px] md:h-[520px] border-t border-[var(--border-default)] md:border-t-0'
+                : 'h-[480px]'
+            } ${showFlutterPreview ? '' : 'hidden'}`}
           >
-            <LazyFlutterPreviewPane
-              code={node.textContent}
-              theme={docTheme}
-              runVersion={flutterRunVersion}
-              onPurePreviewModeChange={setFlutterPurePreview}
-              onClose={() => {
-                setFlutterPreviewOpen(false);
-                setFlutterView('code');
-              }}
-            />
-          </Suspense>
-        </div>
-      )}
+            <Suspense
+              fallback={
+                <div className="flex flex-1 items-center justify-center gap-2 text-[12px] text-[var(--fg-muted)]">
+                  <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" aria-hidden="true" />
+                  <span>Loading Flutter preview…</span>
+                </div>
+              }
+            >
+              <LazyFlutterPreviewPane
+                code={node.textContent}
+                theme={docTheme}
+                runVersion={flutterRunVersion}
+                onPurePreviewModeChange={setFlutterPurePreview}
+                onClose={() => {
+                  setFlutterPreviewOpen(false);
+                  setFlutterView('code');
+                }}
+              />
+            </Suspense>
+          </div>
+        )}
+      </div>
 
       {showOutputDrawer && (
         <div
