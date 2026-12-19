@@ -11,8 +11,10 @@ describe('flutterPreview helpers', () => {
     const dark = new URL(buildDartPadEmbedUrl('dark'));
     expect(dark.origin).toBe(DARTPAD_EMBED_ORIGIN);
     expect(dark.searchParams.get('embed')).toBe('true');
+    expect(dark.searchParams.get('sdk')).toBe('flutter');
+    expect(dark.searchParams.get('mode')).toBe('flutter');
     expect(dark.searchParams.get('theme')).toBe('dark');
-    expect(dark.searchParams.get('run')).toBe('true');
+    expect(dark.searchParams.get('panels')).toBe('+preview,-filetree,-tabs,-statusbar');
 
     const light = new URL(buildDartPadEmbedUrl('light'));
     expect(light.searchParams.get('theme')).toBe('light');

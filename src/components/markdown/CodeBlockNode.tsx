@@ -59,6 +59,7 @@ function getDocumentTheme(): ThemeMode {
 }
 
 type MermaidViewMode = 'preview' | 'split' | 'code';
+type FlutterViewMode = 'code' | 'preview';
 type BlockRunStatus = 'idle' | 'running' | 'ok' | 'error' | 'aborted';
 
 interface BlockOutputEntry {
@@ -101,6 +102,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const [pendingExternalConfirm, setPendingExternalConfirm] =
     useState<RunnableCodeLanguage | null>(null);
   const [flutterPreviewOpen, setFlutterPreviewOpen] = useState(false);
+  const [flutterView, setFlutterView] = useState<FlutterViewMode>('code');
   const [flutterRunVersion, setFlutterRunVersion] = useState(0);
   const [docTheme, setDocTheme] = useState<ThemeMode>(getDocumentTheme);
   const runHandleRef = useRef<CodeBlockRunHandle | null>(null);
@@ -134,6 +136,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     setPendingExternalConfirm(null);
     if (runnableLang !== 'flutter') {
       setFlutterPreviewOpen(false);
+      setFlutterView('code');
     }
     if (runHandleRef.current) {
       runHandleRef.current.stop();
@@ -190,6 +193,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
 
     if (lang === 'flutter') {
       setFlutterPreviewOpen(true);
+      setFlutterView('preview');
       setFlutterRunVersion((v) => v + 1);
       return;
     }
@@ -269,7 +273,9 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   };
 
   const activeMermaidView: MermaidViewMode = readOnly ? 'preview' : mermaidView;
-  const showCodeEditor = !isMermaid || activeMermaidView !== 'preview';
+  const showFlutterPreview =
+    flutterPreviewOpen && runnableLang === 'flutter' && flutterView === 'preview';
+  const showCodeEditor = (!isMermaid || activeMermaidView !== 'preview') && !showFlutterPreview;
   const showMermaidPreview = isMermaid && activeMermaidView !== 'code';
   const showOutputDrawer = runStatus !== 'idle' || outputEntries.length > 0;
   const hasCodeContent = node.textContent.trim().length > 0;
@@ -349,6 +355,41 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
                 onClick={() => setMermaidView('code')}
                 className={`inline-flex h-[18px] items-center gap-1 rounded-[3px] px-1.5 font-sans font-medium cursor-pointer transition-colors ${
                   activeMermaidView === 'code'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg-default)]'
+                }`}
+              >
+                <Code2 className="h-3 w-3" aria-hidden="true" />
+                <span>{t('mermaid.code')}</span>
+              </button>
+            </div>
+          )}
+
+          {flutterPreviewOpen && runnableLang === 'flutter' && (
+            <div
+              role="group"
+              aria-label="Flutter view mode"
+              className="inline-flex h-[22px] items-center rounded-[5px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] p-0.5 text-[10.5px]"
+            >
+              <button
+                type="button"
+                aria-pressed={flutterView === 'preview'}
+                onClick={() => setFlutterView('preview')}
+                className={`inline-flex h-[18px] items-center gap-1 rounded-[3px] px-1.5 font-sans font-medium cursor-pointer transition-colors ${
+                  flutterView === 'preview'
+                    ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
+                    : 'text-[var(--fg-muted)] hover:text-[var(--fg-default)]'
+                }`}
+              >
+                <Eye className="h-3 w-3" aria-hidden="true" />
+                <span>{t('mermaid.preview')}</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={flutterView === 'code'}
+                onClick={() => setFlutterView('code')}
+                className={`inline-flex h-[18px] items-center gap-1 rounded-[3px] px-1.5 font-sans font-medium cursor-pointer transition-colors ${
+                  flutterView === 'code'
                     ? 'bg-[var(--accent-subtle)] text-[var(--accent-fg)]'
                     : 'text-[var(--fg-muted)] hover:text-[var(--fg-default)]'
                 }`}
@@ -481,7 +522,9 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           contentEditable={false}
           onMouseDown={(e) => e.stopPropagation()}
           data-testid="code-block-flutter-preview"
-          className="flex h-[480px] flex-col border-t border-[var(--border-default)] bg-[var(--bg-canvas-default)]"
+          className={`flex h-[480px] flex-col bg-[var(--bg-canvas-default)] ${
+            showFlutterPreview ? '' : 'hidden'
+          }`}
         >
           <Suspense
             fallback={
@@ -495,7 +538,10 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
               code={node.textContent}
               theme={docTheme}
               runVersion={flutterRunVersion}
-              onClose={() => setFlutterPreviewOpen(false)}
+              onClose={() => {
+                setFlutterPreviewOpen(false);
+                setFlutterView('code');
+              }}
             />
           </Suspense>
         </div>

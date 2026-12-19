@@ -20,8 +20,10 @@ export interface CustomFlutterCompileResult {
 export function buildDartPadEmbedUrl(theme: ThemeMode): string {
   const params = new URLSearchParams({
     embed: 'true',
+    sdk: 'flutter',
+    mode: 'flutter',
     theme: theme === 'light' ? 'light' : 'dark',
-    run: 'true',
+    panels: '+preview,-filetree,-tabs,-statusbar',
   });
   return `${DARTPAD_EMBED_ORIGIN}/?${params.toString()}`;
 }

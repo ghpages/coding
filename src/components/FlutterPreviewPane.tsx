@@ -392,6 +392,7 @@ export function FlutterPreviewPane({
             ref={iframeRef}
             title="Flutter Web Live Preview"
             src={isCustomMode ? customSandboxUrl : embedUrl}
+            allow="clipboard-read; clipboard-write"
             sandbox="allow-scripts allow-same-origin allow-popups allow-forms"
             onLoad={() => {
               if (!isCustomMode) {
