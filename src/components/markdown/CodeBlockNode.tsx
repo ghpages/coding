@@ -32,6 +32,7 @@ import {
 } from '@/hooks/useRuntimeExecution';
 import { copyText } from '@/lib/clipboard';
 import { LANGUAGE_META } from '@/lib/defaults';
+import { isPureFlutterPreviewMode } from '@/lib/flutterPreview';
 import { parseRoomFromLocation } from '@/lib/snapshot';
 import {
   CODE_BLOCK_LANGUAGES,
@@ -103,6 +104,9 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     useState<RunnableCodeLanguage | null>(null);
   const [flutterPreviewOpen, setFlutterPreviewOpen] = useState(false);
   const [flutterView, setFlutterView] = useState<FlutterViewMode>('code');
+  const [flutterPurePreview, setFlutterPurePreview] = useState<boolean>(() =>
+    isPureFlutterPreviewMode(),
+  );
   const [flutterRunVersion, setFlutterRunVersion] = useState(0);
   const [docTheme, setDocTheme] = useState<ThemeMode>(getDocumentTheme);
   const runHandleRef = useRef<CodeBlockRunHandle | null>(null);
@@ -275,7 +279,9 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const activeMermaidView: MermaidViewMode = readOnly ? 'preview' : mermaidView;
   const showFlutterPreview =
     flutterPreviewOpen && runnableLang === 'flutter' && flutterView === 'preview';
-  const showCodeEditor = (!isMermaid || activeMermaidView !== 'preview') && !showFlutterPreview;
+  const showCodeEditor =
+    (!isMermaid || activeMermaidView !== 'preview') &&
+    (!showFlutterPreview || flutterPurePreview);
   const showMermaidPreview = isMermaid && activeMermaidView !== 'code';
   const showOutputDrawer = runStatus !== 'idle' || outputEntries.length > 0;
   const hasCodeContent = node.textContent.trim().length > 0;
@@ -365,7 +371,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
             </div>
           )}
 
-          {flutterPreviewOpen && runnableLang === 'flutter' && (
+          {flutterPreviewOpen && runnableLang === 'flutter' && !flutterPurePreview && (
             <div
               role="group"
               aria-label="Flutter view mode"
@@ -523,8 +529,8 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
           onMouseDown={(e) => e.stopPropagation()}
           data-testid="code-block-flutter-preview"
           className={`flex h-[480px] flex-col bg-[var(--bg-canvas-default)] ${
-            showFlutterPreview ? '' : 'hidden'
-          }`}
+            flutterPurePreview ? 'border-t border-[var(--border-default)]' : ''
+          } ${showFlutterPreview ? '' : 'hidden'}`}
         >
           <Suspense
             fallback={
@@ -538,6 +544,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
               code={node.textContent}
               theme={docTheme}
               runVersion={flutterRunVersion}
+              onPurePreviewModeChange={setFlutterPurePreview}
               onClose={() => {
                 setFlutterPreviewOpen(false);
                 setFlutterView('code');

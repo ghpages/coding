@@ -2,6 +2,7 @@ import type { ThemeMode } from '@/types';
 
 export const DARTPAD_EMBED_ORIGIN = 'https://dartpad.dev';
 const FLUTTER_COMPILE_URL_STORAGE_KEY = 'coding-pages:flutter-compile-url';
+const FLUTTER_SDK_URL_STORAGE_KEY = 'coding-pages:flutter-sdk-url';
 
 export interface DartPadSourceMessage {
   type: 'sourceCode';
@@ -88,6 +89,52 @@ export function saveFlutterCompileUrl(raw: string): string {
     }
   }
   return normalized;
+}
+
+/**
+ * Returns the static DartPad SDK WebWorker bundle base URL (containing `worker.js`,
+ * `worker.wasm`, `sandbox.js`, `sdk.tar`, `version.json`), if configured via
+ * `localStorage` or `VITE_FLUTTER_SDK_URL`.
+ */
+export function getSavedFlutterSdkUrl(): string {
+  const envUrl =
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FLUTTER_SDK_URL ?? '';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const saved = localStorage.getItem(FLUTTER_SDK_URL_STORAGE_KEY);
+      if (saved !== null) {
+        return normalizeFlutterCompileUrl(saved) ?? '';
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalizeFlutterCompileUrl(envUrl) ?? '';
+}
+
+export function saveFlutterSdkUrl(raw: string): string {
+  const normalized = normalizeFlutterCompileUrl(raw) ?? '';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (!normalized) {
+        localStorage.removeItem(FLUTTER_SDK_URL_STORAGE_KEY);
+      } else {
+        localStorage.setItem(FLUTTER_SDK_URL_STORAGE_KEY, normalized);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+/**
+ * Returns `true` when Flutter preview renders ONLY the Flutter Webapp (no duplicate editor):
+ * either via a browser-side DartPad SDK WebWorker bundle (`sdkUrl`) or a custom `dart_services`
+ * compile server (`compileUrl`).
+ */
+export function isPureFlutterPreviewMode(): boolean {
+  return Boolean(getSavedFlutterSdkUrl() || getSavedFlutterCompileUrl());
 }
 
 interface DartServicesResponse {
