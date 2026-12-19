@@ -648,6 +648,9 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         ),
         '## Far Bottom Section',
         '',
+        '- Bullet item alpha for zero-shift caret check',
+        '- Bullet item beta for zero-shift caret check',
+        '',
         'Target paragraph at the very bottom for peer cursor follow test.',
       ].join('\n');
       await host.page.keyboard.insertText(tallMd);
@@ -721,6 +724,24 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       expect(labelClipCheck.found).toBe(true);
       expect(labelClipCheck.blockContentVisibility).toBe('visible');
       expect(labelClipCheck.topClippedBy).toBeNull();
+
+      // Regression: Moving a peer's cursor into a <ul> list item must cause 0px height/margin jump
+      const ulHeightBefore = await host.page.evaluate(() => {
+        const ul = document.querySelector('.markdown-prose ul');
+        return ul ? ul.getBoundingClientRect().height : 0;
+      });
+      expect(ulHeightBefore).toBeGreaterThan(20);
+
+      await guestDoc.getByText('Bullet item alpha for zero-shift caret check').click();
+      await host.page.waitForFunction(() => {
+        return Boolean(document.querySelector('.markdown-prose ul .collaboration-carets__caret'));
+      }, undefined, { timeout: 6_000 });
+
+      const ulHeightAfter = await host.page.evaluate(() => {
+        const ul = document.querySelector('.markdown-prose ul');
+        return ul ? ul.getBoundingClientRect().height : 0;
+      });
+      expect(Math.abs(ulHeightAfter - ulHeightBefore)).toBeLessThan(0.5);
 
       // Clicking "My cursor" pill stops following and scrolls Host smoothly back to top heading
       await host.page.getByTestId('return-to-my-cursor').click();

@@ -448,19 +448,9 @@
   margin-top: 0.85em;
 }
 
-/* Incremental browser paint: skip offscreen layout & paint for large Markdown documents */
-.markdown-prose > :not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
-  content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
-}
-
-/* Disable paint containment on blocks hosting remote cursor badges (or doc line numbers)
-   so cursor name labels sitting above line 1 of paragraphs/lists/quotes are never clipped. */
-.markdown-prose > :has(.collaboration-carets__caret),
-[data-doc-line-numbers="on"] .markdown-prose > * {
-  content-visibility: visible;
-}
-
+/* Keep stacking order cleanly above sibling blocks for remote collaborator cursor labels
+   without using content-visibility: auto (which imposes contain: layout/paint and causes
+   both top-clipping of name badges and BFC margin-collapsing height jumps). */
 .markdown-prose > :has(.collaboration-carets__caret) {
   position: relative;
   z-index: 2;
