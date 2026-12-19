@@ -4,6 +4,7 @@ import {
   buildDartPadEmbedUrl,
   buildDartPadSourceMessage,
   normalizeFlutterCompileUrl,
+  normalizeFlutterSdkUrl,
 } from './flutterPreview';
 
 describe('flutterPreview helpers', () => {
@@ -41,5 +42,19 @@ describe('flutterPreview helpers', () => {
     expect(normalizeFlutterCompileUrl('http://insecure.example.com')).toBeNull();
     expect(normalizeFlutterCompileUrl('javascript:alert(1)')).toBeNull();
     expect(normalizeFlutterCompileUrl('   ')).toBeNull();
+  });
+
+  it('resolves same-origin relative DartPad SDK paths to absolute URLs', () => {
+    expect(
+      normalizeFlutterSdkUrl('dartpad/flutter', 'https://example.com/?room=demo'),
+    ).toBe('https://example.com/dartpad/flutter');
+    expect(
+      normalizeFlutterSdkUrl('/coding/dartpad/flutter/', 'https://ghpages.github.io/coding/'),
+    ).toBe('https://ghpages.github.io/coding/dartpad/flutter');
+    expect(
+      normalizeFlutterSdkUrl('https://cdn.example.com/dartpad/flutter/'),
+    ).toBe('https://cdn.example.com/dartpad/flutter');
+    expect(normalizeFlutterSdkUrl('../escape')).toBeNull();
+    expect(normalizeFlutterSdkUrl('javascript:alert(1)')).toBeNull();
   });
 });

@@ -22,6 +22,7 @@ import {
   getSavedFlutterCompileUrl,
   getSavedFlutterSdkUrl,
   normalizeFlutterCompileUrl,
+  normalizeFlutterSdkUrl,
   saveFlutterCompileUrl,
   saveFlutterSdkUrl,
 } from '@/lib/flutterPreview';
@@ -360,9 +361,9 @@ export function FlutterPreviewPane({
 
     let nextSdk = '';
     if (trimmedSdk) {
-      const normalized = normalizeFlutterCompileUrl(trimmedSdk);
+      const normalized = normalizeFlutterSdkUrl(trimmedSdk);
       if (!normalized) {
-        setConfigError('SDK URL must use https://… or http://localhost:…');
+        setConfigError('SDK URL must be a relative path (e.g. dartpad/flutter), https://…, or http://localhost:…');
         return;
       }
       nextSdk = normalized;

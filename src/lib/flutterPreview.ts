@@ -1,4 +1,5 @@
 import type { ThemeMode } from '@/types';
+import { resolveAppAssetUrl } from './snapshot';
 
 export const DARTPAD_EMBED_ORIGIN = 'https://dartpad.dev';
 const FLUTTER_COMPILE_URL_STORAGE_KEY = 'coding-pages:flutter-compile-url';
@@ -92,6 +93,36 @@ export function saveFlutterCompileUrl(raw: string): string {
 }
 
 /**
+ * Validates and normalizes a DartPad SDK static bundle URL.
+ * Accepts:
+ *  - `https://` URLs and `http://localhost` / `http://127.0.0.1` URLs
+ *  - Safe same-origin relative paths (e.g. `dartpad/flutter` or `/coding/dartpad/flutter`),
+ *    resolved to an absolute URL so Blob ES module workers and `srcdoc` iframes can load them.
+ */
+export function normalizeFlutterSdkUrl(
+  raw: string,
+  baseHref = typeof window !== 'undefined' ? window.location.href : 'https://example.com/',
+): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return normalizeFlutterCompileUrl(trimmed);
+  }
+  if (trimmed.startsWith('//') || trimmed.includes('..') || /[\s"'<>]/.test(trimmed)) {
+    return null;
+  }
+  try {
+    const base = new URL(baseHref);
+    const resolvedPath = trimmed.startsWith('/')
+      ? trimmed
+      : resolveAppAssetUrl(trimmed.replace(/^\.\//, ''), baseHref);
+    return `${base.origin}${resolvedPath.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Returns the static DartPad SDK WebWorker bundle base URL (containing `worker.js`,
  * `worker.wasm`, `sandbox.js`, `sdk.tar`, `version.json`), if configured via
  * `localStorage` or `VITE_FLUTTER_SDK_URL`.
@@ -103,17 +134,17 @@ export function getSavedFlutterSdkUrl(): string {
     try {
       const saved = localStorage.getItem(FLUTTER_SDK_URL_STORAGE_KEY);
       if (saved !== null) {
-        return normalizeFlutterCompileUrl(saved) ?? '';
+        return normalizeFlutterSdkUrl(saved) ?? '';
       }
     } catch {
       // ignore storage errors
     }
   }
-  return normalizeFlutterCompileUrl(envUrl) ?? '';
+  return normalizeFlutterSdkUrl(envUrl) ?? '';
 }
 
 export function saveFlutterSdkUrl(raw: string): string {
-  const normalized = normalizeFlutterCompileUrl(raw) ?? '';
+  const normalized = normalizeFlutterSdkUrl(raw) ?? '';
   if (typeof localStorage !== 'undefined') {
     try {
       if (!normalized) {

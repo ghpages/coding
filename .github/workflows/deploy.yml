@@ -38,7 +38,30 @@ jobs:
       - name: Build app & docs
         env:
           VITE_BASE_PATH: /coding/
+          VITE_FLUTTER_SDK_URL: dartpad/flutter
         run: npm run build
+
+      - name: Setup Dart SDK
+        uses: dart-lang/setup-dart@v1
+        with:
+          sdk: stable
+
+      - name: Record Dart SDK version
+        run: echo "DART_SDK_VERSION=$(dart --version 2>&1 | awk '{print $4}')" >> "$GITHUB_ENV"
+
+      - name: Cache DartPad Flutter WebWorker SDK
+        uses: actions/cache@v4
+        with:
+          path: .cache/dartpad-flutter
+          key: dartpad-flutter-stable-${{ env.DART_SDK_VERSION }}-${{ hashFiles('scripts/build-flutter-sdk.sh') }}
+
+      - name: Bundle DartPad Flutter WebWorker SDK
+        run: |
+          if [ ! -f .cache/dartpad-flutter/version.json ]; then
+            ./scripts/build-flutter-sdk.sh .cache/dartpad-flutter stable
+          fi
+          mkdir -p dist/dartpad/flutter
+          cp -R .cache/dartpad-flutter/. dist/dartpad/flutter/
 
       - name: Setup Pages
         uses: actions/configure-pages@v5
