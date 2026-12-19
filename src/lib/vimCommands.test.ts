@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { CodeMirror } from '@replit/codemirror-vim';
 import { DEFAULT_SETTINGS } from './defaults';
-import { applySetDirective, parseLanguageAlias, registerVimCommands, runVimYjsHistory } from './vimCommands';
+import { applySetDirective, executeExCommandLine, parseLanguageAlias, registerVimCommands, runVimYjsHistory } from './vimCommands';
 
 describe('vim command helpers', () => {
   it('parses language aliases', () => {
@@ -81,5 +81,36 @@ describe('vim command helpers', () => {
     expect(runVimYjsHistory({}, false)).toBe(false);
 
     cleanup();
+  });
+
+  it('executes pure Markdown Ex commands without requiring CodeMirror Vim', () => {
+    const events: string[] = [];
+    let currentSettings = { ...DEFAULT_SETTINGS };
+    const handlers = {
+      onRun: () => events.push('run'),
+      onClear: () => events.push('clear'),
+      onChangeLanguage: (lang: string) => events.push(`lang:${lang}`),
+      onShareSnapshot: () => events.push('share'),
+      onOpenHelp: () => events.push('help'),
+      onUpdateSettings: (updater: (prev: typeof DEFAULT_SETTINGS) => typeof DEFAULT_SETTINGS) => {
+        currentSettings = updater(currentSettings);
+      },
+      onStatusMessage: (msg: string) => events.push(`msg:${msg}`),
+      onToggleMarkdownMode: (mode: 'doc' | 'source') => events.push(`mode:${mode}`),
+      onJumpToLine: (line: number) => events.push(`line:${line}`),
+    };
+
+    expect(executeExCommandLine('42', handlers)).toBe(true);
+    expect(executeExCommandLine('source', handlers)).toBe(true);
+    expect(executeExCommandLine('doc', handlers)).toBe(true);
+    expect(executeExCommandLine('lang swift', handlers)).toBe(true);
+    expect(executeExCommandLine('set wrap!', handlers)).toBe(true);
+    expect(executeExCommandLine('unknowncmd', handlers)).toBe(false);
+
+    expect(events).toContain('line:42');
+    expect(events).toContain('mode:source');
+    expect(events).toContain('mode:doc');
+    expect(events).toContain('lang:swift');
+    expect(currentSettings.lineWrap).toBe(!DEFAULT_SETTINGS.lineWrap);
   });
 });

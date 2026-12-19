@@ -779,4 +779,97 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     offlineGuest.destroy();
     host.destroy();
   });
+
+  it('piggybacks E2EE bootstrap preview inside ECDH-wrapped approve with zero plaintext leaked on wire', async () => {
+    const roomId = `bootstrap-approve-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+    const secretContent = '# Secret Bootstrap Doc\n\nZero-wait E2EE preview content!';
+    const rawWirePayloads: string[] = [];
+
+    let hostDeliver: ((data: Uint8Array) => void) | null = null;
+    let guestDeliver: ((data: Uint8Array) => void) | null = null;
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      initialAutoApproveRole: 'editor',
+      getRoomKeyB64: () => roomKey,
+      getBootstrapPreview: () => ({
+        lang: 'markdown',
+        code: secretContent,
+        truncated: false,
+        filename: 'Secret Bootstrap Doc.md',
+      }),
+      enableNetwork: true,
+      createRelay: (opts) => {
+        hostDeliver = (d) => opts.onMessage(d, 2);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => {
+            rawWirePayloads.push(new TextDecoder().decode(d));
+            setTimeout(() => guestDeliver?.(d), 5);
+          },
+          destroy: () => {},
+        };
+      },
+    });
+    await host.ready;
+
+    let grantedPayload: {
+      roomKeyB64: string;
+      role: string;
+      bootstrap?: { lang: string; code: string; truncated: boolean; filename?: string | null };
+    } | null = null;
+
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-boot',
+      userName: 'GuestBoot',
+      userColor: '#3fb950',
+      enableNetwork: true,
+      createRelay: (opts) => {
+        guestDeliver = (d) => opts.onMessage(d, 1);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => {
+            rawWirePayloads.push(new TextDecoder().decode(d));
+            setTimeout(() => hostDeliver?.(d), 5);
+          },
+          destroy: () => {},
+        };
+      },
+      onGuestGranted: (payload) => {
+        grantedPayload = payload;
+      },
+    });
+    await guest.ready;
+    await guest.startKnocking('GuestBoot');
+    await new Promise((r) => setTimeout(r, 120));
+
+    expect(grantedPayload).not.toBeNull();
+    expect(grantedPayload!.roomKeyB64).toBe(roomKey);
+    expect(grantedPayload!.role).toBe('editor');
+    expect(grantedPayload!.bootstrap).toEqual({
+      lang: 'markdown',
+      code: secretContent,
+      truncated: false,
+      filename: 'Secret Bootstrap Doc.md',
+    });
+
+    // Zero plaintext document content ever leaked on the control wire!
+    expect(rawWirePayloads.length).toBeGreaterThan(0);
+    for (const raw of rawWirePayloads) {
+      expect(raw).not.toContain('Secret Bootstrap Doc');
+      expect(raw).not.toContain('Zero-wait E2EE preview content');
+      expect(raw).not.toContain(roomKey);
+    }
+
+    guest.destroy();
+    host.destroy();
+  });
 });

@@ -100,7 +100,12 @@ import {
   type PendingCommentTarget,
 } from '@/lib/comments';
 import { randomId } from '@/lib/crypto';
-import { DEFAULT_CONTENT_METRICS, type DrawingContentMetrics } from '@/lib/drawing';
+import {
+  DEFAULT_CONTENT_METRICS,
+  extractPeerDrawingPoint,
+  mapDocYToLocalY,
+  type DrawingContentMetrics,
+} from '@/lib/drawing';
 import { parseGistUrl } from '@/lib/githubGist';
 import {
   mapDocPosToMarkdownOffset,
@@ -121,7 +126,7 @@ import {
   type OutlineSidebarPref,
 } from '@/lib/markdownOutline';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
-import { executeExCommandLine } from '@/lib/vimCommands';
+import { executeExCommandLine } from '@/lib/vimExCommands';
 import type {
   CursorPosition,
   DrawingStroke,
@@ -1668,11 +1673,29 @@ export function MarkdownEditor({
         recompute();
       });
     };
-    recompute();
+    // Yield initial attribution scan so first prose frame paints immediately
+    let idleId: number | null = null;
+    const ric = (window as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    const cic = (window as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+    if (ric) {
+      idleId = ric(() => {
+        idleId = null;
+        recompute();
+      }, { timeout: 120 });
+    } else {
+      idleId = window.setTimeout(() => {
+        idleId = null;
+        recompute();
+      }, 32);
+    }
     session.yMarkdown.observeDeep(schedule);
     session.yAuthors.observe(schedule);
     session.awareness.on('change', schedule);
     return () => {
+      if (idleId !== null) {
+        if (ric && cic) cic(idleId);
+        else window.clearTimeout(idleId);
+      }
       if (rafId !== null) window.cancelAnimationFrame(rafId);
       session.yMarkdown.unobserveDeep(schedule);
       session.yAuthors.unobserve(schedule);
@@ -2157,7 +2180,10 @@ export function MarkdownEditor({
     });
   }, [collapsedHeadingSlugs, computeCurrentSections, editor, hidden, jumpToSelfSeq, readOnly]);
 
-  // Follow a selected collaborator's live cursor across Doc & Source modes
+  // Follow a selected collaborator's live cursor AND live drawing pointer/strokes across Doc & Source modes
+  const contentMetricsRef = useRef(contentMetrics);
+  contentMetricsRef.current = contentMetrics;
+
   useEffect(() => {
     if (followingPeerId === null || hidden || !editor || editor.isDestroyed) return;
     const container = scrollContainerRef.current;
@@ -2232,6 +2258,36 @@ export function MarkdownEditor({
     let rafId: number | null = null;
     const followPeerNow = (forceCenter: boolean) => {
       if (editor.isDestroyed) return;
+
+      // 1. Prioritize live drawing cursor / active drawing stroke when peer is drawing
+      const peerState = session.awareness.getStates().get(followingPeerId) as
+        | Record<string, unknown>
+        | undefined;
+      const peerDrawing = extractPeerDrawingPoint(peerState);
+      if (peerDrawing) {
+        setDrawVisible(true);
+        const metrics = contentMetricsRef.current;
+        const contentY = metrics.originTop + mapDocYToLocalY(peerDrawing.point.y, metrics);
+        const clientH = container.clientHeight;
+        if (clientH > 0) {
+          const outOfComfortZone =
+            forceCenter ||
+            contentY < container.scrollTop + clientH * 0.16 ||
+            contentY > container.scrollTop + clientH * 0.82;
+          if (outOfComfortZone) {
+            const desiredTop = Math.max(0, Math.round(contentY - clientH * 0.4));
+            if (Math.abs(container.scrollTop - desiredTop) > 4) {
+              container.scrollTo({
+                top: desiredTop,
+                behavior: peerDrawing.isDrawing && !forceCenter ? 'auto' : 'smooth',
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      // 2. Otherwise follow peer's text cursor
       const docPos = resolvePeerDocPos();
       if (docPos !== null) {
         const safePos = Math.max(1, Math.min(docPos, editor.state.doc.content.size));
@@ -3056,12 +3112,10 @@ export function MarkdownEditor({
           <div
             ref={articleWrapRef}
             data-doc-line-numbers={showDocLineNumbers ? 'on' : 'off'}
-            className={`relative pr-10 sm:pr-11 transition-[padding] duration-150 ${
+            className={`relative pl-10 sm:pl-12 pr-10 sm:pr-11 ${
               showMarginComments && !canFloatCommentsInRightGutter
                 ? 'w-[740px] shrink-0'
                 : 'w-full max-w-[740px]'
-            } ${
-              showDocLineNumbers ? 'pl-[68px] sm:pl-[74px]' : 'pl-10 sm:pl-12'
             }`}
           >
             {/* Collaborative Multi-Author Left-Gutter Color Bars (rendered outside .markdown-prose so they never overlap bullets, borders, or text) */}

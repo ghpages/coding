@@ -19,7 +19,7 @@ import {
   type HostSigningKeyPair,
   type WrappedSecret,
 } from './crypto';
-import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import {
   createRelayTransport,
   type RelayTransport,
@@ -30,6 +30,7 @@ import type {
   ApprovedMember,
   GuestRole,
   JoinRequest,
+  RoomBootstrapPreview,
   SyncTransportMode,
 } from '@/types';
 
@@ -257,6 +258,22 @@ export async function computeKnockKeyProof(
 export interface ApprovedSecretPayload {
   roomKeyB64: string;
   role: GuestRole;
+  bootstrap?: RoomBootstrapPreview;
+}
+
+function sanitizeApprovedBootstrap(raw: unknown): RoomBootstrapPreview | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const p = raw as Partial<RoomBootstrapPreview>;
+  if (!isSupportedLanguage(p.lang) || typeof p.code !== 'string') return undefined;
+  if (p.code.length === 0 || p.code.length > 8_000) return undefined;
+  return {
+    lang: p.lang,
+    code: p.code,
+    truncated: Boolean(p.truncated),
+    ...(typeof p.filename === 'string' && p.filename.trim()
+      ? { filename: p.filename.trim().slice(0, 128) }
+      : {}),
+  };
 }
 
 function isNonEmptyId(value: unknown, maxLen = 64): value is string {
@@ -562,6 +579,8 @@ export interface AccessControllerOptions {
   onGuestRevoked?: () => void;
   onRoomClosed?: () => void;
   getRoomKeyB64?: () => string | null;
+  /** Optional Host hook returning a bounded above-the-fold preview piggybacked inside ECDH-wrapped `approve`. */
+  getBootstrapPreview?: () => RoomBootstrapPreview | null;
 }
 
 export class AccessController {
@@ -616,6 +635,7 @@ export class AccessController {
   private readonly onGuestRevoked?: () => void;
   private readonly onRoomClosed?: () => void;
   private readonly getRoomKeyB64?: () => string | null;
+  private readonly getBootstrapPreview?: () => RoomBootstrapPreview | null;
 
   constructor(options: AccessControllerOptions) {
     this.roomId = options.roomId;
@@ -658,6 +678,7 @@ export class AccessController {
     this.onGuestRevoked = options.onGuestRevoked;
     this.onRoomClosed = options.onRoomClosed;
     this.getRoomKeyB64 = options.getRoomKeyB64;
+    this.getBootstrapPreview = options.getBootstrapPreview;
 
     this.setupBroadcastChannel();
 
@@ -1010,8 +1031,13 @@ export class AccessController {
       );
       if (!secret || typeof secret.roomKeyB64 !== 'string') return;
       if (secret.role !== 'editor' && secret.role !== 'viewer') return;
+      const cleanBootstrap = sanitizeApprovedBootstrap(secret.bootstrap);
       this.stopKnocking();
-      this.onGuestGranted?.(secret);
+      this.onGuestGranted?.({
+        roomKeyB64: secret.roomKeyB64,
+        role: secret.role,
+        ...(cleanBootstrap ? { bootstrap: cleanBootstrap } : {}),
+      });
       return;
     }
 
@@ -1155,10 +1181,11 @@ export class AccessController {
     const req = this.pendingMap.get(guestId);
     if (!req) return false;
 
+    const bootstrap = sanitizeApprovedBootstrap(this.getBootstrapPreview?.());
     const aad = `approve|${this.roomId}|${req.guestId}|${req.requestId}`;
     const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(
       req.guestPubJwk,
-      { roomKeyB64, role },
+      { roomKeyB64, role, ...(bootstrap ? { bootstrap } : {}) },
       aad,
     );
 

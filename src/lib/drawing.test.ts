@@ -7,6 +7,7 @@ import {
   buildColorPalette,
   computeArrowHead,
   docToViewportPoint,
+  extractPeerDrawingPoint,
   findAuthorLabelAtPoint,
   getAuthorLabelRemainingMs,
   hitTestStroke,
@@ -267,5 +268,26 @@ describe('drawing geometry, hit-testing & sanitization', () => {
     expect(findAuthorLabelAtPoint(strokes, labels, { x: 30, y: 12 })).toBe('fresh-1');
     expect(findAuthorLabelAtPoint(strokes, labels, { x: 340, y: 202 })).toBe('bob-1');
     expect(findAuthorLabelAtPoint(strokes, labels, { x: 500, y: 500 })).toBeNull();
+  });
+
+  it('extracts remote peer drawing position prioritizing live stroke over idle drawing cursor', () => {
+    expect(extractPeerDrawingPoint(undefined)).toBeNull();
+    expect(extractPeerDrawingPoint({})).toBeNull();
+    expect(
+      extractPeerDrawingPoint({
+        drawingCursor: { x: 120, y: 840, active: false },
+      }),
+    ).toEqual({ point: { x: 120, y: 840 }, isDrawing: false });
+    expect(
+      extractPeerDrawingPoint({
+        drawingCursor: { x: 10, y: 20, active: false },
+        drawingDraft: {
+          points: [
+            { x: 50, y: 100 },
+            { x: 180, y: 1420 },
+          ],
+        },
+      }),
+    ).toEqual({ point: { x: 180, y: 1420 }, isDrawing: true });
   });
 });

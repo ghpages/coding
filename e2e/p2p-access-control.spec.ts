@@ -601,6 +601,18 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
           ?.closest('[class*="overflow-y-auto"]') as HTMLElement | null;
         return Boolean(scroller && scroller.scrollTop < 120);
       }, undefined, { timeout: 5_000 });
+
+      // Toggling Markdown block line numbers (#) must NOT squeeze or shift prose content width
+      const proseBoxBefore = await doc.boundingBox();
+      expect(proseBoxBefore).not.toBeNull();
+      const lineNumBtn = peer.page.getByRole('button', { name: /Show block line numbers/i });
+      await expect(lineNumBtn).toBeVisible();
+      await lineNumBtn.click();
+      await expect(peer.page.locator('[data-doc-line-numbers="on"]')).toBeVisible();
+      const proseBoxAfter = await doc.boundingBox();
+      expect(proseBoxAfter).not.toBeNull();
+      expect(Math.abs(proseBoxAfter!.width - proseBoxBefore!.width)).toBeLessThanOrEqual(0.5);
+      expect(Math.abs(proseBoxAfter!.x - proseBoxBefore!.x)).toBeLessThanOrEqual(0.5);
     } finally {
       await peer.context.close();
     }
@@ -703,6 +715,53 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         const rect = h1.getBoundingClientRect();
         return rect.top >= 0 && rect.top < window.innerHeight * 0.7;
       }, undefined, { timeout: 8_000 });
+
+      // Drawing follow: Guest moves text cursor back to TOP, enters Draw mode, scrolls to BOTTOM, and draws!
+      // Host follows Guest -> Host viewport must scroll down to follow Guest's live drawing even though Guest's text cursor is at TOP!
+      const guestTopHeading = guestDoc.locator('h1').first();
+      await guestTopHeading.scrollIntoViewIfNeeded();
+      await guestTopHeading.click();
+      await guest.page.getByRole('button', { name: /Draw over document/i }).click();
+      await guest.page.evaluate(() => {
+        const scroller = document
+          .querySelector('.markdown-prose')
+          ?.closest('[class*="overflow-y-auto"]') as HTMLElement | null;
+        if (scroller) scroller.scrollTop = scroller.scrollHeight;
+      });
+
+      // Start following Guest on Host (still at TOP right now)
+      await remotePeerBtn.click();
+      await expect(host.page.getByTestId('following-peer-banner')).toBeVisible({ timeout: 5_000 });
+
+      // Guest draws a stroke on the bottom area of the canvas
+      const guestCanvas = guest.page.getByRole('img', { name: 'Collaborative drawing canvas' });
+      const canvasBox = await guestCanvas.boundingBox();
+      expect(canvasBox).not.toBeNull();
+      const drawStartX = canvasBox!.x + canvasBox!.width * 0.45;
+      const drawStartY = canvasBox!.y + canvasBox!.height * 0.55;
+      await guest.page.mouse.move(drawStartX, drawStartY);
+      await guest.page.mouse.down();
+      await guest.page.mouse.move(drawStartX + 90, drawStartY + 35, { steps: 5 });
+      await guest.page.mouse.up();
+
+      // Host's viewport automatically follows Guest's live drawing down to the bottom section!
+      await host.page.waitForFunction(() => {
+        const heading = document.querySelector('[data-heading-slug="far-bottom-section"]');
+        if (!heading) return false;
+        const rect = heading.getBoundingClientRect();
+        return rect.top >= -80 && rect.top < window.innerHeight;
+      }, undefined, { timeout: 8_000 });
+
+      // Manual wheel scroll on Host automatically stops following
+      await host.page.mouse.move(400, 400);
+      await host.page.mouse.wheel(0, -120);
+      await expect(host.page.getByTestId('following-peer-banner')).toBeHidden({ timeout: 5_000 });
+
+      // Re-follow Guest, then Guest disconnects -> follow mode auto-clears cleanly
+      await remotePeerBtn.click();
+      await expect(host.page.getByTestId('following-peer-banner')).toBeVisible({ timeout: 5_000 });
+      await guest.page.close();
+      await expect(host.page.getByTestId('following-peer-banner')).toBeHidden({ timeout: 10_000 });
     } finally {
       await guest.context.close();
       await host.context.close();
@@ -756,6 +815,183 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await expect(peer.page.getByText('demo.py').first()).toBeVisible();
     } finally {
       await peer.context.close();
+    }
+  });
+
+  test('11. Progressive rendering displays formatted Markdown immediately while editor chunk loads, with zero CodeMirror/runner loaded upfront', async ({
+    browser,
+  }) => {
+    const peer = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    const requestedUrls: string[] = [];
+    peer.page.on('request', (req) => {
+      requestedUrls.push(req.url());
+    });
+
+    try {
+      // Serve a large multi-section Markdown Gist
+      const largeGistMd = [
+        '# Progressive Gist Title',
+        '',
+        'Immediate above-the-fold summary rendered before Tiptap hydrates.',
+        '',
+        ...Array.from({ length: 45 }, (_, i) => `## Section ${i + 1}\n\nBody text for section ${i + 1}.\n`),
+        '## Final Tail Section',
+        '',
+        'Reached the end of the large document.',
+      ].join('\n');
+
+      await peer.context.route('https://api.github.com/gists/abcdef1234567890', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            id: 'abcdef1234567890',
+            html_url: 'https://gist.github.com/octocat/abcdef1234567890',
+            description: 'Large progressive gist',
+            owner: { login: 'octocat' },
+            updated_at: '2026-12-19T00:00:00Z',
+            files: {
+              'large-guide.md': {
+                filename: 'large-guide.md',
+                language: 'Markdown',
+                content: largeGistMd,
+                size: largeGistMd.length,
+              },
+            },
+          }),
+        });
+      });
+
+      // Artificially hold the MarkdownEditor chunk for 800ms to prove progressive preview paints first
+      let releaseEditorChunk!: () => void;
+      const editorGate = new Promise<void>((resolve) => {
+        releaseEditorChunk = resolve;
+      });
+      await peer.context.route(/MarkdownEditor/, async (route) => {
+        await editorGate;
+        await route.continue();
+      });
+
+      await peer.page.goto('/?gist=abcdef1234567890');
+
+      // 1. Progressive preview is visible IMMEDIATELY and already renders real formatted Gist content!
+      const preview = peer.page.getByTestId('progressive-markdown-preview');
+      await expect(preview).toBeVisible({ timeout: 5_000 });
+      await expect(preview).toContainText('Progressive Gist Title', { timeout: 5_000 });
+      await expect(preview).toContainText('Immediate above-the-fold summary');
+      await expect(preview).toContainText('large-guide.md');
+
+      // 2. Verify heavy lazy chunks (CodeEditor, ConsolePanel, runner/sucrase) were NOT loaded upfront
+      expect(requestedUrls.some((u) => /CodeEditor|@codemirror|codemirror-vim/.test(u))).toBe(false);
+      expect(requestedUrls.some((u) => /ConsolePanel|runtime\/runner|sucrase/.test(u))).toBe(false);
+
+      // 3. Release MarkdownEditor chunk -> seamlessly hydrates into the full editable ProseMirror document
+      releaseEditorChunk();
+      const liveDoc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(liveDoc).toBeVisible({ timeout: 10_000 });
+      await expect(liveDoc).toContainText('Progressive Gist Title');
+      await expect(liveDoc).toContainText('Final Tail Section');
+      await expect(preview).toBeHidden();
+    } finally {
+      await peer.context.close();
+    }
+  });
+
+  test('12. Bare-URL room join renders E2EE bootstrap preview IMMEDIATELY on approval before room P2P Yjs finishes syncing', async ({
+    browser,
+  }) => {
+    const host = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    const guest = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+
+    try {
+      await host.page.goto('/');
+      const hostDoc = host.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(hostDoc).toBeVisible({ timeout: 15_000 });
+
+      // Put recognizable top & bottom content into Host's room (exceeding bootstrap cap so tail proves full sync)
+      await host.page.getByRole('button', { name: /^Source$/i }).click();
+      const hostCm = host.page.locator('.cm-content');
+      await expect(hostCm).toBeVisible();
+      await hostCm.click();
+      const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+      await host.page.keyboard.press(selectAllShortcut);
+      await host.page.keyboard.press('Backspace');
+
+      const topMarker = `INSTANT_BOOTSTRAP_TOP_${Date.now()}`;
+      const tailMarker = `FULL_SYNC_TAIL_${Date.now()}`;
+      const bigRoomMd = [
+        `# ${topMarker}`,
+        '',
+        'This opening section must render at 0ms upon approval before room Yjs connects.',
+        '',
+        ...Array.from(
+          { length: 70 },
+          (_, i) => `Section ${i + 1}: Detailed collaborative notes filling beyond the 4KB instant bootstrap preview window.\n`,
+        ),
+        `## ${tailMarker}`,
+        '',
+        'Tail content delivered via full WebRTC P2P Yjs SyncStep2.',
+      ].join('\n');
+      await host.page.keyboard.insertText(bigRoomMd);
+      await host.page.getByRole('button', { name: /^Doc$/i }).click();
+      await expect(hostDoc).toContainText(topMarker, { timeout: 10_000 });
+
+      await openRoomAccessTab(host.page);
+      await host.page.getByRole('radio', { name: /Anyone · Edit/i }).click();
+      await host.page.waitForFunction(() => window.location.hash.includes('k='));
+
+      // Intercept Guest's SECOND signaling WebSocket (the room data WS opened AFTER ctrl approval)
+      // and hold its messages until we verify the instant E2EE bootstrap preview is already painted!
+      let wsCount = 0;
+      let releaseRoomSync!: () => void;
+      const roomSyncGate = new Promise<void>((resolve) => {
+        releaseRoomSync = resolve;
+      });
+      await guest.context.routeWebSocket(/\/signal\//, (ws) => {
+        wsCount += 1;
+        const isRoomSyncWs = wsCount >= 2;
+        const server = ws.connectToServer();
+        ws.onMessage((msg) => {
+          if (isRoomSyncWs) {
+            void roomSyncGate.then(() => server.send(msg));
+          } else {
+            server.send(msg);
+          }
+        });
+        server.onMessage((msg) => {
+          if (isRoomSyncWs) {
+            void roomSyncGate.then(() => ws.send(msg));
+          } else {
+            ws.send(msg);
+          }
+        });
+      });
+
+      const bareUrl = host.page.url().split('#')[0].split('?')[0];
+      await guest.page.goto(bareUrl);
+
+      // 1. Even while room Yjs sync is completely held, Guest IMMEDIATELY paints the real E2EE bootstrap preview!
+      const preview = guest.page.getByTestId('progressive-markdown-preview');
+      await expect(preview).toBeVisible({ timeout: 8_000 });
+      await expect(preview).toContainText(topMarker);
+      await expect(preview).toContainText('Syncing live room');
+
+      // Assert zero plaintext ever touched the signaling server!
+      for (const frame of signaling.frames) {
+        expect(frame.raw).not.toContain(topMarker);
+        expect(frame.raw).not.toContain(tailMarker);
+      }
+
+      // 2. Release room P2P Yjs sync -> seamlessly swaps into the full editable live document including tailMarker!
+      releaseRoomSync();
+      const guestDoc = guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(guestDoc).toBeVisible({ timeout: 12_000 });
+      await expect(guestDoc).toContainText(topMarker);
+      await expect(guestDoc).toContainText(tailMarker, { timeout: 10_000 });
+      await expect(preview).toBeHidden();
+    } finally {
+      await guest.context.close();
+      await host.context.close();
     }
   });
 });

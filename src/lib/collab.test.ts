@@ -1,11 +1,13 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import * as Y from 'yjs';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import {
   CollabSession,
   MARKDOWN_SYNC_ORIGIN,
+  buildBootstrapPreview,
   deriveKeyScopedIdbName,
   encodeAwarenessMessage,
+  encodeBootstrapPreviewMessage,
   encodeDocUpdateMessage,
   encodeQueryAwarenessMessage,
   encodeSyncStep1Message,
@@ -550,5 +552,99 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
 
     host.destroy();
     guest.destroy();
+  });
+
+  it('builds newline-aligned UTF-8-bounded bootstrap previews and prepends E2EE MSG_PREVIEW ahead of SyncStep2', async () => {
+    const longText = Array.from({ length: 120 }, (_, i) => `# Heading ${i + 1} 中文標題\nParagraph body ${i + 1}.`).join('\n');
+    const preview = buildBootstrapPreview(longText, 'markdown', 'notes.md', 400, 500);
+    expect(preview).not.toBeNull();
+    expect(preview!.truncated).toBe(true);
+    expect(preview!.lang).toBe('markdown');
+    expect(preview!.filename).toBe('notes.md');
+    expect(new TextEncoder().encode(preview!.code).byteLength).toBeLessThanOrEqual(500);
+    expect(preview!.code.startsWith('# Heading 1 中文標題')).toBe(true);
+
+    // Round-trip encode/decode via processCollabMessage
+    const wireMsg = encodeBootstrapPreviewMessage(preview!);
+    const dummyDoc = new Y.Doc();
+    const dummyAw = new awarenessProtocol.Awareness(dummyDoc);
+    const decoded = processCollabMessage(wireMsg, dummyDoc, dummyAw);
+    expect(decoded.previewPayload).toEqual(preview);
+
+    // Real E2EE CollabSession: Host sends MSG_PREVIEW ahead of SyncStep2 when Guest sends SyncStep1.
+    // Disable same-process BroadcastChannel during this test so frames flow strictly over the direct P2P wire.
+    vi.stubGlobal('BroadcastChannel', undefined);
+    const keyB64 = generateRoomKeyBase64Url();
+    const roomKey = await importRoomKey(keyB64);
+    const roomId = `preview-sync-${Date.now()}`;
+    const receivedPreviews: Array<{ code: string; truncated: boolean }> = [];
+
+    const host = new CollabSession({
+      roomId,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      roomKey,
+      roomKeyB64: keyB64,
+      requireEncryption: true,
+      enableNetwork: false,
+    });
+    host.replaceContent('# Instant Room Preview\n\nContent synced progressively!', 'markdown');
+
+    const guest = new CollabSession({
+      roomId,
+      userName: 'Guest',
+      userColor: '#3fb950',
+      roomKey,
+      roomKeyB64: keyB64,
+      requireEncryption: true,
+      enableNetwork: false,
+      onBootstrapPreview: (p) => {
+        receivedPreviews.push({ code: p.code, truncated: p.truncated });
+      },
+    });
+
+    try {
+      // Wire Host -> Guest direct transport; wait for Host's own attach handshake to settle first
+      const hostReplies: Uint8Array[] = [];
+      let guestAttached = false;
+      host.attachDirectTransport({
+        isConnected: true,
+        hasP2pPeer: true,
+        publish: (wire) => {
+          if (!guestAttached) return;
+          hostReplies.push(wire);
+          const order = hostReplies.length;
+          // Deliver the 1st reply to Guest's SyncStep1 (MSG_PREVIEW) immediately, delay SyncStep2
+          if (order === 1) {
+            guest.handleDirectWire(wire);
+          } else {
+            setTimeout(() => guest.handleDirectWire(wire), 60);
+          }
+        },
+        destroy: () => {},
+      });
+      await new Promise((r) => setTimeout(r, 20));
+      guestAttached = true;
+      guest.attachDirectTransport({
+        isConnected: true,
+        hasP2pPeer: true,
+        publish: (wire) => host.handleDirectWire(wire),
+        destroy: () => {},
+      });
+
+      // Wait for first reply frame (MSG_PREVIEW) before delayed SyncStep2 arrives
+      await new Promise((r) => setTimeout(r, 30));
+      expect(receivedPreviews.length).toBeGreaterThanOrEqual(1);
+      expect(receivedPreviews[0].code).toContain('# Instant Room Preview');
+      expect(guest.getCode()).toBe('');
+
+      // After delayed SyncStep2 arrives, full Yjs doc is populated cleanly with zero duplication
+      await new Promise((r) => setTimeout(r, 90));
+      expect(guest.getCode()).toBe('# Instant Room Preview\n\nContent synced progressively!');
+    } finally {
+      host.destroy();
+      guest.destroy();
+      vi.unstubAllGlobals();
+    }
   });
 });

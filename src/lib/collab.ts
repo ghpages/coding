@@ -22,7 +22,7 @@ import {
   randomId,
   sha256Bytes,
 } from './crypto';
-import { isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
+import { DEFAULT_LANGUAGE, isSupportedLanguage, sanitizeDisplayName, sanitizeHexColor } from './defaults';
 import {
   MAX_DRAWING_STROKES,
   encodeCompactDrawingDraft,
@@ -38,6 +38,7 @@ import type {
   DrawingStroke,
   Language,
   PeerUser,
+  RoomBootstrapPreview,
   SharedOutputMeta,
   SharedOutputSnapshot,
   SyncState,
@@ -48,6 +49,12 @@ export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_QUERY_AWARENESS = 2;
 export const MSG_CONTROL = 3;
+export const MSG_PREVIEW = 4;
+
+export const MAX_BOOTSTRAP_PREVIEW_CHARS = 4_000;
+export const MAX_BOOTSTRAP_PREVIEW_BYTES = 6_000;
+const bootstrapTextEncoder = new TextEncoder();
+const bootstrapTextDecoder = new TextDecoder();
 
 const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
@@ -235,12 +242,89 @@ export function encodeControlWireMessage(payload: Uint8Array): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
+/**
+ * Builds a bounded, newline-aligned initial content preview for progressive room joins.
+ * Caps both character count and UTF-8 byte length so the E2EE frame stays small and fast.
+ */
+export function buildBootstrapPreview(
+  code: string,
+  lang: Language,
+  filename?: string | null,
+  maxChars = MAX_BOOTSTRAP_PREVIEW_CHARS,
+  maxBytes = MAX_BOOTSTRAP_PREVIEW_BYTES,
+): RoomBootstrapPreview | null {
+  if (!code || code.trim().length === 0) return null;
+  let truncated = false;
+  let slice = code;
+
+  if (slice.length > maxChars) {
+    truncated = true;
+    slice = slice.slice(0, maxChars);
+  }
+
+  // Enforce UTF-8 byte ceiling (important for CJK/emoji-heavy documents)
+  if (bootstrapTextEncoder.encode(slice).byteLength > maxBytes) {
+    truncated = true;
+    let lo = 0;
+    let hi = slice.length;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >>> 1;
+      if (bootstrapTextEncoder.encode(slice.slice(0, mid)).byteLength <= maxBytes) {
+        lo = mid;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    slice = slice.slice(0, lo);
+  }
+
+  if (truncated) {
+    // Prefer cutting cleanly at a newline boundary so headings/blocks aren't sliced mid-line
+    const lastNewline = slice.lastIndexOf('\n');
+    if (lastNewline >= Math.floor(slice.length * 0.55)) {
+      slice = slice.slice(0, lastNewline);
+    }
+  }
+
+  if (slice.trim().length === 0) return null;
+  return {
+    lang,
+    code: slice,
+    truncated,
+    ...(filename ? { filename: filename.slice(0, 128) } : {}),
+  };
+}
+
+export function sanitizeBootstrapPreview(raw: unknown): RoomBootstrapPreview | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const p = raw as Partial<RoomBootstrapPreview>;
+  if (!isSupportedLanguage(p.lang) || typeof p.code !== 'string') return null;
+  if (p.code.length === 0 || p.code.length > MAX_BOOTSTRAP_PREVIEW_CHARS * 2) return null;
+  return {
+    lang: p.lang,
+    code: p.code,
+    truncated: Boolean(p.truncated),
+    ...(typeof p.filename === 'string' && p.filename.trim()
+      ? { filename: p.filename.trim().slice(0, 128) }
+      : {}),
+  };
+}
+
+export function encodeBootstrapPreviewMessage(preview: RoomBootstrapPreview): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, MSG_PREVIEW);
+  encoding.writeVarUint8Array(encoder, bootstrapTextEncoder.encode(JSON.stringify(preview)));
+  return encoding.toUint8Array(encoder);
+}
+
 export interface IncomingMessageResult {
   reply?: Uint8Array;
   replies?: Uint8Array[];
   awarenessClientIds?: number[];
   wasQueryAwareness?: boolean;
+  wasSyncStep1?: boolean;
   controlPayload?: Uint8Array;
+  previewPayload?: RoomBootstrapPreview;
 }
 
 export function processCollabMessage(
@@ -258,10 +342,14 @@ export function processCollabMessage(
       case MSG_SYNC: {
         const encoder = encoding.createEncoder();
         encoding.writeVarUint(encoder, MSG_SYNC);
-        syncProtocol.readSyncMessage(decoder, encoder, doc, origin);
+        const syncMsgType = syncProtocol.readSyncMessage(decoder, encoder, doc, origin);
         if (encoding.length(encoder) > 1) {
           const reply = encoding.toUint8Array(encoder);
-          return { reply, replies: [reply] };
+          return {
+            reply,
+            replies: [reply],
+            wasSyncStep1: syncMsgType === syncProtocol.messageYjsSyncStep1,
+          };
         }
         return {};
       }
@@ -288,6 +376,14 @@ export function processCollabMessage(
         const controlPayload = decoding.readVarUint8Array(decoder);
         if (controlPayload.byteLength === 0 || controlPayload.byteLength > 16_384) return {};
         return { controlPayload };
+      }
+
+      case MSG_PREVIEW: {
+        const bytes = decoding.readVarUint8Array(decoder);
+        if (bytes.byteLength === 0 || bytes.byteLength > 12_288) return {};
+        const parsed = JSON.parse(bootstrapTextDecoder.decode(bytes)) as unknown;
+        const previewPayload = sanitizeBootstrapPreview(parsed);
+        return previewPayload ? { previewPayload } : {};
       }
 
       default:
@@ -356,6 +452,8 @@ export interface CollabSessionOptions {
   onDrawingsChange?: (strokes: DrawingStroke[]) => void;
   /** Called when an in-band E2EE room control envelope (`MSG_CONTROL`) arrives over the room P2P channel. */
   onControlMessage?: (payload: Uint8Array) => void;
+  /** Called when a fast E2EE initial content preview (`MSG_PREVIEW`) arrives before full SyncStep2. */
+  onBootstrapPreview?: (preview: RoomBootstrapPreview) => void;
 }
 
 export class CollabSession {
@@ -424,6 +522,7 @@ export class CollabSession {
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
   private onControlMessage?: (payload: Uint8Array) => void;
+  private readonly onBootstrapPreview?: (preview: RoomBootstrapPreview) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
@@ -446,6 +545,7 @@ export class CollabSession {
     this.onOutputChange = options.onOutputChange;
     this.onDrawingsChange = options.onDrawingsChange;
     this.onControlMessage = options.onControlMessage;
+    this.onBootstrapPreview = options.onBootstrapPreview;
 
     this.doc = new Y.Doc();
     this.yText = this.doc.getText('codemirror');
@@ -1023,6 +1123,12 @@ export class CollabSession {
       this.onControlMessage?.(result.controlPayload);
       return;
     }
+    if (result.previewPayload) {
+      if (this.yText.length === 0) {
+        this.onBootstrapPreview?.(result.previewPayload);
+      }
+      return;
+    }
     if (!result.replies) return;
 
     // Rate-limit replies to MSG_QUERY_AWARENESS to avoid amplification floods
@@ -1034,7 +1140,18 @@ export class CollabSession {
       this.lastQueryReplyAt = now;
     }
 
-    for (const reply of result.replies) {
+    const outgoingReplies = [...result.replies];
+    // When replying to a newly joining peer's SyncStep1 with a non-empty document, prepend a
+    // compact E2EE MSG_PREVIEW frame so the peer paints above-the-fold content immediately
+    // even if full SyncStep2 (drawings, comments, full CRDT history) is large.
+    if (result.wasSyncStep1 && this.yText.length > 0) {
+      const preview = this.getBootstrapPreview();
+      if (preview) {
+        outgoingReplies.unshift(encodeBootstrapPreviewMessage(preview));
+      }
+    }
+
+    for (const reply of outgoingReplies) {
       const encoded = await this.encodeWire(reply);
       if (!encoded || this.destroyed) continue;
       if (source === 'channel') {
@@ -1053,6 +1170,12 @@ export class CollabSession {
 
   private initiateHandshake(): void {
     if (!this.canTransmit()) return;
+    if (this.yText.length > 0) {
+      const preview = this.getBootstrapPreview();
+      if (preview) {
+        this.broadcast(encodeBootstrapPreviewMessage(preview));
+      }
+    }
     this.broadcast(encodeSyncStep1Message(this.doc));
     this.broadcast(encodeAwarenessMessage(this.awareness, [this.doc.clientID]));
     this.broadcast(encodeQueryAwarenessMessage());
@@ -1371,6 +1494,12 @@ export class CollabSession {
 
   getCode(): string {
     return this.yText.toString();
+  }
+
+  getBootstrapPreview(filename?: string | null): RoomBootstrapPreview | null {
+    const code = this.yText.toString();
+    const lang = this.getLanguage() ?? DEFAULT_LANGUAGE;
+    return buildBootstrapPreview(code, lang, filename ?? this.getLinkedGist()?.filename ?? null);
   }
 
   getOutputSnapshot(): SharedOutputSnapshot {

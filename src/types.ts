@@ -160,3 +160,15 @@ export interface DrawingStroke {
   authorName: string;
   createdAt: number;
 }
+
+/**
+ * Lightweight E2EE initial content preview sent ahead of full Yjs CRDT SyncStep2
+ * (or piggybacked inside ECDH-wrapped `approve` on bare-URL / Host Approval joins)
+ * so joining guests render above-the-fold room content immediately without waiting.
+ */
+export interface RoomBootstrapPreview {
+  lang: Language;
+  code: string;
+  truncated: boolean;
+  filename?: string | null;
+}

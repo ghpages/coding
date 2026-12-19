@@ -94,6 +94,8 @@ import {
   CANONICAL_CODE_CHAR_WIDTH,
   CANONICAL_CODE_LINE_HEIGHT,
   DEFAULT_CONTENT_METRICS,
+  extractPeerDrawingPoint,
+  mapDocYToLocalY,
   type DrawingContentMetrics,
 } from '@/lib/drawing';
 import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
@@ -1209,7 +1211,10 @@ export function CodeEditor({
     setOwnCursorOutOfView(false);
   }, [jumpToSelfSeq, readOnly]);
 
-  // Follow a selected collaborator's live cursor in Code / Raw Source mode
+  // Follow a selected collaborator's live cursor AND live drawing pointer/strokes in Code / Raw Source mode
+  const contentMetricsRef = useRef(contentMetrics);
+  contentMetricsRef.current = contentMetrics;
+
   useEffect(() => {
     if (followingPeerId === null) return;
     const view = viewRef.current;
@@ -1248,6 +1253,36 @@ export function CodeEditor({
 
     let rafId: number | null = null;
     const followPeerNow = (forceCenter: boolean) => {
+      // 1. Prioritize live drawing cursor / active drawing stroke when peer is drawing
+      const peerState = session.awareness.getStates().get(followingPeerId) as
+        | Record<string, unknown>
+        | undefined;
+      const peerDrawing = extractPeerDrawingPoint(peerState);
+      if (peerDrawing) {
+        setShowDrawings(true);
+        const scroller = view.scrollDOM;
+        const metrics = contentMetricsRef.current;
+        const contentY = metrics.originTop + mapDocYToLocalY(peerDrawing.point.y, metrics);
+        const clientH = scroller.clientHeight;
+        if (clientH > 0) {
+          const outOfComfortZone =
+            forceCenter ||
+            contentY < scroller.scrollTop + clientH * 0.16 ||
+            contentY > scroller.scrollTop + clientH * 0.82;
+          if (outOfComfortZone) {
+            const desiredTop = Math.max(0, Math.round(contentY - clientH * 0.4));
+            if (Math.abs(scroller.scrollTop - desiredTop) > 4) {
+              scroller.scrollTo({
+                top: desiredTop,
+                behavior: peerDrawing.isDrawing && !forceCenter ? 'auto' : 'smooth',
+              });
+            }
+          }
+        }
+        return;
+      }
+
+      // 2. Otherwise follow peer's text cursor
       const offset = resolvePeerOffset();
       if (offset === null) return;
       try {

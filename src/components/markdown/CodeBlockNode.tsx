@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import CodeBlockLowlight from '@tiptap/extension-code-block-lowlight';
 import {
   NodeViewContent,
@@ -10,6 +10,7 @@ import { Check, Copy } from 'lucide-react';
 import { copyText } from '@/lib/clipboard';
 import {
   CODE_BLOCK_LANGUAGES,
+  ensureHighlightLanguage,
   markdownLowlight,
   resolveHighlightLanguage,
 } from '@/lib/syntaxHighlight';
@@ -19,6 +20,23 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
   const rawLang = typeof node.attrs.language === 'string' ? node.attrs.language : '';
   const canonical = resolveHighlightLanguage(rawLang) ?? (rawLang.trim().toLowerCase() || 'plaintext');
   const readOnly = !editor.isEditable;
+
+  useEffect(() => {
+    if (!canonical || canonical === 'plaintext' || markdownLowlight.registered(canonical)) return;
+    let cancelled = false;
+    void ensureHighlightLanguage(canonical).then((loaded) => {
+      if (!cancelled && loaded && !editor.isDestroyed) {
+        try {
+          editor.view.dispatch(editor.state.tr.setMeta('addToHistory', false));
+        } catch {
+          // ignore transient teardown
+        }
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [canonical, editor]);
 
   const hasOption = CODE_BLOCK_LANGUAGES.some((opt) => opt.value === canonical);
 

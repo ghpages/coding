@@ -126,7 +126,9 @@ export function MarkdownOutlineSidebar({
       if (!track || !onScrubToRatio) return;
       const rect = track.getBoundingClientRect();
       if (rect.height <= 0) return;
-      const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
+      const pad = Math.min(6, rect.height * 0.15);
+      const usableHeight = Math.max(1, rect.height - pad * 2);
+      const ratio = Math.max(0, Math.min(1, (clientY - (rect.top + pad)) / usableHeight));
       onScrubToRatio(ratio, smooth);
     },
     [onScrubToRatio],

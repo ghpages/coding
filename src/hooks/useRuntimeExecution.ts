@@ -3,7 +3,7 @@ import { copyText } from '@/lib/clipboard';
 import { EMPTY_OUTPUT_META, type CollabSession } from '@/lib/collab';
 import { randomId } from '@/lib/crypto';
 import { LANGUAGE_META } from '@/lib/defaults';
-import { RuntimeRunner } from '@/runtime/runner';
+import type { RuntimeRunner } from '@/runtime/runner';
 import type {
   ConsoleEntry,
   ConsoleLevel,
@@ -76,9 +76,24 @@ export function useRuntimeExecution({
   const [pendingExternalConfirm, setPendingExternalConfirm] = useState<Language | null>(null);
 
   const runnerRef = useRef<RuntimeRunner | null>(null);
-  if (!runnerRef.current) {
-    runnerRef.current = new RuntimeRunner();
-  }
+  const runnerPromiseRef = useRef<Promise<RuntimeRunner> | null>(null);
+  const unmountedRef = useRef(false);
+
+  const ensureRunner = useCallback((): Promise<RuntimeRunner> => {
+    if (runnerRef.current) return Promise.resolve(runnerRef.current);
+    if (!runnerPromiseRef.current) {
+      runnerPromiseRef.current = import('@/runtime/runner').then(({ RuntimeRunner: RunnerCls }) => {
+        const instance = new RunnerCls();
+        if (unmountedRef.current) {
+          instance.destroy();
+        } else {
+          runnerRef.current = instance;
+        }
+        return instance;
+      });
+    }
+    return runnerPromiseRef.current;
+  }, []);
 
   const localUserRef = useRef(localUser);
   localUserRef.current = localUser;
@@ -87,8 +102,11 @@ export function useRuntimeExecution({
   remoteExternalFlagRef.current = remoteExternalLangFlag;
 
   useEffect(() => {
+    unmountedRef.current = false;
     return () => {
+      unmountedRef.current = true;
       runnerRef.current?.destroy();
+      runnerRef.current = null;
     };
   }, []);
 
@@ -150,7 +168,9 @@ export function useRuntimeExecution({
       setLastRunOk(null);
     }
 
-    runnerRef.current?.run(lang, code, {
+    void ensureRunner().then((runner) => {
+      if (unmountedRef.current) return;
+      runner.run(lang, code, {
       onLog: (level, text) => {
         const entry: ConsoleEntry = {
           id: `${Date.now()}-${randomId(4)}`,
@@ -193,8 +213,10 @@ export function useRuntimeExecution({
         }
       },
     });
+    });
   }, [
     appendLocalLog,
+    ensureRunner,
     languageRef,
     recordBeforeRun,
     roleRef,

@@ -95,6 +95,7 @@ import type {
   ManualP2pStatus,
   ParticipantRole,
   PeerUser,
+  RoomBootstrapPreview,
   SessionRecord,
   SharedOutputMeta,
   SnapshotPayload,
@@ -390,6 +391,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     owner?: string;
   } | null>(null);
   const [uploadedFilename, setUploadedFilename] = useState<string | null>(null);
+  const uploadedFilenameRef = useRef<string | null>(null);
+  uploadedFilenameRef.current = uploadedFilename;
+  const [bootstrapPreview, setBootstrapPreview] = useState<RoomBootstrapPreview | null>(null);
 
   const roomKeyB64Ref = useRef(roomKeyB64);
   roomKeyB64Ref.current = roomKeyB64;
@@ -579,6 +583,15 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           accessCtrlRef.current?.handleIncomingControlBytes(payload);
         }
       },
+      onBootstrapPreview: (preview) => {
+        if (!active) return;
+        if (nextSession.getCode().length > 0) return;
+        setBootstrapPreview((prev) => prev ?? preview);
+        setLanguage(preview.lang);
+        if (preview.filename) {
+          setUploadedFilename((cur) => cur ?? preview.filename ?? null);
+        }
+      },
       onSyncStateChange: (state) => {
         if (active) setSyncState(state);
       },
@@ -737,9 +750,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
     let historyReady = false;
     let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    setBootstrapPreview(null);
     const handleTextObserve = () => {
       if (!active || gateStateRef.current !== 'granted') return;
       const code = nextSession.getCode();
+      if (code.length > 0) {
+        setBootstrapPreview((prev) => (prev ? null : prev));
+      }
       if (historyReady) {
         tracker.scheduleIdleRecord({
           code,
@@ -756,6 +773,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       }, 1500);
     };
     nextSession.yText.observe(handleTextObserve);
+    const handleMarkdownObserve = () => {
+      if (!active || gateStateRef.current !== 'granted') return;
+      if (nextSession.yMarkdown.length > 0) {
+        setBootstrapPreview((prev) => (prev ? null : prev));
+      }
+    };
+    nextSession.yMarkdown.observeDeep(handleMarkdownObserve);
 
     if (initialKeyB64) {
       void importRoomKey(initialKeyB64).then((cryptoKey) => {
@@ -861,7 +885,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
             persistHostRecord(roomId, activeKey, accessModeRef.current, members);
           }
         },
-        onGuestGranted: ({ roomKeyB64: grantedKey, role: grantedRole }) => {
+        onGuestGranted: ({ roomKeyB64: grantedKey, role: grantedRole, bootstrap }) => {
           if (!active) return;
           setRoomKeyB64(grantedKey);
           roomKeyB64Ref.current = grantedKey;
@@ -869,6 +893,13 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           roleRef.current = grantedRole;
           setGateState('granted');
           gateStateRef.current = 'granted';
+          if (bootstrap && nextSession.getCode().length === 0) {
+            setBootstrapPreview(bootstrap);
+            setLanguage(bootstrap.lang);
+            if (bootstrap.filename) {
+              setUploadedFilename((cur) => cur ?? bootstrap.filename ?? null);
+            }
+          }
           void importRoomKey(grantedKey).then((cryptoKey) => {
             if (active && cryptoKey) {
               nextSession.setRoomKey(cryptoKey, grantedKey);
@@ -919,6 +950,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           void deleteSessionAndRoomData(roomId).then(() => refreshPastSessions());
         },
         getRoomKeyB64: () => roomKeyB64Ref.current,
+        getBootstrapPreview: () => nextSession.getBootstrapPreview(uploadedFilenameRef.current),
         onRoomClosed: () => {
           if (!active) return;
           setRoomKeyB64(null);
@@ -1133,6 +1165,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       active = false;
       if (metaSaveTimer) clearTimeout(metaSaveTimer);
       nextSession.yText.unobserve(handleTextObserve);
+      nextSession.yMarkdown.unobserveDeep(handleMarkdownObserve);
       tracker.destroy();
       historyTrackerRef.current = null;
       ctrl?.destroy();
@@ -2229,6 +2262,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     languageRef,
     linkedGist,
     uploadedFilename,
+    bootstrapPreview,
     remoteExternalLangFlag,
     clearRemoteExternalLangFlag: () => setRemoteExternalLangFlag(false),
     syncState,

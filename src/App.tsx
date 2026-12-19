@@ -11,15 +11,22 @@ import {
   Upload,
 } from 'lucide-react';
 import { ApprovalActions } from '@/components/ApprovalActions';
-import { CodeEditor } from '@/components/CodeEditor';
-import { ConsolePanel } from '@/components/ConsolePanel';
-import { GistPublishModal } from '@/components/GistPublishModal';
 import { HeaderToolbar } from '@/components/HeaderToolbar';
+import { ProgressiveMarkdownPreview } from '@/components/ProgressiveMarkdownPreview';
 import { StatusBar } from '@/components/StatusBar';
 import { WaitingRoom } from '@/components/WaitingRoom';
 
 const MarkdownEditor = lazy(() =>
   import('@/components/MarkdownEditor').then((m) => ({ default: m.MarkdownEditor })),
+);
+const CodeEditor = lazy(() =>
+  import('@/components/CodeEditor').then((m) => ({ default: m.CodeEditor })),
+);
+const ConsolePanel = lazy(() =>
+  import('@/components/ConsolePanel').then((m) => ({ default: m.ConsolePanel })),
+);
+const GistPublishModal = lazy(() =>
+  import('@/components/GistPublishModal').then((m) => ({ default: m.GistPublishModal })),
 );
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -42,7 +49,6 @@ import {
   startMcpEditorBridge,
   type McpWriteConfirmationRequest,
 } from '@/lib/mcpBridge';
-import { registerVimCommands } from '@/lib/vimCommands';
 import type { CursorPosition, EditorSettings, RightPanelTab, VimMode } from '@/types';
 
 export function App() {
@@ -55,6 +61,7 @@ export function App() {
   const [cursor, setCursor] = useState<CursorPosition>({ line: 1, col: 1 });
   const [statusMessage, setStatusMessage] = useState('');
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
+  const [rightPanelMounted, setRightPanelMounted] = useState(false);
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
@@ -158,13 +165,23 @@ export function App() {
     }
   }, [room.hasInitialManualOffer]);
 
-  // Prefetch the heavy MarkdownEditor chunk in parallel while waiting for Host auto-approval
-  // or manual approval so the editor renders instantaneously the moment access is granted.
+  // Prefetch the active editor chunk immediately (including while waiting for approval)
+  // so progressive preview hands off seamlessly to the full interactive editor.
   useEffect(() => {
-    if (room.gateState === 'waiting' || room.gateState === 'missing-key') {
+    if (
+      room.language === 'markdown' ||
+      room.gateState === 'waiting' ||
+      room.gateState === 'missing-key'
+    ) {
       void import('@/components/MarkdownEditor');
     }
-  }, [room.gateState]);
+  }, [room.gateState, room.language]);
+
+  useEffect(() => {
+    if (rightPanelOpen || mobilePane === 'side' || room.hasInitialManualOffer) {
+      setRightPanelMounted(true);
+    }
+  }, [mobilePane, rightPanelOpen, room.hasInitialManualOffer]);
 
   const isLockedOut = room.gateState !== 'granted';
 
@@ -385,33 +402,49 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.language, room.roomId]);
 
+  const isCodeEditorActive = room.language !== 'markdown' || markdownRawSource;
   useEffect(() => {
-    return registerVimCommands({
-      onRun: handleRun,
-      onClear: runtime.handleClear,
-      onChangeLanguage: handleChangeLanguage,
-      onShareSnapshot: () => {
-        void room.handleCopySnapshotLink();
-      },
-      onOpenHelp: () => {
-        setRightPanelOpen(true);
-        setActiveRightTab('info');
-        if (typeof window !== 'undefined' && window.innerWidth < 640) {
-          setMobilePane('side');
-        }
-      },
-      onUpdateSettings: setSettings,
-      onStatusMessage: showStatus,
-      onToggleMarkdownMode: (mode) => {
-        if (room.languageRef.current === 'markdown') {
-          setMarkdownRawSource(mode === 'source');
-          showStatus(mode === 'source' ? 'Switched to raw Markdown source' : 'Switched to Markdown Doc preview');
-        }
-      },
+    if (!isCodeEditorActive) return;
+    let cancelled = false;
+    let cleanup: (() => void) | undefined;
+    void import('@/lib/vimCommands').then(({ registerVimCommands }) => {
+      if (cancelled) return;
+      cleanup = registerVimCommands({
+        onRun: handleRun,
+        onClear: runtime.handleClear,
+        onChangeLanguage: handleChangeLanguage,
+        onShareSnapshot: () => {
+          void room.handleCopySnapshotLink();
+        },
+        onOpenHelp: () => {
+          setRightPanelOpen(true);
+          setActiveRightTab('info');
+          if (typeof window !== 'undefined' && window.innerWidth < 640) {
+            setMobilePane('side');
+          }
+        },
+        onUpdateSettings: setSettings,
+        onStatusMessage: showStatus,
+        onToggleMarkdownMode: (mode) => {
+          if (room.languageRef.current === 'markdown') {
+            setMarkdownRawSource(mode === 'source');
+            showStatus(
+              mode === 'source'
+                ? 'Switched to raw Markdown source'
+                : 'Switched to Markdown Doc preview',
+            );
+          }
+        },
+      });
     });
+    return () => {
+      cancelled = true;
+      cleanup?.();
+    };
   }, [
     handleChangeLanguage,
     handleRun,
+    isCodeEditorActive,
     room.handleCopySnapshotLink,
     room.languageRef,
     runtime.handleClear,
@@ -791,20 +824,34 @@ export function App() {
                   onChange={handleFileInputChange}
                 />
                 {room.session && room.language === 'markdown' && (
-                  <div
-                    className={
-                      markdownRawSource ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
-                    }
-                  >
-                    <Suspense
-                      fallback={
-                        <div className="flex flex-1 items-center justify-center gap-2 text-[13px] text-[var(--fg-muted)]">
-                          <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" />
-                          <span>Loading Markdown editor…</span>
-                        </div>
+                  <>
+                    {!markdownRawSource && room.bootstrapPreview && (
+                      <ProgressiveMarkdownPreview
+                        session={room.session}
+                        displayFilename={room.uploadedFilename || room.bootstrapPreview.filename}
+                        bootstrapCode={room.bootstrapPreview.code}
+                        bootstrapTruncated={room.bootstrapPreview.truncated}
+                        statusLabel="Syncing live room…"
+                      />
+                    )}
+                    <div
+                      className={
+                        markdownRawSource || Boolean(room.bootstrapPreview)
+                          ? 'hidden'
+                          : 'flex flex-1 min-h-0 flex-col'
                       }
                     >
-                      <MarkdownEditor
+                      <Suspense
+                        fallback={
+                          room.bootstrapPreview ? null : (
+                            <ProgressiveMarkdownPreview
+                              session={room.session}
+                              displayFilename={room.uploadedFilename}
+                            />
+                          )
+                        }
+                      >
+                        <MarkdownEditor
                         session={room.session}
                         drawings={room.drawings}
                         userName={localUser.name}
@@ -852,47 +899,96 @@ export function App() {
                         onUpdateSettings={setSettings}
                         onStatusMessage={showStatus}
                       />
-                    </Suspense>
-                  </div>
+                      </Suspense>
+                    </div>
+                  </>
                 )}
                 {room.session && (room.language !== 'markdown' || markdownRawSource) && (
-                  <CodeEditor
-                    session={room.session}
-                    language={room.language}
-                    settings={settings}
-                    drawings={room.drawings}
-                    userName={localUser.name}
-                    userColor={localUser.color}
-                    readOnly={room.role === 'viewer'}
-                    peerCount={Math.max(1, room.peers.length)}
-                    authorBarsPref={authorBarsPref}
-                    initialMarkdownSync={room.language === 'markdown' ? markdownViewSync : null}
-                    displayFilename={room.uploadedFilename}
-                    followingPeerId={followingPeerId}
-                    followedPeer={followedPeer}
-                    jumpToSelfSeq={jumpToSelfSeq}
-                    onStopFollowing={handleStopFollowing}
-                    onJumpToMyCursor={handleJumpToMyCursor}
-                    onRun={handleRun}
-                    onClear={runtime.handleClear}
-                    onCopyCode={room.handleCopyCode}
-                    onToggleWrap={handleToggleWrap}
-                    onToggleAuthorBars={handleToggleAuthorBars}
-                    onUploadFile={handleTriggerUpload}
-                    onSwitchToMarkdownDoc={
-                      room.language === 'markdown'
-                        ? (sync) => {
-                            if (sync) {
-                              markdownSyncSeqRef.current += 1;
-                              setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
+                  <>
+                    {room.bootstrapPreview && (
+                      <div
+                        data-testid="progressive-code-preview"
+                        className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas-default)]"
+                      >
+                        <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 text-[12px] text-[var(--fg-muted)]">
+                          <span className="font-mono font-semibold text-[var(--fg-default)]">
+                            {room.uploadedFilename ||
+                              room.bootstrapPreview.filename ||
+                              LANGUAGE_META[room.language].filename}
+                          </span>
+                          <span className="inline-flex items-center gap-1.5">
+                            <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-fg)]" />
+                            <span>Syncing live room…</span>
+                          </span>
+                        </div>
+                        <pre className="flex-1 overflow-auto p-4 font-mono text-[13px] leading-relaxed text-[var(--fg-default)] whitespace-pre-wrap">
+                          {room.bootstrapPreview.code}
+                        </pre>
+                      </div>
+                    )}
+                    <div
+                      className={
+                        room.bootstrapPreview ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
+                      }
+                    >
+                      <Suspense
+                        fallback={
+                          <div className="flex flex-1 min-h-0 flex-col bg-[var(--bg-canvas-default)]">
+                            <div className="flex h-[40px] shrink-0 items-center justify-between border-b border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] px-3 text-[12px] text-[var(--fg-muted)]">
+                              <span className="font-mono font-semibold text-[var(--fg-default)]">
+                                {room.uploadedFilename || LANGUAGE_META[room.language].filename}
+                              </span>
+                              <span className="inline-flex items-center gap-1.5">
+                                <Loader2 className="h-3.5 w-3.5 animate-spin text-[var(--accent-fg)]" />
+                                <span>Loading code editor…</span>
+                              </span>
+                            </div>
+                            <pre className="flex-1 overflow-auto p-4 font-mono text-[13px] leading-relaxed text-[var(--fg-muted)] whitespace-pre-wrap">
+                              {(room.session.getCode() || room.bootstrapPreview?.code || '').slice(0, 6000)}
+                            </pre>
+                          </div>
+                        }
+                      >
+                        <CodeEditor
+                      session={room.session}
+                      language={room.language}
+                      settings={settings}
+                      drawings={room.drawings}
+                      userName={localUser.name}
+                      userColor={localUser.color}
+                      readOnly={room.role === 'viewer'}
+                      peerCount={Math.max(1, room.peers.length)}
+                      authorBarsPref={authorBarsPref}
+                      initialMarkdownSync={room.language === 'markdown' ? markdownViewSync : null}
+                      displayFilename={room.uploadedFilename}
+                      followingPeerId={followingPeerId}
+                      followedPeer={followedPeer}
+                      jumpToSelfSeq={jumpToSelfSeq}
+                      onStopFollowing={handleStopFollowing}
+                      onJumpToMyCursor={handleJumpToMyCursor}
+                      onRun={handleRun}
+                      onClear={runtime.handleClear}
+                      onCopyCode={room.handleCopyCode}
+                      onToggleWrap={handleToggleWrap}
+                      onToggleAuthorBars={handleToggleAuthorBars}
+                      onUploadFile={handleTriggerUpload}
+                      onSwitchToMarkdownDoc={
+                        room.language === 'markdown'
+                          ? (sync) => {
+                              if (sync) {
+                                markdownSyncSeqRef.current += 1;
+                                setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
+                              }
+                              setMarkdownRawSource(false);
                             }
-                            setMarkdownRawSource(false);
-                          }
-                        : undefined
-                    }
-                    onVimModeChange={setVimMode}
-                    onCursorChange={setCursor}
-                  />
+                          : undefined
+                      }
+                      onVimModeChange={setVimMode}
+                      onCursorChange={setCursor}
+                    />
+                      </Suspense>
+                    </div>
+                  </>
                 )}
                 {isDraggingFile && room.role !== 'viewer' && (
                   <div
@@ -928,65 +1024,75 @@ export function App() {
               onKeyDown={handleDividerKeyDown}
             />
 
-            <ConsolePanel
-              activeTab={activeRightTab}
-              onTabChange={setActiveRightTab}
-              onClosePanel={() => setRightPanelOpen(false)}
-              entries={room.entries}
-              outputMeta={room.outputMeta}
-              language={room.language}
-              runtimeState={runtime.runtimeState}
-              runtimeDetail={runtime.runtimeDetail}
-              lastDurationMs={room.lastDurationMs}
-              lastRunOk={room.lastRunOk}
-              roomId={room.roomId}
-              userName={localUser.name}
-              userColor={localUser.color}
-              peers={room.peers}
-              accessMode={room.accessMode}
-              timedMode={room.timedMode}
-              hostOnline={room.hostOnline}
-              timedRemainingMs={room.timedRemainingMs}
-              syncMode={room.syncMode}
-              signalingWsUrl={room.signalingWsUrl}
-              activeSyncTransport={room.activeSyncTransport}
-              manualP2pStatus={room.manualP2pStatus}
-              manualP2pOfferUrl={room.manualP2pOfferUrl}
-              manualP2pOfferCode={room.manualP2pOfferCode}
-              manualP2pAnswerCode={room.manualP2pAnswerCode}
-              manualP2pError={room.manualP2pError}
-              role={room.role}
-              pendingRequests={room.pendingRequests}
-              approvedMembers={room.approvedMembers}
-              pastSessions={room.pastSessions}
-              revisions={room.revisions}
-              currentCode={room.session?.getCode() ?? ''}
-              onClear={runtime.handleClear}
-              onCopyOutput={runtime.handleCopyOutput}
-              onCopyRoomLink={room.handleCopyRoomLink}
-              onCopySnapshotLink={room.handleCopySnapshotLink}
-              onRenameUser={room.handleRenameUser}
-              onChangeUserColor={room.handleChangeUserColor}
-              onChangeAccessMode={room.handleChangeAccessMode}
-              onToggleTimedMode={room.handleToggleTimedMode}
-              onChangeSyncMode={room.handleChangeSyncMode}
-              onChangeSignalingWsUrl={room.handleChangeSignalingWsUrl}
-              onCreateManualP2pOffer={room.handleCreateManualP2pOffer}
-              onAcceptManualP2pOffer={room.handleAcceptManualP2pOffer}
-              onAcceptManualP2pAnswer={room.handleAcceptManualP2pAnswer}
-              onDisconnectManualP2p={room.handleDisconnectManualP2p}
-              onApproveRequest={room.handleApproveRequest}
-              onDenyRequest={room.handleDenyRequest}
-              onUpdateMemberRole={room.handleUpdateMemberRole}
-              onRevokeMember={room.handleRevokeMember}
-              onSwitchSession={room.handleSwitchSession}
-              onRenameSession={room.handleRenamePastSession}
-              onDeleteSession={room.handleDeletePastSession}
-              onClearAllLocalSessions={room.handleClearAllLocalSessions}
-              onSaveCheckpoint={room.handleSaveCheckpoint}
-              onRestoreRevision={room.handleRestoreRevision}
-              onApplyAiCode={room.handleApplyAiCode}
-            />
+            {rightPanelMounted && (
+              <Suspense
+                fallback={
+                  <aside className="workspace-side-pane flex items-center justify-center text-[12.5px] text-[var(--fg-muted)]">
+                    <Loader2 className="h-4 w-4 animate-spin text-[var(--accent-fg)]" />
+                  </aside>
+                }
+              >
+                <ConsolePanel
+                  activeTab={activeRightTab}
+                  onTabChange={setActiveRightTab}
+                  onClosePanel={() => setRightPanelOpen(false)}
+                  entries={room.entries}
+                  outputMeta={room.outputMeta}
+                  language={room.language}
+                  runtimeState={runtime.runtimeState}
+                  runtimeDetail={runtime.runtimeDetail}
+                  lastDurationMs={room.lastDurationMs}
+                  lastRunOk={room.lastRunOk}
+                  roomId={room.roomId}
+                  userName={localUser.name}
+                  userColor={localUser.color}
+                  peers={room.peers}
+                  accessMode={room.accessMode}
+                  timedMode={room.timedMode}
+                  hostOnline={room.hostOnline}
+                  timedRemainingMs={room.timedRemainingMs}
+                  syncMode={room.syncMode}
+                  signalingWsUrl={room.signalingWsUrl}
+                  activeSyncTransport={room.activeSyncTransport}
+                  manualP2pStatus={room.manualP2pStatus}
+                  manualP2pOfferUrl={room.manualP2pOfferUrl}
+                  manualP2pOfferCode={room.manualP2pOfferCode}
+                  manualP2pAnswerCode={room.manualP2pAnswerCode}
+                  manualP2pError={room.manualP2pError}
+                  role={room.role}
+                  pendingRequests={room.pendingRequests}
+                  approvedMembers={room.approvedMembers}
+                  pastSessions={room.pastSessions}
+                  revisions={room.revisions}
+                  currentCode={room.session?.getCode() ?? ''}
+                  onClear={runtime.handleClear}
+                  onCopyOutput={runtime.handleCopyOutput}
+                  onCopyRoomLink={room.handleCopyRoomLink}
+                  onCopySnapshotLink={room.handleCopySnapshotLink}
+                  onRenameUser={room.handleRenameUser}
+                  onChangeUserColor={room.handleChangeUserColor}
+                  onChangeAccessMode={room.handleChangeAccessMode}
+                  onToggleTimedMode={room.handleToggleTimedMode}
+                  onChangeSyncMode={room.handleChangeSyncMode}
+                  onChangeSignalingWsUrl={room.handleChangeSignalingWsUrl}
+                  onCreateManualP2pOffer={room.handleCreateManualP2pOffer}
+                  onAcceptManualP2pOffer={room.handleAcceptManualP2pOffer}
+                  onAcceptManualP2pAnswer={room.handleAcceptManualP2pAnswer}
+                  onDisconnectManualP2p={room.handleDisconnectManualP2p}
+                  onApproveRequest={room.handleApproveRequest}
+                  onDenyRequest={room.handleDenyRequest}
+                  onUpdateMemberRole={room.handleUpdateMemberRole}
+                  onRevokeMember={room.handleRevokeMember}
+                  onSwitchSession={room.handleSwitchSession}
+                  onRenameSession={room.handleRenamePastSession}
+                  onDeleteSession={room.handleDeletePastSession}
+                  onClearAllLocalSessions={room.handleClearAllLocalSessions}
+                  onSaveCheckpoint={room.handleSaveCheckpoint}
+                  onRestoreRevision={room.handleRestoreRevision}
+                  onApplyAiCode={room.handleApplyAiCode}
+                />
+              </Suspense>
+            )}
           </main>
           </>
         )}
@@ -1013,18 +1119,22 @@ export function App() {
           onToggleWrap={handleToggleWrap}
           onJumpToMyCursor={isLockedOut ? undefined : handleJumpToMyCursor}
         />
-        <GistPublishModal
-          open={gistModalOpen}
-          onClose={() => setGistModalOpen(false)}
-          language={room.language}
-          currentCode={room.session?.getCode() ?? ''}
-          role={room.role}
-          linkedGist={room.linkedGist}
-          onLoadGistUrl={room.handleLoadGistUrl}
-          onSetLinkedGist={room.handleSetLinkedGist}
-          buildGistShareUrl={room.buildGistShareUrl}
-          onStatusMessage={showStatus}
-        />
+        {gistModalOpen && (
+          <Suspense fallback={null}>
+            <GistPublishModal
+              open={gistModalOpen}
+              onClose={() => setGistModalOpen(false)}
+              language={room.language}
+              currentCode={room.session?.getCode() ?? ''}
+              role={room.role}
+              linkedGist={room.linkedGist}
+              onLoadGistUrl={room.handleLoadGistUrl}
+              onSetLinkedGist={room.handleSetLinkedGist}
+              buildGistShareUrl={room.buildGistShareUrl}
+              onStatusMessage={showStatus}
+            />
+          </Suspense>
+        )}
       </div>
     </TooltipProvider>
   );

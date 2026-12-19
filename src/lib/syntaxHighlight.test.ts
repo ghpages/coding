@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+  ensureHighlightLanguage,
   highlightCodeTokens,
   markdownLowlight,
   resolveHighlightLanguage,
@@ -60,5 +61,28 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
 
     const plain = highlightCodeTokens('just plain text', 'plaintext');
     expect(plain.children).toEqual([{ type: 'text', value: 'just plain text' }]);
+  });
+
+  it('lazy-loads secondary highlight.js grammars on demand via ensureHighlightLanguage', async () => {
+    expect(resolveHighlightLanguage('ex')).toBe('elixir');
+    expect(markdownLowlight.registered('elixir')).toBe(false);
+
+    // Before the lazy grammar finishes loading, highlightCodeTokens degrades safely to plaintext
+    const before = highlightCodeTokens('defmodule Demo do\n  def hi, do: :ok\nend', 'elixir');
+    expect(before.language).toBe('elixir');
+    expect(before.children).toEqual([
+      { type: 'text', value: 'defmodule Demo do\n  def hi, do: :ok\nend' },
+    ]);
+
+    // After on-demand registration, real highlight.js tokens are emitted
+    const loaded = await ensureHighlightLanguage('ex');
+    expect(loaded).toBe(true);
+    expect(markdownLowlight.registered('elixir')).toBe(true);
+
+    const after = highlightCodeTokens('defmodule Demo do\n  def hi, do: :ok\nend', 'elixir');
+    expect(collectClasses(after.children)).toContain('hljs-keyword');
+
+    // Second call is an idempotent no-op
+    expect(await ensureHighlightLanguage('elixir')).toBe(false);
   });
 });

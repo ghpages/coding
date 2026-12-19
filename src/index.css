@@ -448,6 +448,12 @@
   margin-top: 0.85em;
 }
 
+/* Incremental browser paint: skip offscreen layout & paint for large Markdown documents */
+.markdown-prose > :not(h1):not(h2):not(h3):not(h4):not(h5):not(h6) {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 28px;
+}
+
 .markdown-prose h1 {
   font-size: 1.9em;
   font-weight: 700;
@@ -848,9 +854,9 @@
 [data-doc-line-numbers="on"] .markdown-prose > *::before {
   content: counter(md-doc-line);
   position: absolute;
-  left: -2.65rem;
+  left: -2.45rem;
   top: 0.2em;
-  width: 1.75rem;
+  width: 1.55rem;
   text-align: right;
   font-family: var(--font-mono);
   font-size: 11px;

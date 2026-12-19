@@ -1,32 +1,109 @@
-import { common, createLowlight } from 'lowlight';
-import cmake from 'highlight.js/lib/languages/cmake';
-import clojure from 'highlight.js/lib/languages/clojure';
+import { createLowlight } from 'lowlight';
+import type { LanguageFn } from 'highlight.js';
+import bash from 'highlight.js/lib/languages/bash';
+import c from 'highlight.js/lib/languages/c';
+import cpp from 'highlight.js/lib/languages/cpp';
+import css from 'highlight.js/lib/languages/css';
 import dart from 'highlight.js/lib/languages/dart';
+import diff from 'highlight.js/lib/languages/diff';
 import dockerfile from 'highlight.js/lib/languages/dockerfile';
-import elixir from 'highlight.js/lib/languages/elixir';
-import gradle from 'highlight.js/lib/languages/gradle';
-import groovy from 'highlight.js/lib/languages/groovy';
-import haskell from 'highlight.js/lib/languages/haskell';
-import nginx from 'highlight.js/lib/languages/nginx';
-import powershell from 'highlight.js/lib/languages/powershell';
-import protobuf from 'highlight.js/lib/languages/protobuf';
-import scala from 'highlight.js/lib/languages/scala';
+import go from 'highlight.js/lib/languages/go';
+import java from 'highlight.js/lib/languages/java';
+import javascript from 'highlight.js/lib/languages/javascript';
+import json from 'highlight.js/lib/languages/json';
+import kotlin from 'highlight.js/lib/languages/kotlin';
+import makefile from 'highlight.js/lib/languages/makefile';
+import markdown from 'highlight.js/lib/languages/markdown';
+import plaintext from 'highlight.js/lib/languages/plaintext';
+import python from 'highlight.js/lib/languages/python';
+import rust from 'highlight.js/lib/languages/rust';
+import sql from 'highlight.js/lib/languages/sql';
+import swift from 'highlight.js/lib/languages/swift';
+import typescript from 'highlight.js/lib/languages/typescript';
+import xml from 'highlight.js/lib/languages/xml';
+import yaml from 'highlight.js/lib/languages/yaml';
 
+// Keep the initial MarkdownEditor bundle lean by shipping the most common grammars upfront
+// and dynamically loading rarer highlight.js grammars only when a document actually uses them.
 export const markdownLowlight = createLowlight({
-  ...common,
+  bash,
+  c,
+  cpp,
+  css,
   dart,
+  diff,
   dockerfile,
-  scala,
-  groovy,
-  gradle,
-  powershell,
-  protobuf,
-  nginx,
-  cmake,
-  elixir,
-  haskell,
-  clojure,
+  go,
+  java,
+  javascript,
+  json,
+  kotlin,
+  makefile,
+  markdown,
+  plaintext,
+  python,
+  rust,
+  sql,
+  swift,
+  typescript,
+  xml,
+  yaml,
 });
+
+const LAZY_HIGHLIGHT_LOADERS: Record<string, () => Promise<{ default: LanguageFn }>> = {
+  csharp: () => import('highlight.js/lib/languages/csharp'),
+  scss: () => import('highlight.js/lib/languages/scss'),
+  less: () => import('highlight.js/lib/languages/less'),
+  graphql: () => import('highlight.js/lib/languages/graphql'),
+  protobuf: () => import('highlight.js/lib/languages/protobuf'),
+  gradle: () => import('highlight.js/lib/languages/gradle'),
+  groovy: () => import('highlight.js/lib/languages/groovy'),
+  scala: () => import('highlight.js/lib/languages/scala'),
+  ruby: () => import('highlight.js/lib/languages/ruby'),
+  php: () => import('highlight.js/lib/languages/php'),
+  lua: () => import('highlight.js/lib/languages/lua'),
+  r: () => import('highlight.js/lib/languages/r'),
+  powershell: () => import('highlight.js/lib/languages/powershell'),
+  nginx: () => import('highlight.js/lib/languages/nginx'),
+  ini: () => import('highlight.js/lib/languages/ini'),
+  elixir: () => import('highlight.js/lib/languages/elixir'),
+  haskell: () => import('highlight.js/lib/languages/haskell'),
+  clojure: () => import('highlight.js/lib/languages/clojure'),
+  objectivec: () => import('highlight.js/lib/languages/objectivec'),
+  perl: () => import('highlight.js/lib/languages/perl'),
+  cmake: () => import('highlight.js/lib/languages/cmake'),
+  wasm: () => import('highlight.js/lib/languages/wasm'),
+};
+
+const pendingGrammarLoads = new Map<string, Promise<boolean>>();
+
+/**
+ * Dynamically registers a secondary highlight.js grammar on demand.
+ * Returns `true` if the grammar was newly registered.
+ */
+export function ensureHighlightLanguage(language?: string | null): Promise<boolean> {
+  if (!language) return Promise.resolve(false);
+  const canonical = ALIAS_TO_CANONICAL[language.trim().toLowerCase()] ?? language.trim().toLowerCase();
+  if (markdownLowlight.registered(canonical)) return Promise.resolve(false);
+  const loader = LAZY_HIGHLIGHT_LOADERS[canonical];
+  if (!loader) return Promise.resolve(false);
+  const existing = pendingGrammarLoads.get(canonical);
+  if (existing) return existing;
+  const p = loader()
+    .then((mod) => {
+      if (!markdownLowlight.registered(canonical)) {
+        markdownLowlight.register(canonical, mod.default);
+        return true;
+      }
+      return false;
+    })
+    .catch(() => false)
+    .finally(() => {
+      pendingGrammarLoads.delete(canonical);
+    });
+  pendingGrammarLoads.set(canonical, p);
+  return p;
+}
 
 // Register popular short fence aliases (e.g. ```kt, ```ts, ```py, ```rs, ```sh, ```yml)
 markdownLowlight.registerAlias({
@@ -39,19 +116,10 @@ markdownLowlight.registerAlias({
   go: ['golang'],
   cpp: ['c++', 'cc', 'cxx', 'hpp', 'hh'],
   c: ['h'],
-  csharp: ['cs', 'c#', 'dotnet'],
-  ruby: ['rb'],
   yaml: ['yml'],
   xml: ['html', 'htm', 'svg', 'xhtml', 'plist'],
   markdown: ['md', 'mdx'],
-  ini: ['toml', 'conf', 'cfg', 'properties', 'env'],
   dockerfile: ['docker'],
-  protobuf: ['proto'],
-  powershell: ['ps', 'ps1', 'pwsh'],
-  objectivec: ['objc', 'obj-c', 'mm'],
-  haskell: ['hs'],
-  elixir: ['ex', 'exs'],
-  clojure: ['clj', 'cljs'],
   plaintext: ['text', 'txt', 'plain'],
 });
 
@@ -222,7 +290,7 @@ export function resolveHighlightLanguage(
     const cleaned = raw.trim().toLowerCase();
     if (!cleaned) return null;
     const mapped = ALIAS_TO_CANONICAL[cleaned] ?? cleaned;
-    return markdownLowlight.registered(mapped) ? mapped : null;
+    return markdownLowlight.registered(mapped) || mapped in LAZY_HIGHLIGHT_LOADERS ? mapped : null;
   };
 
   const fromLang = tryToken(language);
@@ -287,6 +355,13 @@ export function highlightCodeTokens(
 
   try {
     if (resolved) {
+      if (!markdownLowlight.registered(resolved)) {
+        void ensureHighlightLanguage(resolved);
+        return {
+          language: resolved,
+          children: [{ type: 'text', value: code }],
+        };
+      }
       const tree = markdownLowlight.highlight(resolved, code);
       return {
         language: resolved,

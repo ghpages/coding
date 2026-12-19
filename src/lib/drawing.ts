@@ -98,6 +98,46 @@ export function projectDocPointToLocal(
   };
 }
 
+/**
+ * Extracts a remote peer's live drawing position (in canonical document coordinates) from
+ * their Yjs Awareness state, prioritizing an active in-progress stroke over an idle pen cursor.
+ */
+export function extractPeerDrawingPoint(
+  state: Record<string, unknown> | undefined,
+): { point: DrawingPoint; isDrawing: boolean } | null {
+  if (!state) return null;
+  const draft = state.drawingDraft as
+    | { points?: Array<{ x?: unknown; y?: unknown }> }
+    | null
+    | undefined;
+  if (draft && Array.isArray(draft.points) && draft.points.length > 0) {
+    const last = draft.points[draft.points.length - 1];
+    if (
+      last &&
+      typeof last.x === 'number' &&
+      typeof last.y === 'number' &&
+      Number.isFinite(last.x) &&
+      Number.isFinite(last.y)
+    ) {
+      return { point: { x: last.x, y: last.y }, isDrawing: true };
+    }
+  }
+  const dc = state.drawingCursor as
+    | { x?: unknown; y?: unknown; active?: unknown }
+    | null
+    | undefined;
+  if (
+    dc &&
+    typeof dc.x === 'number' &&
+    typeof dc.y === 'number' &&
+    Number.isFinite(dc.x) &&
+    Number.isFinite(dc.y)
+  ) {
+    return { point: { x: dc.x, y: dc.y }, isDrawing: Boolean(dc.active) };
+  }
+  return null;
+}
+
 export function viewportToDocPoint(
   viewportX: number,
   viewportY: number,
