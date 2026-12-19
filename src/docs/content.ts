@@ -27,14 +27,63 @@ export interface NetworkingComparisonRow {
   codingPagesMqtt: string;
 }
 
+export interface ShowcaseDemoItem {
+  id: string;
+  tabLabel: string;
+  tag: string;
+  title: string;
+  desc: string;
+  bullets: string[];
+  image: string;
+  alt: string;
+  device?: 'browser' | 'phone';
+}
+
+export interface QuickStepItem {
+  step: string;
+  title: string;
+  desc: string;
+}
+
 export interface DocsCopy {
   nav: {
     brandSub: string;
+    introTab: string;
+    techTab: string;
     launchPad: string;
     github: string;
     onThisPage: string;
+    backToIntro: string;
   };
   sections: DocsSectionMeta[];
+  intro: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    primaryCta: string;
+    watchDemoCta: string;
+    techDocsCta: string;
+    pills: string[];
+    video: {
+      badge: string;
+      caption: string;
+      play: string;
+      pause: string;
+      replay: string;
+    };
+    demosHeading: string;
+    demosSubheading: string;
+    clickToZoom: string;
+    demos: ShowcaseDemoItem[];
+    stepsHeading: string;
+    steps: QuickStepItem[];
+    techBridge: {
+      eyebrow: string;
+      title: string;
+      desc: string;
+      cta: string;
+    };
+  };
   hero: {
     eyebrow: string;
     title: string;
@@ -101,13 +150,16 @@ export interface DocsCopy {
 export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
   en: {
     nav: {
-      brandSub: 'Guide & Docs',
-      launchPad: 'Open Coding Pad',
+      brandSub: 'Intro & Docs',
+      introTab: 'Intro',
+      techTab: 'Architecture & Docs',
+      launchPad: 'Start Writing',
       github: 'GitHub',
-      onThisPage: 'Contents',
+      onThisPage: 'Architecture & Tech',
+      backToIntro: 'Back to Intro',
     },
     sections: [
-      { id: 'overview', label: 'Overview' },
+      { id: 'overview', label: 'Intro' },
       { id: 'p2p-architecture', label: 'Serverless P2P & Brokers' },
       { id: 'drawing', label: 'Draw Over Code & Board' },
       { id: 'privacy-security', label: 'Privacy & Sandboxes' },
@@ -116,6 +168,119 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       { id: 'shortcuts', label: 'Shortcuts & Vim Ex' },
       { id: 'mcp-pages', label: 'MCP Pages' },
     ],
+    intro: {
+      eyebrow: 'No sign-up · End-to-End Encrypted · Free on GitHub Pages',
+      title: 'Open a link, write Markdown together — and run live code right inside your notes.',
+      subtitle:
+        'Built for people who love HackMD and Notion-style collaborative writing, without needing an account or a central server. Share a link to co-edit notes, draw diagrams, leave inline comments, and run JavaScript, Python, or Flutter apps directly inside the page.',
+      primaryCta: 'Start Writing Now',
+      watchDemoCta: 'Explore Live Demos',
+      techDocsCta: 'Architecture & Tech Docs',
+      pills: [
+        'HackMD-style Markdown',
+        'No Account Required',
+        'End-to-End Encrypted',
+        'Live Mermaid & Code Run',
+        'Mobile Friendly',
+      ],
+      video: {
+        badge: 'Live Screencast',
+        caption: 'Writing a collaborative Markdown note → rendering Mermaid → running JS & Flutter right inside the document.',
+        play: 'Play',
+        pause: 'Pause',
+        replay: 'Replay',
+      },
+      demosHeading: 'See what you can do inside a single note',
+      demosSubheading: 'Click any tab below to preview real screenshots from the live editor — click any image to zoom.',
+      clickToZoom: 'Click image to zoom',
+      demos: [
+        {
+          id: 'markdown',
+          tabLabel: 'Collaborative Notes',
+          tag: 'HackMD Style',
+          title: 'Write together cleanly, with auto outline, Mermaid & runnable blocks',
+          desc: 'Switch effortlessly between visual document editing and raw Markdown. Headings auto-generate a collapsible outline, diagrams render live, and code blocks can be executed right where they sit.',
+          bullets: [
+            'WYSIWYG visual editor & raw Markdown source switcher',
+            'Auto-generated outline sidebar, line numbers & inline comments',
+            'Live Mermaid flowcharts with zoom & pan',
+            'One-click export or import with GitHub Gist',
+          ],
+          image: './docs-demos/demo-markdown.webp',
+          alt: 'Collaborative Markdown note with outline sidebar, Mermaid flowchart, and runnable JavaScript block',
+          device: 'browser',
+        },
+        {
+          id: 'flutter-md',
+          tabLabel: 'Live Flutter in Docs',
+          tag: 'Browser Wasm SDK',
+          title: 'Run interactive Flutter apps right beside your Markdown code block',
+          desc: 'Write a ```flutter block in your note and hit Run. Your code stays on the left while a real Flutter Web app compiles in the browser and renders side-by-side on the right — zero backend required.',
+          bullets: [
+            'Zero duplicate editor — your Markdown code on the left, pure Flutter UI on the right',
+            'Runs 100% in the browser via DartPad Wasm SDK with Hot Restart',
+            'Great for design specs, tutorials, and interactive UI notes',
+          ],
+          image: './docs-demos/demo-flutter-split.webp',
+          alt: 'Markdown flutter code block running a live Flutter Material card side-by-side',
+          device: 'browser',
+        },
+        {
+          id: 'playground',
+          tabLabel: 'Full Code Playground',
+          tag: 'Multi-Language',
+          title: 'Switch any room into a full live coding playground',
+          desc: 'Need more than Markdown? Switch the room language to Flutter Web, JavaScript, TypeScript, Python, Go, Rust, C++, Kotlin, Dart, or Swift and collaborate with shared live output.',
+          bullets: [
+            'Real-time multi-cursor editing with custom display names & colors',
+            'Draw Over Code whiteboard & Git-like visual edit history playback',
+            'Host Approval & 4-hour Timed Mode for interviews or private sessions',
+          ],
+          image: './docs-demos/demo-code-runner.webp',
+          alt: 'Full Flutter Web editor running an interactive Material 3 counter app side-by-side',
+          device: 'browser',
+        },
+        {
+          id: 'mobile',
+          tabLabel: 'Mobile Friendly',
+          tag: 'Responsive',
+          title: 'Clean, readable, and runnable even on a 390px phone screen',
+          desc: 'Read notes, toggle line numbers or soft-wrap, and even run live Flutter examples on your phone without horizontal scrolling or cramped toolbars.',
+          bullets: [
+            'Zero horizontal overflow on narrow mobile screens',
+            'Automatic vertical stack for code + live preview on mobile',
+            'Unified Wrap & Line Number toggles apply to every code block',
+          ],
+          image: './docs-demos/demo-mobile.webp',
+          alt: 'Mobile 390px view showing Markdown flutter code block with line numbers and live Flutter preview',
+          device: 'phone',
+        },
+      ],
+      stepsHeading: 'Up and running in 3 simple steps',
+      steps: [
+        {
+          step: '01',
+          title: 'Open the page & start typing',
+          desc: 'No account, no workspace setup. You immediately get a clean Markdown note saved locally in your browser.',
+        },
+        {
+          step: '02',
+          title: 'Share the link with your team',
+          desc: 'Send the URL to co-edit in real time. Choose open editing, view-only, Host Approval, or 4-hour Timed Mode.',
+        },
+        {
+          step: '03',
+          title: 'Keep full ownership of your notes',
+          desc: 'Your notes are end-to-end encrypted and never stored on our servers. Export to Markdown, Snapshot URL, or GitHub Gist anytime.',
+        },
+      ],
+      techBridge: {
+        eyebrow: 'Curious how it works under the hood?',
+        title: 'Explore the Architecture & Technical Docs',
+        desc: 'Dive into our serverless WebRTC → MQTT networking cascade, AES-256-GCM + ECDSA encryption model, browser sandboxes, keyboard shortcuts, and MCP Pages integration.',
+        cta: 'Open Architecture & Tech Docs',
+      },
+    },
     hero: {
       eyebrow: 'Static GitHub Pages · Zero Custom Backend',
       title: 'Collaborative coding pad with E2EE, Draw Over Code & browser sandboxes',
@@ -396,13 +561,16 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
 
   'zh-TW': {
     nav: {
-      brandSub: '介紹與文件',
-      launchPad: '開啟線上編輯器',
+      brandSub: '簡介與文件',
+      introTab: '簡介',
+      techTab: '架構與技術文件',
+      launchPad: '立即開始寫筆記',
       github: 'GitHub',
-      onThisPage: '目錄導覽',
+      onThisPage: '架構與技術目錄',
+      backToIntro: '回到簡介',
     },
     sections: [
-      { id: 'overview', label: '產品總覽' },
+      { id: 'overview', label: '簡介' },
       { id: 'p2p-architecture', label: '無後端通訊與 Broker 原理' },
       { id: 'drawing', label: '即時程式碼繪圖與白板' },
       { id: 'privacy-security', label: '隱私加密與沙盒隔離' },
@@ -411,6 +579,119 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
       { id: 'shortcuts', label: '快捷鍵與 Vim 指令' },
       { id: 'mcp-pages', label: 'MCP Pages' },
     ],
+    intro: {
+      eyebrow: '免註冊登入 · 端對端加密 · 打開連結就能一起寫',
+      title: '像 HackMD 一樣好寫的即時協作筆記，還能在文章裡直接跑程式。',
+      subtitle:
+        '不需要申請帳號、也不用擔心筆記被存在第三方伺服器。打開網址就能和朋友或團隊一起寫 Markdown、自動產生大綱、畫流程圖與行內留言，甚至直接在文章裡點擊執行 JavaScript、Python 與互動式 Flutter App。',
+      primaryCta: '立即開一頁新筆記',
+      watchDemoCta: '看實際畫面與示範',
+      techDocsCta: '深入了解架構與技術文件',
+      pills: [
+        'HackMD 風格協作筆記',
+        '免登入直接開寫',
+        '端對端加密保護',
+        '文章內即時跑程式 / Flutter',
+        '手機窄屏友善',
+      ],
+      video: {
+        badge: '真實操作錄屏',
+        caption: '從撰寫 Markdown 週會筆記、即時渲染 Mermaid 流程圖，到文章內直接執行 JavaScript 與左右並排跑出互動 Flutter App。',
+        play: '播放',
+        pause: '暫停',
+        replay: '重播',
+      },
+      demosHeading: '一頁筆記就能做到這些事',
+      demosSubheading: '點選下方分頁查看真實操作截圖（點擊圖片可放大檢視）：',
+      clickToZoom: '點擊圖片可放大',
+      demos: [
+        {
+          id: 'markdown',
+          tabLabel: '像 HackMD 一樣寫作',
+          tag: '協作筆記',
+          title: '直覺的文件編輯、自動大綱、Mermaid 圖表與行內執行',
+          desc: '支援所見即所得「文件」模式與「原始碼」無縫切換。寫下標題就自動出現大綱導覽，Mermaid 流程圖即時渲染縮放，文章裡的程式碼按一下執行就能看到結果。',
+          bullets: [
+            '所見即所得與 Markdown 原始碼即時雙向切換',
+            '自動產生可折疊大綱、段落與程式碼行號、行內留言討論',
+            '內建 Mermaid 流程圖即時預覽與縮放檢視',
+            '支援一鍵匯入 / 匯出 GitHub Gist 與離線快照連結',
+          ],
+          image: './docs-demos/demo-markdown.webp',
+          alt: '團隊週會 Markdown 筆記截圖，包含左側大綱、Mermaid 流程圖與可執行的 JavaScript 程式碼區塊',
+          device: 'browser',
+        },
+        {
+          id: 'flutter-md',
+          tabLabel: '文章內直接跑 Flutter',
+          tag: '純瀏覽器編譯',
+          title: 'Markdown 裡的 Flutter 範例，點執行就在右側即時互動',
+          desc: '在筆記中寫下 ```flutter 區塊並按下「執行」，左邊保留你的程式碼、右邊直接以瀏覽器 Wasm SDK 編譯並呈現真正的 Flutter Web App，支援即時 Hot Restart。',
+          bullets: [
+            '不重複顯示多餘編輯器：左邊看程式、右邊直接點按鈕互動',
+            '純瀏覽器內編譯執行，不需要任何後端伺服器',
+            '非常適合寫教學文件、UI 規格書與互動元件範例',
+          ],
+          image: './docs-demos/demo-flutter-split.webp',
+          alt: 'Markdown 內嵌 flutter 程式碼區塊，左側程式碼搭配右側即時互動 Flutter Material 卡片',
+          device: 'browser',
+        },
+        {
+          id: 'playground',
+          tabLabel: '多人程式與 App 預覽',
+          tag: '多語言環境',
+          title: '一鍵切換成完整的多人協作程式 Playground',
+          desc: '需要寫完整範例或遠端討論程式時，隨時切換語言為 Flutter Web、JavaScript、TypeScript、Python、Go、Rust、C++、Kotlin、Dart 或 Swift，與夥伴同步看執行結果。',
+          bullets: [
+            '多人即時游標同步，每人皆可自訂顯示名稱與代表色',
+            '內建程式碼塗鴉白板與類 Git 時間軸歷史回放',
+            '支援主辦核准制、唯讀分享與 4 小時限時自動清除模式',
+          ],
+          image: './docs-demos/demo-code-runner.webp',
+          alt: '完整 Flutter Web 編輯器與右側即時 Material 3 計數器預覽畫面',
+          device: 'browser',
+        },
+        {
+          id: 'mobile',
+          tabLabel: '手機窄屏也好讀好寫',
+          tag: '行動裝置友善',
+          title: '在 390px 手機螢幕上同樣清爽、不破版、可直接執行',
+          desc: '針對手機窄屏最佳化留白、工具列與預覽高度：行號與自動換行開關直接套用到所有程式碼區塊，點執行自動上下排好，單一畫面就能同時看程式與跑出來的 App。',
+          bullets: [
+            '零橫向溢出，字級與工具列自動收斂不擁擠',
+            '手機端程式碼與 Flutter 預覽自動改為上下精簡堆疊',
+            '原本的換行（Wrap）與行號（#）開關同步套用於所有程式碼區塊',
+          ],
+          image: './docs-demos/demo-mobile.webp',
+          alt: '390px 手機畫面截圖，顯示含行號的 flutter 程式碼區塊與下方即時 Flutter 預覽',
+          device: 'phone',
+        },
+      ],
+      stepsHeading: '三步驟就能開始一起寫',
+      steps: [
+        {
+          step: '01',
+          title: '打開網頁就能直接寫',
+          desc: '完全免註冊、免建團隊空間，開啟連結立刻獲得一份存在你瀏覽器裡的乾淨 Markdown 筆記。',
+        },
+        {
+          step: '02',
+          title: '把連結丟給夥伴一起編輯',
+          desc: '對方打開連結就能即時同步協作；你也能隨時切換成僅檢視、主辦核准制，或開啟 4 小時限時模式。',
+        },
+        {
+          step: '03',
+          title: '筆記完全屬於你自己',
+          desc: '所有同步資料皆經端對端加密、沒有任何後端資料庫留存；寫完可隨時存成 Markdown、快照連結或 GitHub Gist。',
+        },
+      ],
+      techBridge: {
+        eyebrow: '想了解背後的技術原理嗎？',
+        title: '歡迎進階閱讀「架構與技術文件」',
+        desc: '如果你對無後端 P2P（WebRTC → MQTT）通訊架構、AES-256-GCM + ECDSA 加密設計、瀏覽器沙盒隔離、Vim 快捷鍵或 MCP Pages 整合有興趣，可以切換到技術文件分頁深入了解。',
+        cta: '查看架構與技術文件',
+      },
+    },
     hero: {
       eyebrow: '純靜態 GitHub Pages · 零自建後端伺服器',
       title: '端對端加密的即時協作程式編輯器、程式碼繪圖白板與瀏覽器沙盒',
