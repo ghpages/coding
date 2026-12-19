@@ -162,7 +162,7 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
       },
       '.cm-content': {
         caretColor: 'var(--accent-fg)',
-        padding: '12px 0 64px',
+        padding: '22px 0 64px',
       },
       '.cm-cursor, .cm-dropCursor': {
         borderLeftColor: 'var(--accent-fg)',
@@ -246,10 +246,12 @@ function createPrimerEditorTheme(mode: ThemeMode): Extension {
         fontFamily: 'var(--font-sans)',
         fontSize: '11px',
         fontWeight: '600',
+        lineHeight: '1.35',
         padding: '1px 6px',
         borderRadius: '4px 4px 4px 0',
         opacity: '0.96',
-        top: '-1.35em',
+        top: 'auto',
+        bottom: 'calc(100% - 1px)',
         whiteSpace: 'nowrap',
         pointerEvents: 'none',
       },

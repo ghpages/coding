@@ -454,6 +454,18 @@
   contain-intrinsic-size: auto 28px;
 }
 
+/* Disable paint containment on blocks hosting remote cursor badges (or doc line numbers)
+   so cursor name labels sitting above line 1 of paragraphs/lists/quotes are never clipped. */
+.markdown-prose > :has(.collaboration-carets__caret),
+[data-doc-line-numbers="on"] .markdown-prose > * {
+  content-visibility: visible;
+}
+
+.markdown-prose > :has(.collaboration-carets__caret) {
+  position: relative;
+  z-index: 2;
+}
+
 .markdown-prose h1 {
   font-size: 1.9em;
   font-weight: 700;
@@ -581,7 +593,7 @@
 
 .markdown-prose pre {
   margin: 1em 0;
-  padding: 0.9em 1.1em;
+  padding: 1.4em 1.1em 0.9em;
   border-radius: 8px;
   border: 1px solid var(--border-default);
   background: var(--bg-canvas-subtle);
@@ -758,12 +770,13 @@
 
 .collaboration-carets__label {
   position: absolute;
-  top: -1.45em;
+  bottom: calc(100% - 1px);
   left: -1px;
+  z-index: 30;
   font-family: var(--font-sans);
   font-size: 11px;
   font-weight: 600;
-  line-height: 1.2;
+  line-height: 1.35;
   color: #ffffff;
   padding: 1px 6px;
   border-radius: 4px 4px 4px 0;

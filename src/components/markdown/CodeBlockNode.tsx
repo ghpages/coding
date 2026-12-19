@@ -205,7 +205,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
       )}
 
       <pre
-        className={`m-0 overflow-x-auto bg-transparent p-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)] ${
+        className={`m-0 overflow-x-auto bg-transparent px-3.5 pt-5 pb-3.5 font-mono text-[13px] leading-[1.6] text-[var(--fg-default)] ${
           showCodeEditor ? '' : 'hidden'
         }`}
       >

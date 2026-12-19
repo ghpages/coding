@@ -690,6 +690,38 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         return rect.top >= -40 && rect.top < window.innerHeight;
       }, undefined, { timeout: 8_000 });
 
+      // Regression: Remote cursor name label on a paragraph must NOT be top-clipped by content-visibility: auto
+      const labelClipCheck = await host.page.evaluate(() => {
+        const label = document.querySelector('.markdown-prose .collaboration-carets__label') as HTMLElement | null;
+        if (!label) return { found: false, blockContentVisibility: '', topClippedBy: null as string | null };
+        const labelRect = label.getBoundingClientRect();
+        const topBlock = label.closest('.markdown-prose > *') as HTMLElement | null;
+        const blockContentVisibility = topBlock ? getComputedStyle(topBlock).contentVisibility : '';
+        let topClippedBy: string | null = null;
+        let cur: HTMLElement | null = label.parentElement;
+        while (cur && cur !== document.body) {
+          const style = getComputedStyle(cur);
+          const clips =
+            style.contentVisibility === 'auto' ||
+            style.overflowY === 'hidden' ||
+            style.overflowY === 'clip' ||
+            style.overflowY === 'auto' ||
+            style.overflowY === 'scroll';
+          if (clips) {
+            const curRect = cur.getBoundingClientRect();
+            if (labelRect.top < curRect.top - 0.5) {
+              topClippedBy = `${cur.tagName}.${cur.className} (labelTop=${labelRect.top.toFixed(1)} < boxTop=${curRect.top.toFixed(1)})`;
+              break;
+            }
+          }
+          cur = cur.parentElement;
+        }
+        return { found: true, blockContentVisibility, topClippedBy, height: labelRect.height };
+      });
+      expect(labelClipCheck.found).toBe(true);
+      expect(labelClipCheck.blockContentVisibility).toBe('visible');
+      expect(labelClipCheck.topClippedBy).toBeNull();
+
       // Clicking "My cursor" pill stops following and scrolls Host smoothly back to top heading
       await host.page.getByTestId('return-to-my-cursor').click();
       await expect(host.page.getByTestId('following-peer-banner')).toBeHidden();
