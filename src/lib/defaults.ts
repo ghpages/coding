@@ -9,6 +9,9 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
   'javascript',
   'typescript',
   'python',
+  'go',
+  'rust',
+  'cpp',
   'kotlin',
   'dart',
   'swift',
@@ -116,6 +119,36 @@ export const LANGUAGE_META: Record<
     localityLabel: 'External API',
     privacySummary:
       'Clicking Run sends your Swift code over HTTPS to Compiler Explorer (godbolt.org, Swift 6.4.3) with automatic failover to Judge0 CE.',
+  },
+  go: {
+    label: 'Go',
+    short: 'GO',
+    filename: 'main.go',
+    runtimeLabel: 'External · Go 1.26 API',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary:
+      'Clicking Run sends your Go code over HTTPS to Compiler Explorer (godbolt.org, Go 1.26) with automatic failover to Judge0 CE.',
+  },
+  rust: {
+    label: 'Rust',
+    short: 'RS',
+    filename: 'main.rs',
+    runtimeLabel: 'External · Rust 1.99 API',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary:
+      'Clicking Run sends your Rust code over HTTPS to Compiler Explorer (godbolt.org, rustc 1.99) with automatic failover to Judge0 CE.',
+  },
+  cpp: {
+    label: 'C++',
+    short: 'C++',
+    filename: 'main.cpp',
+    runtimeLabel: 'External · C++23 API',
+    locality: 'external',
+    localityLabel: 'External API',
+    privacySummary:
+      'Clicking Run sends your C++ code over HTTPS to Compiler Explorer (godbolt.org, GCC 15.3 -std=c++23) with automatic failover to Judge0 CE.',
   },
   markdown: {
     label: 'Markdown',
@@ -249,6 +282,99 @@ print("Swift ready — completed \\(completed)/\\(tasks.count) tasks")
 
 let squares = (1...5).map { $0 * $0 }
 print("Squares: \\(squares)")
+`,
+  go: `// coding-pages — Go 1.26 via Compiler Explorer API (godbolt.org)
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
+
+package main
+
+import "fmt"
+
+type Task struct {
+	ID    int
+	Title string
+	Done  bool
+}
+
+func main() {
+	tasks := []Task{
+		{ID: 1, Title: "Edit collaboratively in real time", Done: true},
+		{ID: 2, Title: "Compile Go 1.26 via Compiler Explorer API", Done: true},
+		{ID: 3, Title: "Share console output with peers", Done: true},
+	}
+
+	completed := 0
+	for _, t := range tasks {
+		if t.Done {
+			completed++
+		}
+	}
+	fmt.Printf("Go ready — completed %d/%d tasks\\n", completed, len(tasks))
+
+	squares := make([]int, 5)
+	for i := range squares {
+		n := i + 1
+		squares[i] = n * n
+	}
+	fmt.Println("Squares:", squares)
+}
+`,
+  rust: `// coding-pages — Rust via Compiler Explorer API (godbolt.org)
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
+
+struct Task {
+    id: u32,
+    title: &'static str,
+    done: bool,
+}
+
+fn main() {
+    let tasks = [
+        Task { id: 1, title: "Edit collaboratively in real time", done: true },
+        Task { id: 2, title: "Compile Rust via Compiler Explorer API", done: true },
+        Task { id: 3, title: "Share console output with peers", done: true },
+    ];
+
+    let completed = tasks.iter().filter(|t| t.done).count();
+    println!("Rust ready — completed {}/{} tasks", completed, tasks.len());
+
+    let squares: Vec<u32> = (1..=5).map(|n| n * n).collect();
+    println!("Squares: {:?}", squares);
+}
+`,
+  cpp: `// coding-pages — C++23 (GCC 15.3) via Compiler Explorer API (godbolt.org)
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+struct Task {
+    int id;
+    std::string title;
+    bool done;
+};
+
+int main() {
+    std::vector<Task> tasks = {
+        {1, "Edit collaboratively in real time", true},
+        {2, "Compile C++23 via Compiler Explorer API", true},
+        {3, "Share console output with peers", true},
+    };
+
+    int completed = 0;
+    for (const auto& t : tasks) {
+        if (t.done) ++completed;
+    }
+    std::cout << "C++23 ready — completed " << completed << "/" << tasks.size() << " tasks\\n";
+
+    std::cout << "Squares:";
+    for (int n = 1; n <= 5; ++n) {
+        std::cout << " " << (n * n);
+    }
+    std::cout << "\\n";
+    return 0;
+}
 `,
   markdown: `# Shared Notes
 

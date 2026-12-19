@@ -255,6 +255,23 @@ export function inferLanguageFromGistFile(
   if (lowerFile.endsWith('.swift') || lowerLang === 'swift') {
     return 'swift';
   }
+  if (lowerFile.endsWith('.go') || lowerLang === 'go' || lowerLang === 'golang') {
+    return 'go';
+  }
+  if (lowerFile.endsWith('.rs') || lowerLang === 'rust') {
+    return 'rust';
+  }
+  if (
+    lowerFile.endsWith('.cpp') ||
+    lowerFile.endsWith('.cc') ||
+    lowerFile.endsWith('.cxx') ||
+    lowerFile.endsWith('.hpp') ||
+    lowerFile.endsWith('.hh') ||
+    lowerLang === 'c++' ||
+    lowerLang === 'cpp'
+  ) {
+    return 'cpp';
+  }
   if (lowerFile.endsWith('.py') || lowerLang === 'python') {
     return 'python';
   }

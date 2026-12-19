@@ -49,7 +49,9 @@ import {
 import { highlightSelectionMatches, searchKeymap } from '@codemirror/search';
 import { javascript } from '@codemirror/lang-javascript';
 import { python } from '@codemirror/lang-python';
-import { dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
+import { cpp, dart, kotlin } from '@codemirror/legacy-modes/mode/clike';
+import { go } from '@codemirror/legacy-modes/mode/go';
+import { rust } from '@codemirror/legacy-modes/mode/rust';
 import { swift } from '@codemirror/legacy-modes/mode/swift';
 import { tags as t } from '@lezer/highlight';
 import { getCM, vim } from '@replit/codemirror-vim';
@@ -468,6 +470,12 @@ function getLanguageExtension(lang: Language): Extension {
       return StreamLanguage.define(dart);
     case 'swift':
       return StreamLanguage.define(swift);
+    case 'go':
+      return StreamLanguage.define(go);
+    case 'rust':
+      return StreamLanguage.define(rust);
+    case 'cpp':
+      return StreamLanguage.define(cpp);
     case 'markdown':
       return [];
   }

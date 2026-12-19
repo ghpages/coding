@@ -324,6 +324,9 @@ export type RunnableCodeLanguage =
   | 'javascript'
   | 'typescript'
   | 'python'
+  | 'go'
+  | 'rust'
+  | 'cpp'
   | 'kotlin'
   | 'dart'
   | 'swift';
@@ -332,22 +335,28 @@ const RUNNABLE_CODE_LANGUAGE_SET: ReadonlySet<string> = new Set<RunnableCodeLang
   'javascript',
   'typescript',
   'python',
+  'go',
+  'rust',
+  'cpp',
   'kotlin',
   'dart',
   'swift',
 ]);
 
 /**
- * Resolves a Markdown fenced code block language tag (e.g. `js`, `ts`, `py`, `kt`, `dart`, `swift`)
- * to a runnable language supported by RuntimeRunner, or `null` if the block is not directly runnable.
- * Excludes React JSX/TSX snippets (`jsx`, `tsx`) which require a React runtime rather than console execution.
+ * Resolves a Markdown fenced code block language tag (e.g. `js`, `ts`, `py`, `go`, `rust`, `cpp`,
+ * `kt`, `dart`, `swift`) to a runnable language supported by RuntimeRunner, or `null` if the block
+ * is not directly runnable.
+ * Excludes React JSX/TSX snippets and C++ header-only tags (`hpp`, `hh`).
  */
 export function resolveRunnableCodeBlockLanguage(
   language?: string | null,
 ): RunnableCodeLanguage | null {
   if (!language) return null;
   const cleaned = language.trim().toLowerCase();
-  if (!cleaned || cleaned === 'jsx' || cleaned === 'tsx') return null;
+  if (!cleaned || cleaned === 'jsx' || cleaned === 'tsx' || cleaned === 'hpp' || cleaned === 'hh') {
+    return null;
+  }
   const canonical = resolveHighlightLanguage(cleaned);
   if (canonical && RUNNABLE_CODE_LANGUAGE_SET.has(canonical)) {
     return canonical as RunnableCodeLanguage;

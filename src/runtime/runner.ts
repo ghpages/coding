@@ -1,6 +1,12 @@
 import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
 import type { ConsoleLevel, Language, RuntimeState } from '@/types';
 import { DartSandbox } from './dartSandbox';
+import {
+  CPP_COMPILER_CONFIG,
+  ExternalCompilerSandbox,
+  GO_COMPILER_CONFIG,
+  RUST_COMPILER_CONFIG,
+} from './externalCompilerSandbox';
 import { JsSandbox } from './jsSandbox';
 import { runKotlinCode } from './kotlinRunner';
 import { PySandbox } from './pySandbox';
@@ -13,13 +19,16 @@ export interface RunCallbacks {
   onComplete: (result: { ok: boolean; durationMs: number; aborted?: boolean }) => void;
 }
 
-type ActiveKind = 'js' | 'py' | 'dart' | 'swift' | 'kotlin';
+type ActiveKind = 'js' | 'py' | 'dart' | 'swift' | 'go' | 'rust' | 'cpp' | 'kotlin';
 
 export class RuntimeRunner {
   private jsSandbox: JsSandbox | null = null;
   private pySandbox: PySandbox | null = null;
   private dartSandbox: DartSandbox | null = null;
   private swiftSandbox: SwiftSandbox | null = null;
+  private goSandbox: ExternalCompilerSandbox | null = null;
+  private rustSandbox: ExternalCompilerSandbox | null = null;
+  private cppSandbox: ExternalCompilerSandbox | null = null;
   private runSeq = 0;
   private activeRun: {
     runId: number;
@@ -54,6 +63,27 @@ export class RuntimeRunner {
       this.swiftSandbox = new SwiftSandbox();
     }
     return this.swiftSandbox;
+  }
+
+  private getGoSandbox(): ExternalCompilerSandbox {
+    if (!this.goSandbox) {
+      this.goSandbox = new ExternalCompilerSandbox(GO_COMPILER_CONFIG);
+    }
+    return this.goSandbox;
+  }
+
+  private getRustSandbox(): ExternalCompilerSandbox {
+    if (!this.rustSandbox) {
+      this.rustSandbox = new ExternalCompilerSandbox(RUST_COMPILER_CONFIG);
+    }
+    return this.rustSandbox;
+  }
+
+  private getCppSandbox(): ExternalCompilerSandbox {
+    if (!this.cppSandbox) {
+      this.cppSandbox = new ExternalCompilerSandbox(CPP_COMPILER_CONFIG);
+    }
+    return this.cppSandbox;
   }
 
   private finishActiveRun(result: { ok: boolean; durationMs: number; aborted?: boolean }): void {
@@ -169,6 +199,31 @@ export class RuntimeRunner {
       return;
     }
 
+    if (language === 'go' || language === 'rust' || language === 'cpp') {
+      this.activeRun = { runId, kind: language, callbacks };
+      const sandbox =
+        language === 'go'
+          ? this.getGoSandbox()
+          : language === 'rust'
+            ? this.getRustSandbox()
+            : this.getCppSandbox();
+      void sandbox.run(runId, code, {
+        onStatus: (status, message) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onRuntimeState(status, message);
+        },
+        onLog: (level, text) => {
+          if (this.activeRun?.runId !== runId) return;
+          callbacks.onLog(level, text);
+        },
+        onDone: ({ ok, durationMs }) => {
+          if (this.activeRun?.runId !== runId) return;
+          this.finishActiveRun({ ok, durationMs });
+        },
+      });
+      return;
+    }
+
     // Kotlin via official JetBrains Kotlin Compiler Server API
     const abortController = new AbortController();
     this.activeRun = { runId, kind: 'kotlin', abortController, callbacks };
@@ -204,6 +259,12 @@ export class RuntimeRunner {
       this.dartSandbox.stop();
     } else if (active.kind === 'swift' && this.swiftSandbox) {
       this.swiftSandbox.stop();
+    } else if (active.kind === 'go' && this.goSandbox) {
+      this.goSandbox.stop();
+    } else if (active.kind === 'rust' && this.rustSandbox) {
+      this.rustSandbox.stop();
+    } else if (active.kind === 'cpp' && this.cppSandbox) {
+      this.cppSandbox.stop();
     } else if (active.kind === 'kotlin' && active.abortController) {
       active.abortController.abort();
     }
@@ -232,6 +293,18 @@ export class RuntimeRunner {
     if (this.swiftSandbox) {
       this.swiftSandbox.destroy();
       this.swiftSandbox = null;
+    }
+    if (this.goSandbox) {
+      this.goSandbox.destroy();
+      this.goSandbox = null;
+    }
+    if (this.rustSandbox) {
+      this.rustSandbox.destroy();
+      this.rustSandbox = null;
+    }
+    if (this.cppSandbox) {
+      this.cppSandbox.destroy();
+      this.cppSandbox = null;
     }
   }
 }

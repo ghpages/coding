@@ -1211,6 +1211,21 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         'fun main() { println("KT_HELLO") }',
         '```',
         '',
+        '```go',
+        'package main',
+        'import "fmt"',
+        'func main() { fmt.Println("GO_OK") }',
+        '```',
+        '',
+        '```rust',
+        'fn main() { println!("RUST_OK"); }',
+        '```',
+        '',
+        '```cpp',
+        '#include <iostream>',
+        'int main() { std::cout << "CPP_OK\\n"; }',
+        '```',
+        '',
         '```json',
         '{ "runnable": false }',
         '```',
@@ -1221,14 +1236,20 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       const jsBlock = peer.page.locator('[data-runnable-lang="javascript"]').first();
       const tsBlock = peer.page.locator('[data-runnable-lang="typescript"]').first();
       const ktBlock = peer.page.locator('[data-runnable-lang="kotlin"]').first();
+      const goBlock = peer.page.locator('[data-runnable-lang="go"]').first();
+      const rustBlock = peer.page.locator('[data-runnable-lang="rust"]').first();
+      const cppBlock = peer.page.locator('[data-runnable-lang="cpp"]').first();
       const allCodeBlocks = peer.page.locator('.markdown-code-block');
 
-      await expect(allCodeBlocks).toHaveCount(4, { timeout: 10_000 });
+      await expect(allCodeBlocks).toHaveCount(7, { timeout: 10_000 });
       await expect(jsBlock.getByTestId('code-block-run')).toBeVisible();
       await expect(tsBlock.getByTestId('code-block-run')).toBeVisible();
       await expect(ktBlock.getByTestId('code-block-run')).toBeVisible();
-      // Non-runnable JSON block (4th code block) must NOT have a Run button
-      await expect(allCodeBlocks.nth(3).getByTestId('code-block-run')).toHaveCount(0);
+      await expect(goBlock.getByTestId('code-block-run')).toBeVisible();
+      await expect(rustBlock.getByTestId('code-block-run')).toBeVisible();
+      await expect(cppBlock.getByTestId('code-block-run')).toBeVisible();
+      // Non-runnable JSON block (7th code block) must NOT have a Run button
+      await expect(allCodeBlocks.nth(6).getByTestId('code-block-run')).toHaveCount(0);
 
       // 1. Run JS block -> executes in sandbox and shows stdout inline right under the block
       await jsBlock.getByTestId('code-block-run').click();
@@ -1246,13 +1267,36 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await jsBlock.getByTestId('code-block-output-clear').click();
       await expect(jsOutput).toBeHidden();
 
-      // 3. Clicking Run on external-API Kotlin block shows inline privacy confirmation first
+      // 3. Clicking Run on external-API Kotlin & Rust blocks shows inline privacy confirmation first
       await ktBlock.getByTestId('code-block-run').click();
       const ktConfirm = ktBlock.getByTestId('code-block-external-confirm');
       await expect(ktConfirm).toBeVisible();
       await expect(ktConfirm).toContainText('api.kotlinlang.org');
       await ktConfirm.getByRole('button', { name: /Cancel/i }).click();
       await expect(ktConfirm).toBeHidden();
+
+      // Intercept Godbolt API so Rust/Go/C++ inline execution is verified deterministically offline
+      await peer.context.route('https://godbolt.org/api/compiler/r1990/compile', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 0,
+            didExecute: true,
+            stdout: [{ text: 'RUST_OK' }],
+            stderr: [],
+            buildResult: { code: 0, stderr: [] },
+          }),
+        });
+      });
+      await rustBlock.getByTestId('code-block-run').click();
+      const rustConfirm = rustBlock.getByTestId('code-block-external-confirm');
+      await expect(rustConfirm).toBeVisible();
+      await expect(rustConfirm).toContainText('godbolt.org');
+      await rustBlock.getByTestId('code-block-external-confirm-run').click();
+      await expect(rustBlock.getByTestId('code-block-output')).toContainText('RUST_OK', {
+        timeout: 10_000,
+      });
     } finally {
       await peer.context.close();
     }

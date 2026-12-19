@@ -89,6 +89,15 @@ export function inferLanguageFromFilename(
   if (ext === 'swift') {
     return { language: 'swift', matched: true, preferRawSource: false };
   }
+  if (ext === 'go') {
+    return { language: 'go', matched: true, preferRawSource: false };
+  }
+  if (ext === 'rs') {
+    return { language: 'rust', matched: true, preferRawSource: false };
+  }
+  if (ext === 'cpp' || ext === 'cc' || ext === 'cxx' || ext === 'hpp' || ext === 'hh') {
+    return { language: 'cpp', matched: true, preferRawSource: false };
+  }
   if (ext === 'md' || ext === 'markdown' || ext === 'mdx') {
     return { language: 'markdown', matched: true, preferRawSource: false };
   }

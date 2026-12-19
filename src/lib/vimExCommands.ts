@@ -19,6 +19,11 @@ export function parseLanguageAlias(input: string): Language | null {
   if (normalized === 'kt' || normalized === 'kts' || normalized === 'kotlin') return 'kotlin';
   if (normalized === 'dart') return 'dart';
   if (normalized === 'swift') return 'swift';
+  if (normalized === 'go' || normalized === 'golang') return 'go';
+  if (normalized === 'rs' || normalized === 'rust') return 'rust';
+  if (normalized === 'cpp' || normalized === 'c++' || normalized === 'cxx' || normalized === 'cc') {
+    return 'cpp';
+  }
   if (normalized === 'md' || normalized === 'markdown') return 'markdown';
   return null;
 }

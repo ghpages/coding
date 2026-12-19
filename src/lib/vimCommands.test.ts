@@ -13,6 +13,12 @@ describe('vim command helpers', () => {
     expect(parseLanguageAlias('Kotlin')).toBe('kotlin');
     expect(parseLanguageAlias('dart')).toBe('dart');
     expect(parseLanguageAlias('Swift')).toBe('swift');
+    expect(parseLanguageAlias('go')).toBe('go');
+    expect(parseLanguageAlias('golang')).toBe('go');
+    expect(parseLanguageAlias('rs')).toBe('rust');
+    expect(parseLanguageAlias('rust')).toBe('rust');
+    expect(parseLanguageAlias('c++')).toBe('cpp');
+    expect(parseLanguageAlias('cpp')).toBe('cpp');
     expect(parseLanguageAlias('java')).toBeNull();
   });
 

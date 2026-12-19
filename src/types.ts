@@ -1,4 +1,14 @@
-export type Language = 'javascript' | 'typescript' | 'python' | 'kotlin' | 'dart' | 'swift' | 'markdown';
+export type Language =
+  | 'javascript'
+  | 'typescript'
+  | 'python'
+  | 'kotlin'
+  | 'dart'
+  | 'swift'
+  | 'go'
+  | 'rust'
+  | 'cpp'
+  | 'markdown';
 
 export type ThemeMode = 'dark' | 'light';
 

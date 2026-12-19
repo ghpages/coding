@@ -101,6 +101,12 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
     expect(resolveRunnableCodeBlockLanguage('typescript')).toBe('typescript');
     expect(resolveRunnableCodeBlockLanguage('py')).toBe('python');
     expect(resolveRunnableCodeBlockLanguage('python')).toBe('python');
+    expect(resolveRunnableCodeBlockLanguage('go')).toBe('go');
+    expect(resolveRunnableCodeBlockLanguage('golang')).toBe('go');
+    expect(resolveRunnableCodeBlockLanguage('rs')).toBe('rust');
+    expect(resolveRunnableCodeBlockLanguage('rust')).toBe('rust');
+    expect(resolveRunnableCodeBlockLanguage('cpp')).toBe('cpp');
+    expect(resolveRunnableCodeBlockLanguage('c++')).toBe('cpp');
     expect(resolveRunnableCodeBlockLanguage('kt')).toBe('kotlin');
     expect(resolveRunnableCodeBlockLanguage('kotlin')).toBe('kotlin');
     expect(resolveRunnableCodeBlockLanguage('dart')).toBe('dart');
@@ -108,10 +114,10 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
 
     expect(resolveRunnableCodeBlockLanguage('jsx')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('tsx')).toBeNull();
+    expect(resolveRunnableCodeBlockLanguage('hpp')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('mermaid')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('bash')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('json')).toBeNull();
-    expect(resolveRunnableCodeBlockLanguage('rust')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('plaintext')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage('')).toBeNull();
     expect(resolveRunnableCodeBlockLanguage(null)).toBeNull();

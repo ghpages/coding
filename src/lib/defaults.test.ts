@@ -18,7 +18,17 @@ import {
 } from './defaults';
 import type { Language } from '@/types';
 
-const ALL_LANGUAGES: Language[] = ['javascript', 'typescript', 'python', 'kotlin', 'dart', 'swift'];
+const ALL_LANGUAGES: Language[] = [
+  'javascript',
+  'typescript',
+  'python',
+  'go',
+  'rust',
+  'cpp',
+  'kotlin',
+  'dart',
+  'swift',
+];
 
 describe('defaults and language metadata', () => {
   it('defines metadata, locality classification, and non-empty starter code for every supported language', () => {
@@ -32,6 +42,9 @@ describe('defaults and language metadata', () => {
     expect(LANGUAGE_META.javascript.locality).toBe('local');
     expect(LANGUAGE_META.typescript.locality).toBe('local');
     expect(LANGUAGE_META.python.locality).toBe('local');
+    expect(LANGUAGE_META.go.locality).toBe('external');
+    expect(LANGUAGE_META.rust.locality).toBe('external');
+    expect(LANGUAGE_META.cpp.locality).toBe('external');
     expect(LANGUAGE_META.kotlin.locality).toBe('external');
     expect(LANGUAGE_META.dart.locality).toBe('external');
     expect(LANGUAGE_META.swift.locality).toBe('external');

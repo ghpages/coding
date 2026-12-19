@@ -34,6 +34,21 @@ describe('fileImport', () => {
       matched: true,
       preferRawSource: false,
     });
+    expect(inferLanguageFromFilename('main.go', 'javascript')).toEqual({
+      language: 'go',
+      matched: true,
+      preferRawSource: false,
+    });
+    expect(inferLanguageFromFilename('main.rs', 'javascript')).toEqual({
+      language: 'rust',
+      matched: true,
+      preferRawSource: false,
+    });
+    expect(inferLanguageFromFilename('main.cpp', 'javascript')).toEqual({
+      language: 'cpp',
+      matched: true,
+      preferRawSource: false,
+    });
     expect(inferLanguageFromFilename('NOTES.md', 'javascript')).toEqual({
       language: 'markdown',
       matched: true,
