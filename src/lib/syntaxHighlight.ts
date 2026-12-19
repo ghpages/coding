@@ -190,6 +190,7 @@ const ALIAS_TO_CANONICAL: Record<string, string> = {
   py3: 'python',
   python: 'python',
   dart: 'dart',
+  flutter: 'dart',
   java: 'java',
   go: 'go',
   golang: 'go',

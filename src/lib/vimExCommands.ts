@@ -18,6 +18,7 @@ export function parseLanguageAlias(input: string): Language | null {
   if (normalized === 'py' || normalized === 'python' || normalized === 'python3') return 'python';
   if (normalized === 'kt' || normalized === 'kts' || normalized === 'kotlin') return 'kotlin';
   if (normalized === 'dart') return 'dart';
+  if (normalized === 'flutter' || normalized === 'fl') return 'flutter';
   if (normalized === 'swift') return 'swift';
   if (normalized === 'go' || normalized === 'golang') return 'go';
   if (normalized === 'rs' || normalized === 'rust') return 'rust';

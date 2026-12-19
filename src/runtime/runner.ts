@@ -161,6 +161,19 @@ export class RuntimeRunner {
       return;
     }
 
+    if (language === 'flutter') {
+      const start = performance.now();
+      callbacks.onClear();
+      callbacks.onRuntimeState('running', 'Launching Flutter Web preview...');
+      callbacks.onLog('info', 'Flutter Web Live Preview synced.');
+      callbacks.onRuntimeState('ready');
+      callbacks.onComplete({
+        ok: true,
+        durationMs: Math.max(1, Math.round(performance.now() - start)),
+      });
+      return;
+    }
+
     if (language === 'dart') {
       this.activeRun = { runId, kind: 'dart', callbacks };
       void this.getDartSandbox().run(runId, code, {

@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Flutter Web Sandbox</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: #0d1117;
+        color: #e6edf3;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      }
+      #status {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        height: 100%;
+        font-size: 13px;
+        color: #8d96a0;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="status">Waiting for compiled Flutter Web bundle…</div>
+    <script>
+      (function () {
+        const post = (type, payload) => {
+          try {
+            window.parent.postMessage({ source: 'coding-pages-flutter-sandbox', type, ...payload }, '*');
+          } catch {
+            // ignore
+          }
+        };
+
+        const origLog = console.log.bind(console);
+        const origWarn = console.warn.bind(console);
+        const origError = console.error.bind(console);
+        const fmt = (args) =>
+          args
+            .map((a) => {
+              if (typeof a === 'string') return a;
+              try {
+                return JSON.stringify(a);
+              } catch {
+                return String(a);
+              }
+            })
+            .join(' ');
+
+        console.log = (...args) => {
+          origLog(...args);
+          post('log', { level: 'log', text: fmt(args) });
+        };
+        console.warn = (...args) => {
+          origWarn(...args);
+          post('log', { level: 'warn', text: fmt(args) });
+        };
+        console.error = (...args) => {
+          origError(...args);
+          post('log', { level: 'error', text: fmt(args) });
+        };
+
+        window.addEventListener('error', (ev) => {
+          post('log', { level: 'error', text: ev.message || 'Uncaught Flutter runtime error' });
+        });
+        window.addEventListener('unhandledrejection', (ev) => {
+          post('log', {
+            level: 'error',
+            text: ev.reason ? String(ev.reason) : 'Unhandled promise rejection',
+          });
+        });
+
+        window.addEventListener('message', (ev) => {
+          const data = ev.data;
+          if (!data || data.type !== 'executeFlutterDdc' || typeof data.compiledJs !== 'string') {
+            return;
+          }
+          const statusEl = document.getElementById('status');
+          if (statusEl) statusEl.remove();
+
+          if (data.modulesBaseUrl && typeof data.modulesBaseUrl === 'string') {
+            const base = document.createElement('base');
+            base.href = data.modulesBaseUrl.endsWith('/')
+              ? data.modulesBaseUrl
+              : data.modulesBaseUrl + '/';
+            document.head.appendChild(base);
+          }
+
+          try {
+            const script = document.createElement('script');
+            script.textContent = data.compiledJs;
+            document.body.appendChild(script);
+            post('executed', { ok: true });
+          } catch (err) {
+            post('log', { level: 'error', text: err && err.message ? err.message : String(err) });
+            post('executed', { ok: false });
+          }
+        });
+
+        post('ready', {});
+      })();
+    </script>
+  </body>
+</html>

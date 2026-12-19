@@ -467,6 +467,7 @@ function getLanguageExtension(lang: Language): Extension {
     case 'kotlin':
       return StreamLanguage.define(kotlin);
     case 'dart':
+    case 'flutter':
       return StreamLanguage.define(dart);
     case 'swift':
       return StreamLanguage.define(swift);

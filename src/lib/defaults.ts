@@ -14,6 +14,7 @@ export const SUPPORTED_LANGUAGES: readonly Language[] = [
   'cpp',
   'kotlin',
   'dart',
+  'flutter',
   'swift',
 ] as const;
 
@@ -109,6 +110,16 @@ export const LANGUAGE_META: Record<
     localityLabel: 'External API',
     privacySummary:
       'Clicking Run sends your Dart code over HTTPS to Compiler Explorer (godbolt.org, Dart 3.9.4) with automatic failover to Judge0 CE.',
+  },
+  flutter: {
+    label: 'Flutter Web',
+    short: 'FLUTTER',
+    filename: 'main.dart',
+    runtimeLabel: 'Web Preview · DartPad / Custom',
+    locality: 'external',
+    localityLabel: 'Web Preview',
+    privacySummary:
+      'Clicking Run renders your Flutter Web app live via DartPad embed (dartpad.dev) or your custom dart_services compile server.',
   },
   swift: {
     label: 'Swift',
@@ -260,6 +271,91 @@ void main() {
 
   final squares = [for (var n = 1; n <= 5; n++) n * n];
   print('Squares: \$squares');
+}
+`,
+  flutter: `// coding-pages — Flutter Web Live Preview (DartPad Embed / Custom dart_services)
+// Press Ctrl/Cmd+Enter (or click Run) to render your Flutter Web app live.
+
+import 'package:flutter/material.dart';
+
+void main() => runApp(const CodingPagesFlutterApp());
+
+class CodingPagesFlutterApp extends StatelessWidget {
+  const CodingPagesFlutterApp({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: ColorScheme.fromSeed(
+          seedColor: const Color(0xFF0969DA),
+          brightness: Brightness.dark,
+        ),
+        useMaterial3: true,
+      ),
+      home: const CounterHomePage(),
+    );
+  }
+}
+
+class CounterHomePage extends StatefulWidget {
+  const CounterHomePage({super.key});
+
+  @override
+  State<CounterHomePage> createState() => _CounterHomePageState();
+}
+
+class _CounterHomePageState extends State<CounterHomePage> {
+  int _count = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Flutter Web Live Preview')),
+      body: Center(
+        child: Card(
+          margin: const EdgeInsets.all(24),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 28, vertical: 24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  'Collaborative Flutter Counter',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  '\$_count',
+                  style: Theme.of(context).textTheme.displayMedium?.copyWith(
+                    color: scheme.primary,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                Wrap(
+                  spacing: 12,
+                  children: [
+                    FilledButton.icon(
+                      onPressed: () => setState(() => _count++),
+                      icon: const Icon(Icons.add),
+                      label: const Text('Increment'),
+                    ),
+                    OutlinedButton(
+                      onPressed: () => setState(() => _count = 0),
+                      child: const Text('Reset'),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 `,
   swift: `// coding-pages — Swift 6 via Compiler Explorer API (godbolt.org)

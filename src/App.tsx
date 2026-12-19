@@ -65,6 +65,7 @@ export function App() {
   const [rightPanelOpen, setRightPanelOpen] = useState(false);
   const [rightPanelMounted, setRightPanelMounted] = useState(false);
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
+  const [flutterRunVersion, setFlutterRunVersion] = useState(0);
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
   const [markdownRawSource, setMarkdownRawSource] = useState(false);
   const [markdownViewSync, setMarkdownViewSync] = useState<MarkdownViewSyncState | null>(null);
@@ -250,11 +251,14 @@ export function App() {
   const handleRun = useCallback(() => {
     setRightPanelOpen(true);
     setActiveRightTab('output');
+    if (room.languageRef.current === 'flutter') {
+      setFlutterRunVersion((v) => v + 1);
+    }
     runtime.handleRun();
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
       setMobilePane('side');
     }
-  }, [runtime]);
+  }, [room.languageRef, runtime]);
 
   const handleToggleInfoTab = useCallback(() => {
     if (typeof window !== 'undefined' && window.innerWidth < 640) {
@@ -1095,6 +1099,8 @@ export function App() {
                   pastSessions={room.pastSessions}
                   revisions={room.revisions}
                   currentCode={room.session?.getCode() ?? ''}
+                  theme={settings.theme}
+                  flutterRunVersion={flutterRunVersion}
                   onClear={runtime.handleClear}
                   onCopyOutput={runtime.handleCopyOutput}
                   onCopyRoomLink={room.handleCopyRoomLink}

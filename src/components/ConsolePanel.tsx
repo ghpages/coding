@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { AiTab } from '@/components/AiTab';
+import { FlutterPreviewPane } from '@/components/FlutterPreviewPane';
 import { HistoryTab } from '@/components/HistoryTab';
 import { OutputTab } from '@/components/OutputTab';
 import { RoomAccessTab } from '@/components/RoomAccessTab';
@@ -39,6 +40,7 @@ import type {
   SessionRecord,
   SharedOutputMeta,
   SyncTransportMode,
+  ThemeMode,
 } from '@/types';
 
 interface ConsolePanelProps {
@@ -76,6 +78,8 @@ interface ConsolePanelProps {
   pastSessions: SessionRecord[];
   revisions: EditRevision[];
   currentCode: string;
+  theme?: ThemeMode;
+  flutterRunVersion?: number;
   onClear: () => void;
   onCopyOutput: () => Promise<boolean>;
   onCopyRoomLink: () => Promise<boolean>;
@@ -140,6 +144,8 @@ export function ConsolePanel({
   pastSessions,
   revisions,
   currentCode,
+  theme = 'dark',
+  flutterRunVersion = 0,
   onClear,
   onCopyOutput,
   onCopyRoomLink,
@@ -369,7 +375,15 @@ export function ConsolePanel({
             </div>
           </div>
 
-          <OutputTab entries={entries} language={language} />
+          {language === 'flutter' ? (
+            <FlutterPreviewPane
+              code={currentCode}
+              theme={theme}
+              runVersion={flutterRunVersion}
+            />
+          ) : (
+            <OutputTab entries={entries} language={language} />
+          )}
         </TabsContent>
 
         <TabsContent

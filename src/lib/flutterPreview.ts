@@ -1,0 +1,162 @@
+import type { ThemeMode } from '@/types';
+
+export const DARTPAD_EMBED_ORIGIN = 'https://dartpad.dev';
+const FLUTTER_COMPILE_URL_STORAGE_KEY = 'coding-pages:flutter-compile-url';
+
+export interface DartPadSourceMessage {
+  type: 'sourceCode';
+  sourceCode: {
+    'main.dart': string;
+  };
+}
+
+export interface CustomFlutterCompileResult {
+  ok: boolean;
+  compiledJs?: string;
+  modulesBaseUrl?: string;
+  error?: string;
+}
+
+export function buildDartPadEmbedUrl(theme: ThemeMode): string {
+  const params = new URLSearchParams({
+    embed: 'true',
+    theme: theme === 'light' ? 'light' : 'dark',
+    run: 'true',
+  });
+  return `${DARTPAD_EMBED_ORIGIN}/?${params.toString()}`;
+}
+
+export function buildDartPadSourceMessage(code: string): DartPadSourceMessage {
+  return {
+    type: 'sourceCode',
+    sourceCode: {
+      'main.dart': code,
+    },
+  };
+}
+
+/**
+ * Validates and normalizes a custom `dart_services` compile server URL.
+ * Allows `https://` URLs and local `http://localhost` / `http://127.0.0.1` dev servers.
+ */
+export function normalizeFlutterCompileUrl(raw: string): string | null {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    const isHttps = parsed.protocol === 'https:';
+    const isLocalHttp =
+      parsed.protocol === 'http:' &&
+      (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+    if (!isHttps && !isLocalHttp) return null;
+    return `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return null;
+  }
+}
+
+export function getSavedFlutterCompileUrl(): string {
+  const envUrl =
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_FLUTTER_COMPILE_URL ??
+    '';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      const saved = localStorage.getItem(FLUTTER_COMPILE_URL_STORAGE_KEY);
+      if (saved !== null) {
+        return normalizeFlutterCompileUrl(saved) ?? '';
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalizeFlutterCompileUrl(envUrl) ?? '';
+}
+
+export function saveFlutterCompileUrl(raw: string): string {
+  const normalized = normalizeFlutterCompileUrl(raw) ?? '';
+  if (typeof localStorage !== 'undefined') {
+    try {
+      if (!normalized) {
+        localStorage.removeItem(FLUTTER_COMPILE_URL_STORAGE_KEY);
+      } else {
+        localStorage.setItem(FLUTTER_COMPILE_URL_STORAGE_KEY, normalized);
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+  return normalized;
+}
+
+interface DartServicesResponse {
+  result?: string;
+  modulesBaseUrl?: string;
+  error?: { message?: string } | string;
+}
+
+/**
+ * Compiles Flutter Web Dart code against a self-hosted `dart_services` server
+ * (`/api/v3/compileDDC` with fallback to `/api/v3/compileNewDDC`).
+ */
+export async function compileViaCustomDartServices(
+  baseUrl: string,
+  code: string,
+  signal?: AbortSignal,
+): Promise<CustomFlutterCompileResult> {
+  const normalized = normalizeFlutterCompileUrl(baseUrl);
+  if (!normalized) {
+    return { ok: false, error: 'Invalid Flutter compile server URL.' };
+  }
+
+  const endpoints = [`${normalized}/api/v3/compileDDC`, `${normalized}/api/v3/compileNewDDC`];
+  let lastError = 'Compile request failed.';
+
+  for (const endpoint of endpoints) {
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ source: code }),
+        signal,
+      });
+
+      if (res.status === 404) {
+        lastError = `Endpoint not found (${endpoint}).`;
+        continue;
+      }
+
+      const data = (await res.json().catch(() => null)) as DartServicesResponse | null;
+      if (!res.ok) {
+        const msg =
+          typeof data?.error === 'string'
+            ? data.error
+            : data?.error?.message || `Compile server returned HTTP ${res.status}.`;
+        return { ok: false, error: msg };
+      }
+
+      if (data?.result && typeof data.result === 'string') {
+        return {
+          ok: true,
+          compiledJs: data.result,
+          modulesBaseUrl: typeof data.modulesBaseUrl === 'string' ? data.modulesBaseUrl : undefined,
+        };
+      }
+
+      const errMsg =
+        typeof data?.error === 'string'
+          ? data.error
+          : data?.error?.message || 'Compile server returned no JavaScript output.';
+      return { ok: false, error: errMsg };
+    } catch (err) {
+      if (signal?.aborted) {
+        return { ok: false, error: 'Compilation aborted.' };
+      }
+      lastError = err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  return { ok: false, error: lastError };
+}

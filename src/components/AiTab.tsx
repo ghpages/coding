@@ -62,6 +62,7 @@ function resolveBlockLanguage(fenceLang: string, activeLanguage?: Language): Lan
   if (norm === 'py' || norm === 'python' || norm === 'python3') return 'python';
   if (norm === 'kt' || norm === 'kts' || norm === 'kotlin') return 'kotlin';
   if (norm === 'dart') return 'dart';
+  if (norm === 'flutter') return 'flutter';
   if (norm === 'swift') return 'swift';
   if (norm === 'go' || norm === 'golang') return 'go';
   if (norm === 'rs' || norm === 'rust') return 'rust';

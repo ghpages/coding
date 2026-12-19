@@ -4,6 +4,7 @@ export type Language =
   | 'python'
   | 'kotlin'
   | 'dart'
+  | 'flutter'
   | 'swift'
   | 'go'
   | 'rust'
