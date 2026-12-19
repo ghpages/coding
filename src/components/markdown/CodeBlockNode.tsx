@@ -243,6 +243,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
     >
       <div
         contentEditable={false}
+        onMouseDown={(e) => e.stopPropagation()}
         className="flex h-[32px] items-center justify-between gap-2 border-b border-[var(--border-muted)] bg-[var(--bg-canvas-inset)] px-2.5 select-none"
       >
         <div className="flex items-center gap-2 min-w-0">
@@ -370,6 +371,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
       {pendingExternalConfirm && (
         <div
           contentEditable={false}
+          onMouseDown={(e) => e.stopPropagation()}
           role="alertdialog"
           aria-label="Confirm external code execution"
           data-testid="code-block-external-confirm"
@@ -438,6 +440,7 @@ function CodeBlockNodeView({ node, updateAttributes, editor }: NodeViewProps) {
       {showOutputDrawer && (
         <div
           contentEditable={false}
+          onMouseDown={(e) => e.stopPropagation()}
           data-testid="code-block-output"
           className="border-t border-[var(--border-default)] bg-[var(--bg-canvas-default)]"
         >

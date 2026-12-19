@@ -1267,7 +1267,14 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await jsBlock.getByTestId('code-block-output-clear').click();
       await expect(jsOutput).toBeHidden();
 
-      // 3. Clicking Run on external-API Kotlin & Rust blocks shows inline privacy confirmation first
+      // 3. Run Go block -> runs 100% locally via Yaegi WebAssembly (ZERO external API privacy prompt!)
+      await goBlock.getByTestId('code-block-run').click();
+      await expect(goBlock.getByTestId('code-block-external-confirm')).toHaveCount(0);
+      await expect(goBlock.getByTestId('code-block-output')).toContainText('GO_OK', {
+        timeout: 20_000,
+      });
+
+      // 4. Clicking Run on external-API Kotlin & Rust blocks shows inline privacy confirmation first
       await ktBlock.getByTestId('code-block-run').click();
       const ktConfirm = ktBlock.getByTestId('code-block-external-confirm');
       await expect(ktConfirm).toBeVisible();

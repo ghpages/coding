@@ -124,11 +124,11 @@ export const LANGUAGE_META: Record<
     label: 'Go',
     short: 'GO',
     filename: 'main.go',
-    runtimeLabel: 'External · Go 1.26 API',
-    locality: 'external',
-    localityLabel: 'External API',
+    runtimeLabel: 'Local · Yaegi Wasm',
+    locality: 'local',
+    localityLabel: 'Local Wasm',
     privacySummary:
-      'Clicking Run sends your Go code over HTTPS to Compiler Explorer (godbolt.org, Go 1.26) with automatic failover to Judge0 CE.',
+      'Runs 100% locally in WebAssembly inside an isolated opaque-origin sandbox (Yaegi downloaded once from CDN). Source code never leaves your device.',
   },
   rust: {
     label: 'Rust',
@@ -283,8 +283,8 @@ print("Swift ready — completed \\(completed)/\\(tasks.count) tasks")
 let squares = (1...5).map { $0 * $0 }
 print("Squares: \\(squares)")
 `,
-  go: `// coding-pages — Go 1.26 via Compiler Explorer API (godbolt.org)
-// Press Ctrl/Cmd+Enter (or type :w in Vim) to compile & run.
+  go: `// coding-pages — Go (Yaegi WebAssembly) — 100% Local In-Browser Sandbox
+// Press Ctrl/Cmd+Enter (or type :w in Vim) to run locally.
 
 package main
 
@@ -299,7 +299,7 @@ type Task struct {
 func main() {
 	tasks := []Task{
 		{ID: 1, Title: "Edit collaboratively in real time", Done: true},
-		{ID: 2, Title: "Compile Go 1.26 via Compiler Explorer API", Done: true},
+		{ID: 2, Title: "Run Go locally in Yaegi WebAssembly", Done: true},
 		{ID: 3, Title: "Share console output with peers", Done: true},
 	}
 
@@ -309,14 +309,18 @@ func main() {
 			completed++
 		}
 	}
-	fmt.Printf("Go ready — completed %d/%d tasks\\n", completed, len(tasks))
+	fmt.Printf("Go Wasm ready — completed %d/%d tasks\\n", completed, len(tasks))
 
-	squares := make([]int, 5)
-	for i := range squares {
-		n := i + 1
-		squares[i] = n * n
-	}
-	fmt.Println("Squares:", squares)
+	ch := make(chan []int, 1)
+	go func() {
+		squares := make([]int, 5)
+		for i := range squares {
+			n := i + 1
+			squares[i] = n * n
+		}
+		ch <- squares
+	}()
+	fmt.Println("Squares (from goroutine):", <-ch)
 }
 `,
   rust: `// coding-pages — Rust via Compiler Explorer API (godbolt.org)

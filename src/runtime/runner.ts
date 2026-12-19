@@ -4,9 +4,9 @@ import { DartSandbox } from './dartSandbox';
 import {
   CPP_COMPILER_CONFIG,
   ExternalCompilerSandbox,
-  GO_COMPILER_CONFIG,
   RUST_COMPILER_CONFIG,
 } from './externalCompilerSandbox';
+import { GoSandbox } from './goSandbox';
 import { JsSandbox } from './jsSandbox';
 import { runKotlinCode } from './kotlinRunner';
 import { PySandbox } from './pySandbox';
@@ -26,7 +26,7 @@ export class RuntimeRunner {
   private pySandbox: PySandbox | null = null;
   private dartSandbox: DartSandbox | null = null;
   private swiftSandbox: SwiftSandbox | null = null;
-  private goSandbox: ExternalCompilerSandbox | null = null;
+  private goSandbox: GoSandbox | null = null;
   private rustSandbox: ExternalCompilerSandbox | null = null;
   private cppSandbox: ExternalCompilerSandbox | null = null;
   private runSeq = 0;
@@ -65,9 +65,9 @@ export class RuntimeRunner {
     return this.swiftSandbox;
   }
 
-  private getGoSandbox(): ExternalCompilerSandbox {
+  private getGoSandbox(): GoSandbox {
     if (!this.goSandbox) {
-      this.goSandbox = new ExternalCompilerSandbox(GO_COMPILER_CONFIG);
+      this.goSandbox = new GoSandbox();
     }
     return this.goSandbox;
   }

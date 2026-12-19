@@ -42,7 +42,7 @@ describe('defaults and language metadata', () => {
     expect(LANGUAGE_META.javascript.locality).toBe('local');
     expect(LANGUAGE_META.typescript.locality).toBe('local');
     expect(LANGUAGE_META.python.locality).toBe('local');
-    expect(LANGUAGE_META.go.locality).toBe('external');
+    expect(LANGUAGE_META.go.locality).toBe('local');
     expect(LANGUAGE_META.rust.locality).toBe('external');
     expect(LANGUAGE_META.cpp.locality).toBe('external');
     expect(LANGUAGE_META.kotlin.locality).toBe('external');

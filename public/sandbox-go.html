@@ -1,0 +1,154 @@
+<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <meta
+    http-equiv="Content-Security-Policy"
+    content="default-src 'none'; script-src 'unsafe-inline' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; connect-src https://cdn.jsdelivr.net; object-src 'none';"
+  />
+  <script type="module">
+    const YAEGI_CDN_BASE = 'https://cdn.jsdelivr.net/npm/yaegi-wasm@1.0.2/src/';
+    const WASM_EXEC_URL = `${YAEGI_CDN_BASE}wasm_exec.js`;
+    const YAEGI_WASM_URL = `${YAEGI_CDN_BASE}yaegi-browser.wasm`;
+
+    let port = null;
+    let yaegiPromise = null;
+    let currentRunId = 0;
+
+    function post(msg) {
+      if (port) port.postMessage(msg);
+    }
+
+    function loadScript(src) {
+      return new Promise((resolve, reject) => {
+        const script = document.createElement('script');
+        script.src = src;
+        script.crossOrigin = 'anonymous';
+        script.onload = () => resolve();
+        script.onerror = () => reject(new Error(`Failed to load ${src}`));
+        document.head.appendChild(script);
+      });
+    }
+
+    async function ensureYaegi() {
+      if (yaegiPromise) return yaegiPromise;
+      yaegiPromise = (async () => {
+        post({ type: 'status', status: 'loading', message: 'Loading Go runtime (Yaegi Wasm)...' });
+        if (typeof window.Go === 'undefined') {
+          await loadScript(WASM_EXEC_URL);
+        }
+        const go = new window.Go();
+        const response = await fetch(YAEGI_WASM_URL);
+        if (!response.ok) {
+          throw new Error(`Failed to download Go Wasm runtime (HTTP ${response.status})`);
+        }
+        let instance;
+        if (typeof WebAssembly.instantiateStreaming === 'function') {
+          try {
+            const streamed = await WebAssembly.instantiateStreaming(response.clone(), go.importObject);
+            instance = streamed.instance;
+          } catch {
+            const buf = await response.arrayBuffer();
+            const fallback = await WebAssembly.instantiate(buf, go.importObject);
+            instance = fallback.instance;
+          }
+        } else {
+          const buf = await response.arrayBuffer();
+          const fallback = await WebAssembly.instantiate(buf, go.importObject);
+          instance = fallback.instance;
+        }
+
+        // Suppress the internal init banner from polluting user console output
+        const origLog = console.log;
+        console.log = () => {};
+        try {
+          void go.run(instance);
+          for (let i = 0; i < 300 && !window.yaegi; i += 1) {
+            await new Promise((r) => setTimeout(r, 10));
+          }
+        } finally {
+          console.log = origLog;
+        }
+
+        if (!window.yaegi || typeof window.yaegi.eval !== 'function') {
+          throw new Error('Go Yaegi Wasm runtime did not initialize properly.');
+        }
+
+        post({ type: 'status', status: 'ready', message: 'Go Wasm ready' });
+        return window.yaegi;
+      })();
+      yaegiPromise.catch(() => { yaegiPromise = null; });
+      return yaegiPromise;
+    }
+
+    window.addEventListener('message', (event) => {
+      if (event.source !== parent) return;
+      if (event.data && event.data.command === 'connect' && event.ports && event.ports[0]) {
+        port = event.ports[0];
+        port.onmessage = async (ev) => {
+          const msg = ev.data;
+          if (!msg || msg.type !== 'run') return;
+          const runId = msg.runId;
+          currentRunId = runId;
+          const start = performance.now();
+          try {
+            const yaegi = await ensureYaegi();
+            post({ type: 'status', status: 'running', message: 'Running Go...' });
+
+            const origLog = console.log;
+            const origWarn = console.warn;
+            const origError = console.error;
+            let emittedAnyStdout = false;
+
+            console.log = (...args) => {
+              emittedAnyStdout = true;
+              post({ type: 'log', runId: currentRunId, level: 'log', text: args.map(String).join(' ') });
+            };
+            console.warn = (...args) => {
+              post({ type: 'log', runId: currentRunId, level: 'warn', text: args.map(String).join(' ') });
+            };
+            console.error = (...args) => {
+              post({ type: 'log', runId: currentRunId, level: 'error', text: args.map(String).join(' ') });
+            };
+
+            let evalResult;
+            try {
+              if (typeof yaegi.reset === 'function') {
+                yaegi.reset();
+              }
+              evalResult = yaegi.eval(String(msg.code || ''));
+            } finally {
+              console.log = origLog;
+              console.warn = origWarn;
+              console.error = origError;
+            }
+
+            if (evalResult && typeof evalResult.output === 'string' && evalResult.output.trim() && !emittedAnyStdout) {
+              for (const line of evalResult.output.replace(/\n+$/, '').split('\n')) {
+                post({ type: 'log', runId, level: 'log', text: line });
+              }
+            }
+
+            const ok = Boolean(evalResult && evalResult.success !== false && !evalResult.error);
+            if (!ok) {
+              const errText =
+                (evalResult && typeof evalResult.error === 'string' && evalResult.error.trim()) ||
+                'Go execution failed.';
+              post({ type: 'log', runId, level: 'error', text: errText });
+            }
+
+            post({ type: 'done', runId, ok, durationMs: Math.round(performance.now() - start) });
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
+            post({ type: 'log', runId, level: 'error', text: message });
+            post({ type: 'done', runId, ok: false, durationMs: Math.round(performance.now() - start) });
+          }
+        };
+      }
+    });
+
+    parent.postMessage({ sender: 'coding-pages-go', type: 'ready' }, '*');
+  </script>
+</head>
+<body></body>
+</html>
