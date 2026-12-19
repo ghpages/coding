@@ -490,6 +490,7 @@ export class CollabSession {
   private relayTopic: string | null = null;
   private relayMode: SyncTransportMode | null = null;
   private relayConnected = false;
+  private preferImmediateFallback = false;
   private directTransport: RelayTransport | null = null;
   private peerLastSeen = new Map<number, number>();
   private seenIvs = new Set<string>();
@@ -861,8 +862,15 @@ export class CollabSession {
     }
   }
 
-  setRoomKey(key: CryptoKey | null, keyB64?: string | null): void {
+  setRoomKey(
+    key: CryptoKey | null,
+    keyB64?: string | null,
+    options?: { preferImmediateFallback?: boolean },
+  ): void {
     if (this.destroyed) return;
+    if (options?.preferImmediateFallback !== undefined) {
+      this.preferImmediateFallback = options.preferImmediateFallback;
+    }
     const prevKeyB64 = this.roomKeyB64;
     const nextKeyB64 = key ? (keyB64 ?? this.roomKeyB64) : null;
     const rotated = Boolean(prevKeyB64 && nextKeyB64 && prevKeyB64 !== nextKeyB64);
@@ -1070,6 +1078,7 @@ export class CollabSession {
       senderId: this.doc.clientID,
       signalKey: this.roomKey,
       signalSecret: this.roomKeyB64,
+      startFallbackImmediately: this.preferImmediateFallback,
       onConnected: () => {
         if (this.destroyed) return;
         this.relayConnected = true;

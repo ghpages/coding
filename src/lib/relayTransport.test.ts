@@ -203,4 +203,39 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
     expect(transport.hasP2pPeer).toBe(true);
     transport.destroy();
   });
+
+  it('starts MQTT fallback immediately in parallel when startFallbackImmediately is true (avoids double ICE stall)', async () => {
+    let mqttCreated = 0;
+    const mqttPublished: Uint8Array[] = [];
+
+    const transport = new HybridP2pFirstTransport({
+      topic: 'test-fast-fallback',
+      senderId: 9,
+      startFallbackImmediately: true,
+      fallbackTimeoutMs: 5000,
+      onMessage: () => {},
+      createP2p: (): RelayTransport => ({
+        isConnected: false,
+        hasP2pPeer: false,
+        publish: () => {},
+        destroy: () => {},
+      }),
+      createMqtt: (opts): RelayTransport => {
+        mqttCreated += 1;
+        setTimeout(() => opts.onConnected?.('wss://broker.emqx.io:8084/mqtt'), 5);
+        return {
+          isConnected: true,
+          publish: (p) => mqttPublished.push(p),
+          destroy: () => {},
+        };
+      },
+    });
+
+    // MQTT starts at t=0 (not waiting 5000ms for fallbackTimeoutMs!)
+    expect(mqttCreated).toBe(1);
+    transport.publish(new Uint8Array([1, 2, 3]));
+    await new Promise((r) => setTimeout(r, 25));
+    expect(mqttPublished.length).toBeGreaterThanOrEqual(1);
+    transport.destroy();
+  });
 });

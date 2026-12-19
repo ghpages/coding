@@ -44,7 +44,8 @@ export default defineConfig({
           if (
             id.includes('@codemirror') ||
             id.includes('@lezer') ||
-            id.includes('@replit/codemirror-vim')
+            id.includes('@replit/codemirror-vim') ||
+            id.includes('node_modules/y-codemirror')
           ) {
             return 'codemirror';
           }
@@ -52,7 +53,6 @@ export default defineConfig({
             id.includes('node_modules/yjs') ||
             id.includes('node_modules/y-protocols') ||
             id.includes('node_modules/y-indexeddb') ||
-            id.includes('node_modules/y-codemirror') ||
             id.includes('node_modules/lib0')
           ) {
             return 'collab';

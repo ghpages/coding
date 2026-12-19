@@ -622,6 +622,7 @@ export class AccessController {
   private activeRequestId: string | null = null;
   private knockRetryTimer: ReturnType<typeof setInterval> | null = null;
   private isWaiting = false;
+  private ctrlUsedMqttFallback = false;
 
   private readonly onHostReady?: (keyPair: HostSigningKeyPair) => void;
   private readonly onHostSeqChange?: (seq: number) => void;
@@ -757,6 +758,11 @@ export class AccessController {
       : this.pinnedHostFingerprint;
   }
 
+  /** Returns true if the control channel fell back to MQTT (WebRTC ICE failed on this path). */
+  didUseMqttFallback(): boolean {
+    return this.ctrlUsedMqttFallback;
+  }
+
   async getGuestSasCode(): Promise<string | null> {
     if (this.isHost || !this.pinnedHostFingerprint) return null;
     const pair = await this.getGuestKeyPair();
@@ -799,9 +805,15 @@ export class AccessController {
       retainedTopic: `${topic}/cmd`,
       deferRetainedSubscribe: true,
       webrtcTimeoutMs: 1_800,
+      fallbackTimeoutMs: this.isHost ? 4_500 : 1_800,
       shouldSkipStandbyMqtt: () =>
         this.isHost && this.autoApproveRole !== null && Boolean(this.roomBridge?.hasRoomP2pPeers()),
       senderId: this.senderId,
+      onTransportChange: (active) => {
+        if (!this.destroyed) {
+          this.ctrlUsedMqttFallback = active === 'mqtt' || active === 'p2p+mqtt';
+        }
+      },
       onConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
           void this.publishKnock();

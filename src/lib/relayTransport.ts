@@ -30,6 +30,8 @@ export interface RelayTransportOptions {
   webrtcTimeoutMs?: number;
   /** Optional override for standby fallback timer (ms). */
   fallbackTimeoutMs?: number;
+  /** When true (e.g., control channel just fell back to MQTT), start MQTT fallback immediately in parallel with P2P. */
+  startFallbackImmediately?: boolean;
   senderId: number;
   signalKey?: CryptoKey | null;
   signalSecret?: string | null;
@@ -370,7 +372,9 @@ export class HybridP2pFirstTransport implements RelayTransport {
       },
     });
 
-    if (this.retainedTopic && !options.deferRetainedSubscribe) {
+    if (options.startFallbackImmediately) {
+      this.activateMqttFallback(true);
+    } else if (this.retainedTopic && !options.deferRetainedSubscribe) {
       this.activateMqttFallback(false);
     }
 

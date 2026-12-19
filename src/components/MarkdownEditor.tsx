@@ -24,6 +24,7 @@ import {
   Download,
   FileCode2,
   FileText,
+  GitBranch,
   Hash,
   Heading1,
   Heading2,
@@ -3455,6 +3456,29 @@ export function MarkdownEditor({
                           }
                         >
                           <Code2 className="h-3.5 w-3.5" />
+                        </GutterIconButton>
+                        <GutterIconButton
+                          label={t('format.mermaid')}
+                          onClick={() =>
+                            runGutterAction(() =>
+                              editor
+                                .chain()
+                                .focus()
+                                .insertContent({
+                                  type: 'codeBlock',
+                                  attrs: { language: 'mermaid' },
+                                  content: [
+                                    {
+                                      type: 'text',
+                                      text: 'flowchart LR\n  A[Start] --> B[Collaborate]\n  B --> C[Ship]',
+                                    },
+                                  ],
+                                })
+                                .run(),
+                            )
+                          }
+                        >
+                          <GitBranch className="h-3.5 w-3.5" />
                         </GutterIconButton>
                         <GutterIconButton
                           label={t('format.quote')}

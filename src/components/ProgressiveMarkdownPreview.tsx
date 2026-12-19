@@ -1,5 +1,9 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react';
 import { FileText, Loader2 } from 'lucide-react';
+import {
+  MermaidBlockPreview,
+  isMermaidLanguageTag,
+} from '@/components/markdown/MermaidBlockPreview';
 import type { CollabSession } from '@/lib/collab';
 import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
 import {
@@ -271,9 +275,18 @@ export function ProgressiveMarkdownPreview({
               <article className="markdown-prose" aria-busy="true">
                 {renderedSegments.map((seg, idx) =>
                   seg.kind === 'code' ? (
-                    <pre key={`seg-code-${idx}`}>
-                      <code>{seg.code}</code>
-                    </pre>
+                    isMermaidLanguageTag(seg.language) ? (
+                      <div
+                        key={`seg-mermaid-${idx}`}
+                        className="my-4 overflow-hidden rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)]"
+                      >
+                        <MermaidBlockPreview chart={seg.code} />
+                      </div>
+                    ) : (
+                      <pre key={`seg-code-${idx}`}>
+                        <code>{seg.code}</code>
+                      </pre>
+                    )
                   ) : (
                     renderBlock(seg.block, `seg-blk-${idx}`)
                   ),

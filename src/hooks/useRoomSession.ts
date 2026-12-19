@@ -902,7 +902,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           }
           void importRoomKey(grantedKey).then((cryptoKey) => {
             if (active && cryptoKey) {
-              nextSession.setRoomKey(cryptoKey, grantedKey);
+              nextSession.setRoomKey(cryptoKey, grantedKey, {
+                preferImmediateFallback: ctrl?.didUseMqttFallback() === true,
+              });
               void persistCurrentSessionMeta({ keyB64: grantedKey });
               showStatus(
                 grantedRole === 'viewer'

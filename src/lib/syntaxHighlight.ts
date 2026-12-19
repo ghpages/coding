@@ -150,6 +150,7 @@ export const CODE_BLOCK_LANGUAGES: CodeBlockLangOption[] = [
   { value: 'css', label: 'CSS' },
   { value: 'scss', label: 'SCSS' },
   { value: 'markdown', label: 'Markdown' },
+  { value: 'mermaid', label: 'Mermaid' },
   { value: 'diff', label: 'Diff' },
   { value: 'dockerfile', label: 'Dockerfile' },
   { value: 'graphql', label: 'GraphQL' },
@@ -225,6 +226,8 @@ const ALIAS_TO_CANONICAL: Record<string, string> = {
   md: 'markdown',
   mdx: 'markdown',
   markdown: 'markdown',
+  mmd: 'mermaid',
+  mermaid: 'mermaid',
   diff: 'diff',
   patch: 'diff',
   docker: 'dockerfile',
@@ -290,6 +293,7 @@ export function resolveHighlightLanguage(
     const cleaned = raw.trim().toLowerCase();
     if (!cleaned) return null;
     const mapped = ALIAS_TO_CANONICAL[cleaned] ?? cleaned;
+    if (mapped === 'mermaid') return 'mermaid';
     return markdownLowlight.registered(mapped) || mapped in LAZY_HIGHLIGHT_LOADERS ? mapped : null;
   };
 

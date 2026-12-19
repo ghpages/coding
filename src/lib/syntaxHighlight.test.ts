@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { isMermaidLanguageTag } from '@/components/markdown/MermaidBlockPreview';
 import {
   ensureHighlightLanguage,
   highlightCodeTokens,
@@ -31,6 +32,11 @@ describe('syntaxHighlight (lowlight + highlight.js)', () => {
     expect(resolveHighlightLanguage('sh')).toBe('bash');
     expect(resolveHighlightLanguage('yml')).toBe('yaml');
     expect(resolveHighlightLanguage('proto')).toBe('protobuf');
+    expect(resolveHighlightLanguage('mermaid')).toBe('mermaid');
+    expect(resolveHighlightLanguage('mmd')).toBe('mermaid');
+    expect(isMermaidLanguageTag('Mermaid')).toBe(true);
+    expect(isMermaidLanguageTag('mmd')).toBe(true);
+    expect(isMermaidLanguageTag('typescript')).toBe(false);
 
     expect(resolveHighlightLanguage(null, 'Main.kt')).toBe('kotlin');
     expect(resolveHighlightLanguage(null, 'build.gradle.kts')).toBe('kotlin');

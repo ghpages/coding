@@ -994,4 +994,72 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await host.context.close();
     }
   });
+
+  test('13. Markdown Mermaid fenced code block renders live SVG preview with Preview / Split / Code toggle', async ({
+    browser,
+  }) => {
+    const peer = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    try {
+      await peer.page.goto('/');
+      const doc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(doc).toBeVisible({ timeout: 15_000 });
+
+      // Inject a Markdown document containing a ```mermaid flowchart via Raw Source -> Doc
+      await peer.page.getByRole('button', { name: /^Source$/i }).click();
+      const cmContent = peer.page.locator('.cm-content');
+      await expect(cmContent).toBeVisible();
+      await cmContent.click();
+      const selectAllShortcut = process.platform === 'darwin' ? 'Meta+A' : 'Control+A';
+      await peer.page.keyboard.press(selectAllShortcut);
+      await peer.page.keyboard.press('Backspace');
+
+      const mermaidMd = [
+        '# Architecture Diagram',
+        '',
+        '```mermaid',
+        'flowchart LR',
+        '  A[Client] --> B[WebRTC P2P]',
+        '  B --> C[PeerBrowser]',
+        '```',
+      ].join('\n');
+      await peer.page.keyboard.insertText(mermaidMd);
+      await peer.page.getByRole('button', { name: /^Doc$/i }).click();
+
+      // 1. Default view renders real Mermaid SVG diagram
+      const mermaidBlock = peer.page.locator('[data-mermaid-block="true"]').first();
+      await expect(mermaidBlock).toBeVisible({ timeout: 10_000 });
+      const svg = mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first();
+      await expect(svg).toBeVisible({ timeout: 15_000 });
+      await expect(svg).toContainText('Client');
+      await expect(svg).toContainText('PeerBrowser');
+
+      // 2. Switch to Split mode -> both SVG preview AND editable Mermaid code are visible
+      await mermaidBlock.getByRole('button', { name: /^Split$/i }).click();
+      const codePre = mermaidBlock.locator('pre').first();
+      await expect(codePre).toBeVisible();
+      await expect(svg).toBeVisible();
+
+      // Edit diagram source live in Split mode -> SVG re-renders with updated node text!
+      await codePre.click();
+      await peer.page.keyboard.press('End');
+      await peer.page.keyboard.press('Enter');
+      await peer.page.keyboard.type('  C --> D[ShippedOK]');
+      await expect(
+        mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first(),
+      ).toContainText('ShippedOK', { timeout: 10_000 });
+
+      // 3. Switch to Code mode -> preview hidden, code visible; back to Preview -> SVG visible
+      await mermaidBlock.getByRole('button', { name: /^Code$/i }).click();
+      await expect(mermaidBlock.locator('[data-testid="mermaid-diagram-preview"]')).toBeHidden();
+      await expect(codePre).toBeVisible();
+
+      await mermaidBlock.getByRole('button', { name: /^Preview$/i }).click();
+      await expect(
+        mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first(),
+      ).toContainText('ShippedOK', { timeout: 10_000 });
+      await expect(codePre).toBeHidden();
+    } finally {
+      await peer.context.close();
+    }
+  });
 });
