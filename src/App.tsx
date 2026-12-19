@@ -16,8 +16,9 @@ import { ProgressiveMarkdownPreview } from '@/components/ProgressiveMarkdownPrev
 import { StatusBar } from '@/components/StatusBar';
 import { WaitingRoom } from '@/components/WaitingRoom';
 
+const loadMarkdownEditor = () => import('@/components/MarkdownEditor');
 const MarkdownEditor = lazy(() =>
-  import('@/components/MarkdownEditor').then((m) => ({ default: m.MarkdownEditor })),
+  loadMarkdownEditor().then((m) => ({ default: m.MarkdownEditor })),
 );
 const CodeEditor = lazy(() =>
   import('@/components/CodeEditor').then((m) => ({ default: m.CodeEditor })),
@@ -490,6 +491,14 @@ export function App() {
     }
   }, [room.roomId]);
 
+  // Preload MarkdownEditor JS chunk while E2EE bootstrap preview is displayed, without
+  // mounting Tiptap/y-prosemirror onto an empty yMarkdown fragment (prevents blank flash).
+  useEffect(() => {
+    if (room.bootstrapPreview && room.language === 'markdown') {
+      void loadMarkdownEditor();
+    }
+  }, [room.bootstrapPreview, room.language]);
+
   const resolveMcpConfirm = useCallback((approved: boolean, rememberTenMin = false) => {
     const current = pendingMcpConfirmRef.current;
     if (!current) return;
@@ -834,73 +843,71 @@ export function App() {
                         statusLabel="Syncing live room…"
                       />
                     )}
-                    <div
-                      className={
-                        markdownRawSource || Boolean(room.bootstrapPreview)
-                          ? 'hidden'
-                          : 'flex flex-1 min-h-0 flex-col'
-                      }
-                    >
-                      <Suspense
-                        fallback={
-                          room.bootstrapPreview ? null : (
+                    {!room.bootstrapPreview && (
+                      <div
+                        className={
+                          markdownRawSource ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
+                        }
+                      >
+                        <Suspense
+                          fallback={
                             <ProgressiveMarkdownPreview
                               session={room.session}
                               displayFilename={room.uploadedFilename}
                             />
-                          )
-                        }
-                      >
-                        <MarkdownEditor
-                        session={room.session}
-                        drawings={room.drawings}
-                        userName={localUser.name}
-                        userColor={localUser.color}
-                        readOnly={room.role === 'viewer'}
-                        isHost={room.role === 'host'}
-                        peerCount={Math.max(1, room.peers.length)}
-                        hidden={markdownRawSource}
-                        vimEnabled={settings.vimEnabled}
-                        lineWrap={settings.lineWrap}
-                        authorBarsPref={authorBarsPref}
-                        syncFromSource={markdownViewSync}
-                        displayFilename={room.uploadedFilename}
-                        followingPeerId={followingPeerId}
-                        followedPeer={followedPeer}
-                        jumpToSelfSeq={jumpToSelfSeq}
-                        onStopFollowing={handleStopFollowing}
-                        onJumpToMyCursor={handleJumpToMyCursor}
-                        onCopyCode={room.handleCopyCode}
-                        onToggleWrap={handleToggleWrap}
-                        onToggleAuthorBars={handleToggleAuthorBars}
-                        onUploadFile={handleTriggerUpload}
-                        onSwitchToSource={(sync) => {
-                          if (sync) {
-                            markdownSyncSeqRef.current += 1;
-                            setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
                           }
-                          setMarkdownRawSource(true);
-                        }}
-                        onVimModeChange={setVimMode}
-                        onCursorChange={setCursor}
-                        onRun={handleRun}
-                        onClear={runtime.handleClear}
-                        onChangeLanguage={handleChangeLanguage}
-                        onShareSnapshot={() => {
-                          void room.handleCopySnapshotLink();
-                        }}
-                        onOpenHelp={() => {
-                          setRightPanelOpen(true);
-                          setActiveRightTab('info');
-                          if (typeof window !== 'undefined' && window.innerWidth < 640) {
-                            setMobilePane('side');
-                          }
-                        }}
-                        onUpdateSettings={setSettings}
-                        onStatusMessage={showStatus}
-                      />
-                      </Suspense>
-                    </div>
+                        >
+                          <MarkdownEditor
+                            session={room.session}
+                            drawings={room.drawings}
+                            userName={localUser.name}
+                            userColor={localUser.color}
+                            readOnly={room.role === 'viewer'}
+                            isHost={room.role === 'host'}
+                            peerCount={Math.max(1, room.peers.length)}
+                            hidden={markdownRawSource}
+                            vimEnabled={settings.vimEnabled}
+                            lineWrap={settings.lineWrap}
+                            authorBarsPref={authorBarsPref}
+                            syncFromSource={markdownViewSync}
+                            displayFilename={room.uploadedFilename}
+                            followingPeerId={followingPeerId}
+                            followedPeer={followedPeer}
+                            jumpToSelfSeq={jumpToSelfSeq}
+                            onStopFollowing={handleStopFollowing}
+                            onJumpToMyCursor={handleJumpToMyCursor}
+                            onCopyCode={room.handleCopyCode}
+                            onToggleWrap={handleToggleWrap}
+                            onToggleAuthorBars={handleToggleAuthorBars}
+                            onUploadFile={handleTriggerUpload}
+                            onSwitchToSource={(sync) => {
+                              if (sync) {
+                                markdownSyncSeqRef.current += 1;
+                                setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
+                              }
+                              setMarkdownRawSource(true);
+                            }}
+                            onVimModeChange={setVimMode}
+                            onCursorChange={setCursor}
+                            onRun={handleRun}
+                            onClear={runtime.handleClear}
+                            onChangeLanguage={handleChangeLanguage}
+                            onShareSnapshot={() => {
+                              void room.handleCopySnapshotLink();
+                            }}
+                            onOpenHelp={() => {
+                              setRightPanelOpen(true);
+                              setActiveRightTab('info');
+                              if (typeof window !== 'undefined' && window.innerWidth < 640) {
+                                setMobilePane('side');
+                              }
+                            }}
+                            onUpdateSettings={setSettings}
+                            onStatusMessage={showStatus}
+                          />
+                        </Suspense>
+                      </div>
+                    )}
                   </>
                 )}
                 {room.session && (room.language !== 'markdown' || markdownRawSource) && (

@@ -970,11 +970,20 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       const bareUrl = host.page.url().split('#')[0].split('?')[0];
       await guest.page.goto(bareUrl);
 
-      // 1. Even while room Yjs sync is completely held, Guest IMMEDIATELY paints the real E2EE bootstrap preview!
+      // 1. Even while room Yjs sync is completely held, Guest IMMEDIATELY paints the real E2EE bootstrap preview
+      //    AND keeps it visible continuously (never flashing blank while MarkdownEditor chunk preloads)!
       const preview = guest.page.getByTestId('progressive-markdown-preview');
       await expect(preview).toBeVisible({ timeout: 8_000 });
       await expect(preview).toContainText(topMarker);
       await expect(preview).toContainText('Syncing live room');
+
+      // Hold roomSyncGate for 1.2s to prove preview never vanishes / flashes blank while waiting for SyncStep2
+      await guest.page.waitForTimeout(1_200);
+      await expect(preview).toBeVisible();
+      await expect(preview).toContainText(topMarker);
+      await expect(
+        guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' }),
+      ).toHaveCount(0);
 
       // Assert zero plaintext ever touched the signaling server!
       for (const frame of signaling.frames) {
@@ -982,7 +991,7 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         expect(frame.raw).not.toContain(tailMarker);
       }
 
-      // 2. Release room P2P Yjs sync -> seamlessly swaps into the full editable live document including tailMarker!
+      // 2. Release room P2P Yjs sync -> seamlessly swaps directly into the populated live document (zero blank frame)!
       releaseRoomSync();
       const guestDoc = guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
       await expect(guestDoc).toBeVisible({ timeout: 12_000 });
@@ -1028,7 +1037,7 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       // 1. Default view renders real Mermaid SVG diagram
       const mermaidBlock = peer.page.locator('[data-mermaid-block="true"]').first();
       await expect(mermaidBlock).toBeVisible({ timeout: 10_000 });
-      const svg = mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first();
+      const svg = mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] .mermaid-diagram svg').first();
       await expect(svg).toBeVisible({ timeout: 15_000 });
       await expect(svg).toContainText('Client');
       await expect(svg).toContainText('PeerBrowser');
@@ -1045,7 +1054,7 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await peer.page.keyboard.press('Enter');
       await peer.page.keyboard.type('  C --> D[ShippedOK]');
       await expect(
-        mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first(),
+        mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] .mermaid-diagram svg').first(),
       ).toContainText('ShippedOK', { timeout: 10_000 });
 
       // 3. Switch to Code mode -> preview hidden, code visible; back to Preview -> SVG visible
@@ -1054,10 +1063,63 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await expect(codePre).toBeVisible();
 
       await mermaidBlock.getByRole('button', { name: /^Preview$/i }).click();
-      await expect(
-        mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] svg').first(),
-      ).toContainText('ShippedOK', { timeout: 10_000 });
+      const previewSvg = mermaidBlock.locator('[data-testid="mermaid-diagram-preview"] .mermaid-diagram svg').first();
+      await expect(previewSvg).toContainText('ShippedOK', { timeout: 10_000 });
       await expect(codePre).toBeHidden();
+
+      // 4. Zoom controls: +, rapid double-click safety, actual SVG bounding-box scaling, -, reset, Ctrl+wheel
+      const zoomValue = mermaidBlock.getByTestId('mermaid-zoom-value');
+      const zoomInBtn = mermaidBlock.getByTestId('mermaid-zoom-in');
+      const zoomOutBtn = mermaidBlock.getByTestId('mermaid-zoom-out');
+      const zoomResetBtn = mermaidBlock.getByTestId('mermaid-zoom-reset');
+      await expect(zoomValue).toHaveText('100%');
+
+      const baseBox = await previewSvg.boundingBox();
+      expect(baseBox).not.toBeNull();
+
+      // Click + twice quickly: should reach 150% AND stay in Preview (never accidentally trigger double-click -> Split)
+      await zoomInBtn.click();
+      await zoomInBtn.click();
+      await expect(zoomValue).toHaveText('150%');
+      await expect(codePre).toBeHidden();
+
+      const zoomedInBox = await previewSvg.boundingBox();
+      expect(zoomedInBox).not.toBeNull();
+      expect(zoomedInBox!.width).toBeGreaterThan(baseBox!.width * 1.35);
+
+      // Zoom out below 100% -> 125% -> 100% -> 75%
+      await zoomOutBtn.click();
+      await zoomOutBtn.click();
+      await zoomOutBtn.click();
+      await expect(zoomValue).toHaveText('75%');
+      const zoomedOutBox = await previewSvg.boundingBox();
+      expect(zoomedOutBox).not.toBeNull();
+      expect(zoomedOutBox!.width).toBeLessThan(baseBox!.width * 0.85);
+
+      // Reset back to 100%
+      await zoomResetBtn.click();
+      await expect(zoomValue).toHaveText('100%');
+      const resetBox = await previewSvg.boundingBox();
+      expect(resetBox).not.toBeNull();
+      expect(Math.abs(resetBox!.width - baseBox!.width)).toBeLessThan(4);
+
+      // Ctrl + wheel zooms smoothly
+      const viewport = mermaidBlock.getByTestId('mermaid-zoom-viewport');
+      await viewport.dispatchEvent('wheel', { deltaY: -120, ctrlKey: true });
+      await expect(zoomValue).not.toHaveText('100%');
+
+      // 5. Fullscreen lightbox modal opens, supports keyboard + / - / 0 and Esc to close
+      await mermaidBlock.getByTestId('mermaid-expand').click();
+      const modal = peer.page.getByTestId('mermaid-fullscreen-modal');
+      await expect(modal).toBeVisible();
+      const modalZoomVal = modal.getByTestId('mermaid-fullscreen-zoom-value');
+      await expect(modalZoomVal).toHaveText('100%');
+      await modal.getByTestId('mermaid-fullscreen-zoom-in').click();
+      await expect(modalZoomVal).toHaveText('125%');
+      await peer.page.keyboard.press('0');
+      await expect(modalZoomVal).toHaveText('100%');
+      await peer.page.keyboard.press('Escape');
+      await expect(modal).toBeHidden();
     } finally {
       await peer.context.close();
     }

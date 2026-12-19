@@ -11,6 +11,7 @@ import {
   encodeDocUpdateMessage,
   encodeQueryAwarenessMessage,
   encodeSyncStep1Message,
+  hasNonEmptyMarkdownFragment,
   processCollabMessage,
 } from './collab';
 import { generateRoomKeyBase64Url, importRoomKey } from './crypto';
@@ -646,5 +647,33 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
       guest.destroy();
       vi.unstubAllGlobals();
     }
+  });
+
+  it('hasNonEmptyMarkdownFragment ignores empty ProseMirror placeholder paragraphs and detects real content', () => {
+    const doc = new Y.Doc();
+    const frag = doc.getXmlFragment('markdown');
+    expect(hasNonEmptyMarkdownFragment(frag)).toBe(false);
+
+    // Local empty <paragraph></paragraph> inserted by y-prosemirror on mount
+    const emptyP = new Y.XmlElement('paragraph');
+    frag.insert(0, [emptyP]);
+    expect(frag.length).toBe(1);
+    expect(hasNonEmptyMarkdownFragment(frag)).toBe(false);
+
+    // Whitespace-only paragraph still counts as empty
+    emptyP.insert(0, [new Y.XmlText('   \n  ')]);
+    expect(hasNonEmptyMarkdownFragment(frag)).toBe(false);
+
+    // Real text content returns true
+    const heading = new Y.XmlElement('heading');
+    heading.insert(0, [new Y.XmlText('Hello')]);
+    frag.insert(1, [heading]);
+    expect(hasNonEmptyMarkdownFragment(frag)).toBe(true);
+
+    // Structural leaf nodes like horizontalRule / image also count as non-empty
+    const doc2 = new Y.Doc();
+    const frag2 = doc2.getXmlFragment('markdown');
+    frag2.insert(0, [new Y.XmlElement('horizontalRule')]);
+    expect(hasNonEmptyMarkdownFragment(frag2)).toBe(true);
   });
 });

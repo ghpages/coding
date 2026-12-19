@@ -18,6 +18,7 @@ import {
   EMPTY_OUTPUT_META,
   clearRetainedSnapshotForSavedRoom,
   deleteKeyScopedIdb,
+  hasNonEmptyMarkdownFragment,
 } from '@/lib/collab';
 import {
   generateRoomKeyBase64Url,
@@ -750,12 +751,32 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
 
     let historyReady = false;
     let metaSaveTimer: ReturnType<typeof setTimeout> | null = null;
+    let bootstrapFallbackTimer: ReturnType<typeof setTimeout> | null = null;
     setBootstrapPreview(null);
+    const clearBootstrapIfActive = () => {
+      if (bootstrapFallbackTimer) {
+        clearTimeout(bootstrapFallbackTimer);
+        bootstrapFallbackTimer = null;
+      }
+      setBootstrapPreview((prev) => (prev ? null : prev));
+    };
     const handleTextObserve = () => {
       if (!active || gateStateRef.current !== 'granted') return;
       const code = nextSession.getCode();
       if (code.length > 0) {
-        setBootstrapPreview((prev) => (prev ? null : prev));
+        if (
+          languageRef.current !== 'markdown' ||
+          hasNonEmptyMarkdownFragment(nextSession.yMarkdown)
+        ) {
+          clearBootstrapIfActive();
+        } else if (!bootstrapFallbackTimer) {
+          // Source-only Markdown room (yText populated without yMarkdown): keep ProgressiveMarkdownPreview
+          // visible (now rendering full yText!) briefly, then hand off cleanly.
+          bootstrapFallbackTimer = setTimeout(() => {
+            bootstrapFallbackTimer = null;
+            if (active) setBootstrapPreview((prev) => (prev ? null : prev));
+          }, 600);
+        }
       }
       if (historyReady) {
         tracker.scheduleIdleRecord({
@@ -775,8 +796,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     nextSession.yText.observe(handleTextObserve);
     const handleMarkdownObserve = () => {
       if (!active || gateStateRef.current !== 'granted') return;
-      if (nextSession.yMarkdown.length > 0) {
-        setBootstrapPreview((prev) => (prev ? null : prev));
+      if (hasNonEmptyMarkdownFragment(nextSession.yMarkdown)) {
+        clearBootstrapIfActive();
       }
     };
     nextSession.yMarkdown.observeDeep(handleMarkdownObserve);
@@ -1166,6 +1187,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     return () => {
       active = false;
       if (metaSaveTimer) clearTimeout(metaSaveTimer);
+      if (bootstrapFallbackTimer) clearTimeout(bootstrapFallbackTimer);
       nextSession.yText.unobserve(handleTextObserve);
       nextSession.yMarkdown.unobserveDeep(handleMarkdownObserve);
       tracker.destroy();

@@ -92,6 +92,26 @@ export function truncateEntryText(text: string): string {
   return `${text.slice(0, MAX_ENTRY_TEXT_CHARS)}\n… [truncated ${text.length - MAX_ENTRY_TEXT_CHARS} chars]`;
 }
 
+/**
+ * Returns true only when a Yjs Markdown XmlFragment actually contains visible
+ * content (non-whitespace text, image, or horizontal rule) — ignoring empty
+ * `<paragraph></paragraph>` placeholders that ProseMirror/y-prosemirror inserts
+ * on mount before remote SyncStep2 arrives.
+ */
+export function hasNonEmptyMarkdownFragment(fragment: Y.XmlFragment): boolean {
+  const count = fragment.length;
+  if (count === 0) return false;
+  const limit = Math.min(count, 32);
+  for (let i = 0; i < limit; i += 1) {
+    const child = fragment.get(i);
+    if (!child) continue;
+    const xml = child.toString();
+    if (/<(?:image|horizontalRule)\b/i.test(xml)) return true;
+    if (xml.replace(/<[^>]*>/g, '').trim().length > 0) return true;
+  }
+  return false;
+}
+
 function sanitizeConsoleEntry(raw: unknown, idx: number): ConsoleEntry | null {
   if (!raw || typeof raw !== 'object') return null;
   const e = raw as Partial<ConsoleEntry>;
