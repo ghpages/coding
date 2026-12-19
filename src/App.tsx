@@ -32,6 +32,7 @@ const GistPublishModal = lazy(() =>
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { TooltipProvider } from '@/components/ui/tooltip';
+import { useActivitySignalsTracker } from '@/hooks/useActivitySignalsTracker';
 import { useI18n } from '@/hooks/useI18n';
 import { useRoomSession } from '@/hooks/useRoomSession';
 import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRuntimeExecution';
@@ -499,6 +500,17 @@ export function App() {
     }
   }, [room.bootstrapPreview, room.language]);
 
+  // Transparent Activity Signals capture (active ONLY when Host enables it for this room)
+  useActivitySignalsTracker({
+    session: room.session,
+    enabled: room.activitySignalsEnabled,
+    isLockedOut,
+    readOnly: room.role === 'viewer',
+    actorName: localUser.name,
+    actorColor: localUser.color,
+    onLargePaste: room.recordAfterLargePaste,
+  });
+
   const resolveMcpConfirm = useCallback((approved: boolean, rememberTenMin = false) => {
     const current = pendingMcpConfirmRef.current;
     if (!current) return;
@@ -569,6 +581,7 @@ export function App() {
           userColor={localUser.color}
           accessMode={room.accessMode}
           timedMode={room.timedMode}
+          activitySignalsEnabled={room.activitySignalsEnabled}
           hostOnline={room.hostOnline}
           timedRemainingMs={room.timedRemainingMs}
           role={room.role}
@@ -601,6 +614,14 @@ export function App() {
             }))
           }
           onToggleInfoTab={handleToggleInfoTab}
+          onOpenActivityLog={() => {
+            setRightPanelMounted(true);
+            setRightPanelOpen(true);
+            setActiveRightTab('history');
+            if (typeof window !== 'undefined' && window.innerWidth < 640) {
+              setMobilePane('side');
+            }
+          }}
           onToggleRightPanel={handleToggleRightPanel}
         />
 
@@ -1056,6 +1077,8 @@ export function App() {
                   peers={room.peers}
                   accessMode={room.accessMode}
                   timedMode={room.timedMode}
+                  activitySignalsEnabled={room.activitySignalsEnabled}
+                  activityEvents={room.activityEvents}
                   hostOnline={room.hostOnline}
                   timedRemainingMs={room.timedRemainingMs}
                   syncMode={room.syncMode}
@@ -1080,6 +1103,8 @@ export function App() {
                   onChangeUserColor={room.handleChangeUserColor}
                   onChangeAccessMode={room.handleChangeAccessMode}
                   onToggleTimedMode={room.handleToggleTimedMode}
+                  onToggleActivitySignals={room.handleToggleActivitySignals}
+                  onClearActivityEvents={room.handleClearActivityEvents}
                   onChangeSyncMode={room.handleChangeSyncMode}
                   onChangeSignalingWsUrl={room.handleChangeSignalingWsUrl}
                   onCreateManualP2pOffer={room.handleCreateManualP2pOffer}

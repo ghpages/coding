@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Activity,
   BookOpen,
   Check,
   Clock,
@@ -64,6 +65,7 @@ interface HeaderToolbarProps {
   userColor: string;
   accessMode: AccessMode;
   timedMode?: boolean;
+  activitySignalsEnabled?: boolean;
   hostOnline?: boolean;
   timedRemainingMs?: number | null;
   role: ParticipantRole;
@@ -89,6 +91,7 @@ interface HeaderToolbarProps {
   onToggleVim: () => void;
   onToggleTheme: () => void;
   onToggleInfoTab: () => void;
+  onOpenActivityLog?: () => void;
   onToggleRightPanel: () => void;
 }
 
@@ -104,6 +107,7 @@ export function HeaderToolbar({
   userColor,
   accessMode,
   timedMode = false,
+  activitySignalsEnabled = false,
   hostOnline = true,
   timedRemainingMs = null,
   role,
@@ -129,6 +133,7 @@ export function HeaderToolbar({
   onToggleVim,
   onToggleTheme,
   onToggleInfoTab,
+  onOpenActivityLog,
   onToggleRightPanel,
 }: HeaderToolbarProps) {
   const { locale, setLocale, t } = useI18n();
@@ -287,6 +292,25 @@ export function HeaderToolbar({
                       remaining: formatTimedRemaining(timedRemainingMs ?? 0),
                     })}
             </TooltipContent>
+          </Tooltip>
+        )}
+
+        {/* Transparent Activity Signals badge when enabled */}
+        {!isLockedOut && activitySignalsEnabled && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <button
+                type="button"
+                data-testid="activity-signals-badge"
+                onClick={() => onOpenActivityLog?.()}
+                aria-label={t('header.activity.badge')}
+                className="inline-flex h-[22px] shrink-0 items-center gap-1 rounded-full border border-[var(--accent-muted)] bg-[var(--accent-subtle)] px-2 font-sans text-[11px] font-medium text-[var(--accent-fg)] hover:brightness-110 cursor-pointer transition-colors"
+              >
+                <Activity className="h-3 w-3 shrink-0" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('header.activity.badge')}</span>
+              </button>
+            </TooltipTrigger>
+            <TooltipContent>{t('header.activity.tooltip')}</TooltipContent>
           </Tooltip>
         )}
 

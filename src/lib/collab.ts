@@ -5,6 +5,11 @@ import * as syncProtocol from 'y-protocols/sync';
 import * as awarenessProtocol from 'y-protocols/awareness';
 import { IndexeddbPersistence } from 'y-indexeddb';
 import {
+  MAX_ACTIVITY_EVENTS,
+  sanitizeActivityEvent,
+  type ActivitySignalEvent,
+} from './activitySignals';
+import {
   sanitizeAuthorEntry,
   type AuthorDirectoryEntry,
 } from './authorAttribution';
@@ -468,6 +473,8 @@ export interface CollabSessionOptions {
   onLinkedGistChange?: (gist: { url: string; filename?: string; owner?: string } | null) => void;
   onLinkAccessModeChange?: (mode: 'e2ee-link' | 'e2ee-view', isRemote: boolean) => void;
   onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
+  onActivitySignalsModeChange?: (enabled: boolean, isRemote: boolean) => void;
+  onActivityEventsChange?: (events: ActivitySignalEvent[]) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   onDrawingsChange?: (strokes: DrawingStroke[]) => void;
   /** Called when an in-band E2EE room control envelope (`MSG_CONTROL`) arrives over the room P2P channel. */
@@ -485,6 +492,7 @@ export class CollabSession {
   readonly yOutput: Y.Array<ConsoleEntry>;
   readonly yOutputMeta: Y.Map<unknown>;
   readonly yDrawings: Y.Array<DrawingStroke>;
+  readonly yActivity: Y.Array<ActivitySignalEvent>;
   readonly yComments: Y.Map<CommentThread>;
   readonly yAuthors: Y.Map<AuthorDirectoryEntry>;
   readonly awareness: awarenessProtocol.Awareness;
@@ -540,6 +548,8 @@ export class CollabSession {
     isRemote: boolean,
   ) => void;
   private readonly onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
+  private readonly onActivitySignalsModeChange?: (enabled: boolean, isRemote: boolean) => void;
+  private readonly onActivityEventsChange?: (events: ActivitySignalEvent[]) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
   private onControlMessage?: (payload: Uint8Array) => void;
@@ -563,6 +573,8 @@ export class CollabSession {
     this.onLinkedGistChange = options.onLinkedGistChange;
     this.onLinkAccessModeChange = options.onLinkAccessModeChange;
     this.onTimedModeChange = options.onTimedModeChange;
+    this.onActivitySignalsModeChange = options.onActivitySignalsModeChange;
+    this.onActivityEventsChange = options.onActivityEventsChange;
     this.onOutputChange = options.onOutputChange;
     this.onDrawingsChange = options.onDrawingsChange;
     this.onControlMessage = options.onControlMessage;
@@ -575,6 +587,7 @@ export class CollabSession {
     this.yOutput = this.doc.getArray<ConsoleEntry>('output');
     this.yOutputMeta = this.doc.getMap<unknown>('outputMeta');
     this.yDrawings = this.doc.getArray<DrawingStroke>('drawings');
+    this.yActivity = this.doc.getArray<ActivitySignalEvent>('activity');
     this.yComments = this.doc.getMap<CommentThread>('comments');
     this.yAuthors = this.doc.getMap<AuthorDirectoryEntry>('authors');
     this.awareness = new awarenessProtocol.Awareness(this.doc);
@@ -672,6 +685,11 @@ export class CollabSession {
         const isRemote = event.transaction.origin === REMOTE_ORIGIN;
         this.onTimedModeChange?.(enabled, ttlMs, isRemote);
       }
+      if (event.keysChanged.has('activitySignals')) {
+        const enabled = this.getActivitySignalsEnabled();
+        const isRemote = event.transaction.origin === REMOTE_ORIGIN;
+        this.onActivitySignalsModeChange?.(enabled, isRemote);
+      }
     };
     this.yMeta.observe(handleMetaChange);
     this.unsubscribers.push(() => this.yMeta.unobserve(handleMetaChange));
@@ -718,6 +736,15 @@ export class CollabSession {
     this.yDrawings.observe(handleDrawingsChange);
     this.unsubscribers.push(() => {
       this.yDrawings.unobserve(handleDrawingsChange);
+    });
+
+    // Observe opt-in Activity Signals (paste / blur / AI apply / typed batches) synced across peers
+    const handleActivityChange = () => {
+      this.onActivityEventsChange?.(this.getActivityEvents());
+    };
+    this.yActivity.observe(handleActivityChange);
+    this.unsubscribers.push(() => {
+      this.yActivity.unobserve(handleActivityChange);
     });
 
     // Broadcast local Y.Doc updates to BroadcastChannel + MQTT WSS relay
@@ -1462,6 +1489,57 @@ export class CollabSession {
     return { enabled, ttlMs };
   }
 
+  setActivitySignalsEnabled(enabled: boolean): void {
+    const nextFlag = enabled ? '1' : '0';
+    if (this.yMeta.get('activitySignals') !== nextFlag) {
+      this.doc.transact(() => {
+        this.yMeta.set('activitySignals', nextFlag);
+      }, LANG_TX_ORIGIN);
+    }
+  }
+
+  getActivitySignalsEnabled(): boolean {
+    return this.yMeta.get('activitySignals') === '1';
+  }
+
+  getActivityEvents(): ActivitySignalEvent[] {
+    const raw = this.yActivity.toArray().slice(-MAX_ACTIVITY_EVENTS);
+    const result: ActivitySignalEvent[] = [];
+    for (let i = 0; i < raw.length; i += 1) {
+      const clean = sanitizeActivityEvent(raw[i], i);
+      if (clean) result.push(clean);
+    }
+    return result;
+  }
+
+  recordActivityEvent(
+    input: Omit<ActivitySignalEvent, 'id' | 'timestamp'> & { id?: string; timestamp?: number },
+  ): void {
+    if (this.destroyed) return;
+    const clean = sanitizeActivityEvent(
+      {
+        ...input,
+        id: input.id ?? `${Date.now()}-${randomId(4)}`,
+        timestamp: input.timestamp ?? Date.now(),
+      },
+      this.yActivity.length,
+    );
+    if (!clean) return;
+    this.doc.transact(() => {
+      if (this.yActivity.length >= MAX_ACTIVITY_EVENTS) {
+        this.yActivity.delete(0, this.yActivity.length - MAX_ACTIVITY_EVENTS + 1);
+      }
+      this.yActivity.push([clean]);
+    }, 'collab-activity');
+  }
+
+  clearActivityEvents(): void {
+    if (this.destroyed || this.yActivity.length === 0) return;
+    this.doc.transact(() => {
+      this.yActivity.delete(0, this.yActivity.length);
+    }, 'collab-activity');
+  }
+
   seedIfEmpty(initialCode: string, initialLanguage: Language): void {
     this.doc.transact(() => {
       if (this.yText.length === 0) {
@@ -1775,6 +1853,9 @@ export class CollabSession {
       }
       if (this.yDrawings.length > 0) {
         this.yDrawings.delete(0, this.yDrawings.length);
+      }
+      if (this.yActivity.length > 0) {
+        this.yActivity.delete(0, this.yActivity.length);
       }
       if (this.yComments.size > 0) {
         this.yComments.clear();

@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import {
+  Activity,
   Check,
   Clock,
   Copy,
@@ -62,6 +63,7 @@ interface RoomAccessTabProps {
   peers: PeerUser[];
   accessMode: AccessMode;
   timedMode: boolean;
+  activitySignalsEnabled: boolean;
   hostOnline: boolean;
   timedRemainingMs: number | null;
   syncMode: SyncTransportMode;
@@ -82,6 +84,7 @@ interface RoomAccessTabProps {
   onChangeUserColor: (color: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onToggleTimedMode: (enabled: boolean) => void;
+  onToggleActivitySignals: (enabled: boolean) => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
   onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
@@ -114,6 +117,7 @@ export function RoomAccessTab({
   peers,
   accessMode,
   timedMode,
+  activitySignalsEnabled,
   hostOnline,
   timedRemainingMs,
   syncMode,
@@ -134,6 +138,7 @@ export function RoomAccessTab({
   onChangeUserColor,
   onChangeAccessMode,
   onToggleTimedMode,
+  onToggleActivitySignals,
   onChangeSyncMode,
   onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
@@ -347,6 +352,49 @@ export function RoomAccessTab({
                 className="shrink-0 h-[26px] px-2.5 text-[11.5px]"
               >
                 {timedMode ? 'On · 4h' : 'Off'}
+              </Button>
+            )}
+          </div>
+
+          {/* Activity Signals (transparent paste / tab-switch / provenance logging for interviews) */}
+          <div className="flex items-start justify-between gap-3 pt-2 border-t border-[var(--border-muted)]">
+            <div className="space-y-0.5 min-w-0">
+              <div className="flex items-center gap-1.5">
+                <Activity
+                  className={`h-3.5 w-3.5 shrink-0 ${
+                    activitySignalsEnabled ? 'text-[var(--accent-fg)]' : 'text-[var(--fg-muted)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span className="text-[12px] font-semibold text-[var(--fg-default)]">
+                  {t('activity.title')}
+                </span>
+                {activitySignalsEnabled && (
+                  <Badge variant="accent" className="font-mono text-[10.5px]">
+                    On
+                  </Badge>
+                )}
+              </div>
+              <p className="text-[11px] text-[var(--fg-muted)] leading-snug m-0">
+                {role === 'host'
+                  ? t('activity.toggleDescHost')
+                  : activitySignalsEnabled
+                    ? t('activity.toggleDescPeerOn')
+                    : t('activity.toggleDescPeerOff')}
+              </p>
+            </div>
+            {role === 'host' && (
+              <Button
+                type="button"
+                data-testid="toggle-activity-signals"
+                variant={activitySignalsEnabled ? 'accent' : 'default'}
+                size="sm"
+                role="switch"
+                aria-checked={activitySignalsEnabled}
+                onClick={() => onToggleActivitySignals(!activitySignalsEnabled)}
+                className="shrink-0 h-[26px] px-2.5 text-[11.5px]"
+              >
+                {activitySignalsEnabled ? 'On' : 'Off'}
               </Button>
             )}
           </div>

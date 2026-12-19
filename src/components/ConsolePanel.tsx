@@ -14,6 +14,7 @@ import { AiTab } from '@/components/AiTab';
 import { HistoryTab } from '@/components/HistoryTab';
 import { OutputTab } from '@/components/OutputTab';
 import { RoomAccessTab } from '@/components/RoomAccessTab';
+import type { ActivitySignalEvent } from '@/lib/activitySignals';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
@@ -57,6 +58,8 @@ interface ConsolePanelProps {
   peers: PeerUser[];
   accessMode: AccessMode;
   timedMode: boolean;
+  activitySignalsEnabled: boolean;
+  activityEvents: ActivitySignalEvent[];
   hostOnline: boolean;
   timedRemainingMs: number | null;
   syncMode: SyncTransportMode;
@@ -81,6 +84,8 @@ interface ConsolePanelProps {
   onChangeUserColor: (color: string) => void;
   onChangeAccessMode: (mode: AccessMode) => void;
   onToggleTimedMode: (enabled: boolean) => void;
+  onToggleActivitySignals: (enabled: boolean) => void;
+  onClearActivityEvents: () => void;
   onChangeSyncMode: (mode: SyncTransportMode) => void;
   onChangeSignalingWsUrl: (url: string) => void;
   onCreateManualP2pOffer: () => Promise<void>;
@@ -117,6 +122,8 @@ export function ConsolePanel({
   peers,
   accessMode,
   timedMode,
+  activitySignalsEnabled,
+  activityEvents,
   hostOnline,
   timedRemainingMs,
   syncMode,
@@ -141,6 +148,8 @@ export function ConsolePanel({
   onChangeUserColor,
   onChangeAccessMode,
   onToggleTimedMode,
+  onToggleActivitySignals,
+  onClearActivityEvents,
   onChangeSyncMode,
   onChangeSignalingWsUrl,
   onCreateManualP2pOffer,
@@ -383,6 +392,10 @@ export function ConsolePanel({
             revisions={revisions}
             currentCode={currentCode}
             readOnly={role === 'viewer'}
+            role={role}
+            activitySignalsEnabled={activitySignalsEnabled}
+            activityEvents={activityEvents}
+            onClearActivityEvents={onClearActivityEvents}
             onSaveCheckpoint={onSaveCheckpoint}
             onRestoreRevision={onRestoreRevision}
           />
@@ -396,6 +409,7 @@ export function ConsolePanel({
             peers={peers}
             accessMode={accessMode}
             timedMode={timedMode}
+            activitySignalsEnabled={activitySignalsEnabled}
             hostOnline={hostOnline}
             timedRemainingMs={timedRemainingMs}
             syncMode={syncMode}
@@ -416,6 +430,7 @@ export function ConsolePanel({
             onChangeUserColor={onChangeUserColor}
             onChangeAccessMode={onChangeAccessMode}
             onToggleTimedMode={onToggleTimedMode}
+            onToggleActivitySignals={onToggleActivitySignals}
             onChangeSyncMode={onChangeSyncMode}
             onChangeSignalingWsUrl={onChangeSignalingWsUrl}
             onCreateManualP2pOffer={onCreateManualP2pOffer}

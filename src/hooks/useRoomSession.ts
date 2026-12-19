@@ -5,6 +5,11 @@ import {
   loadHostRoomRecord,
   saveHostRoomRecord,
 } from '@/lib/accessControl';
+import {
+  buildPastePreview,
+  countSnippetLines,
+  type ActivitySignalEvent,
+} from '@/lib/activitySignals';
 import { clearAiChatSession, clearAllAiChatSessions } from '@/lib/aiProxyClient';
 import {
   DEFAULT_SIGNALING_WS_URL,
@@ -386,6 +391,10 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
   const [pastSessions, setPastSessions] = useState<SessionRecord[]>([]);
   const [revisions, setRevisions] = useState<EditRevision[]>([]);
   const [drawings, setDrawings] = useState<DrawingStroke[]>([]);
+  const [activitySignalsEnabled, setActivitySignalsEnabled] = useState(false);
+  const [activityEvents, setActivityEvents] = useState<ActivitySignalEvent[]>([]);
+  const activitySignalsEnabledRef = useRef(false);
+  activitySignalsEnabledRef.current = activitySignalsEnabled;
   const [linkedGist, setLinkedGist] = useState<{
     url: string;
     filename?: string;
@@ -557,6 +566,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     setGuestSasCode(null);
     setRevisions([]);
     setDrawings([]);
+    setActivitySignalsEnabled(false);
+    activitySignalsEnabledRef.current = false;
+    setActivityEvents([]);
     setRemoteExternalLangFlag(false);
     const initialHostTimed = isHost ? savedHostRecord?.timedMode === true : false;
     timedModeRef.current = initialHostTimed;
@@ -735,6 +747,22 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       },
       onDrawingsChange: (nextDrawings) => {
         if (active) setDrawings(nextDrawings);
+      },
+      onActivitySignalsModeChange: (enabled, isRemote) => {
+        if (!active) return;
+        const changed = activitySignalsEnabledRef.current !== enabled;
+        activitySignalsEnabledRef.current = enabled;
+        setActivitySignalsEnabled(enabled);
+        if (isRemote && changed && roleRef.current !== 'host') {
+          showStatus(
+            enabled
+              ? 'Host enabled Activity Signals (paste & tab-switch logging active)'
+              : 'Host disabled Activity Signals',
+          );
+        }
+      },
+      onActivityEventsChange: (nextEvents) => {
+        if (active) setActivityEvents(nextEvents);
       },
     });
 
@@ -981,6 +1009,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
           setEntries([]);
           setRevisions([]);
           setDrawings([]);
+    setActivitySignalsEnabled(false);
+    activitySignalsEnabledRef.current = false;
+    setActivityEvents([]);
           setPendingRequests([]);
           setApprovedMembers([]);
           setGateState('closed');
@@ -1162,6 +1193,15 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         const persistedDrawings = nextSession.getDrawings();
         if (persistedDrawings.length > 0) {
           setDrawings(persistedDrawings);
+        }
+        const persistedActivityMode = nextSession.getActivitySignalsEnabled();
+        if (persistedActivityMode) {
+          activitySignalsEnabledRef.current = true;
+          setActivitySignalsEnabled(true);
+        }
+        const persistedActivity = nextSession.getActivityEvents();
+        if (persistedActivity.length > 0) {
+          setActivityEvents(persistedActivity);
         }
       }
 
@@ -1604,6 +1644,16 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       activeSession.undoManager.stopCapturing();
       activeSession.replaceContent(nextCode, targetLang);
       activeSession.undoManager.stopCapturing();
+      if (activitySignalsEnabledRef.current && nextCode.length > 0) {
+        activeSession.recordActivityEvent({
+          kind: 'ai-apply',
+          chars: nextCode.length,
+          lines: countSnippetLines(nextCode),
+          preview: buildPastePreview(nextCode),
+          actorName: localUserRef.current.name,
+          actorColor: localUserRef.current.color,
+        });
+      }
       setLanguage(targetLang);
       await persistCurrentSessionMeta({ code: nextCode, lang: targetLang });
       if (tracker && prevCode !== nextCode) {
@@ -1647,6 +1697,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       setEntries([]);
       setRevisions([]);
       setDrawings([]);
+    setActivitySignalsEnabled(false);
+    activitySignalsEnabledRef.current = false;
+    setActivityEvents([]);
       setPendingRequests([]);
       setApprovedMembers([]);
       setTimedRemainingMs(0);
@@ -1729,6 +1782,44 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     },
     [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
   );
+
+  const handleToggleActivitySignals = useCallback(
+    (enabled: boolean) => {
+      if (roleRef.current !== 'host') return;
+      activitySignalsEnabledRef.current = enabled;
+      setActivitySignalsEnabled(enabled);
+      sessionRef.current?.setActivitySignalsEnabled(enabled);
+      showStatus(
+        enabled
+          ? 'Activity Signals enabled — paste, tab-switch & provenance logging active'
+          : 'Activity Signals disabled',
+      );
+    },
+    [showStatus],
+  );
+
+  const handleClearActivityEvents = useCallback(() => {
+    if (roleRef.current !== 'host') return;
+    sessionRef.current?.clearActivityEvents();
+    setActivityEvents([]);
+    showStatus('Activity log cleared');
+  }, [showStatus]);
+
+  const recordAfterLargePaste = useCallback(() => {
+    const activeSession = sessionRef.current;
+    const tracker = historyTrackerRef.current;
+    if (!activeSession || !tracker || gateStateRef.current !== 'granted') return;
+    void tracker.recordNow(
+      'idle',
+      {
+        code: activeSession.getCode(),
+        language: languageRef.current,
+        authorName: localUserRef.current.name,
+        authorColor: localUserRef.current.color,
+      },
+      'Large paste',
+    );
+  }, []);
 
   const handleChangeAccessMode = useCallback(
     (nextMode: AccessMode) => {
@@ -2304,6 +2395,8 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     pastSessions,
     revisions,
     drawings,
+    activitySignalsEnabled,
+    activityEvents,
     handleChangeLanguage,
     handleCopyRoomLink,
     handleCopySnapshotLink,
@@ -2321,6 +2414,9 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
     handleApplyAiCode,
     handleChangeAccessMode,
     handleToggleTimedMode,
+    handleToggleActivitySignals,
+    handleClearActivityEvents,
+    recordAfterLargePaste,
     handleChangeSyncMode,
     handleChangeSignalingWsUrl,
     handleCreateManualP2pOffer,

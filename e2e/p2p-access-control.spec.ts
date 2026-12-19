@@ -1308,4 +1308,76 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       await peer.context.close();
     }
   });
+
+  test('15. Activity Signals toggle syncs P2P badge, captures guest large paste & provenance, and supports History Playback', async ({
+    browser,
+  }) => {
+    const host = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+    const guest = await createIsolatedPeer(browser, { signalingUrl: signaling.url });
+
+    try {
+      await host.page.goto('/');
+      const hostDoc = host.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(hostDoc).toBeVisible({ timeout: 15_000 });
+
+      // Host opens Access tab, switches to Anyone · Edit, and enables Activity Signals
+      await openRoomAccessTab(host.page);
+      await host.page.getByRole('radio', { name: /Anyone · Edit/i }).click();
+      await host.page.waitForFunction(() => window.location.hash.includes('k='));
+
+      const activityToggle = host.page.getByTestId('toggle-activity-signals');
+      await expect(activityToggle).toBeVisible();
+      await activityToggle.click();
+      await expect(activityToggle).toHaveAttribute('aria-checked', 'true');
+      await expect(host.page.getByTestId('activity-signals-badge')).toBeVisible();
+
+      // Guest joins via #k= link -> sees transparent Activity badge in header via E2EE P2P
+      await guest.page.goto(host.page.url());
+      const guestDoc = guest.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
+      await expect(guestDoc).toBeVisible({ timeout: 15_000 });
+      await expect(guest.page.getByTestId('activity-signals-badge')).toBeVisible({ timeout: 10_000 });
+
+      // Guest pastes a large 4-line code snippet into the Markdown editor
+      await guestDoc.click();
+      await guest.page.evaluate(() => {
+        const el = document.querySelector('.markdown-prose') as HTMLElement | null;
+        if (!el) return;
+        const dt = new DataTransfer();
+        dt.setData(
+          'text/plain',
+          [
+            'function binarySearch(arr, target) {',
+            '  let lo = 0, hi = arr.length - 1;',
+            '  while (lo <= hi) { const mid = (lo + hi) >> 1; if (arr[mid] === target) return mid; }',
+            '  return -1;',
+            '}',
+          ].join('\n'),
+        );
+        const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true });
+        el.dispatchEvent(ev);
+      });
+
+      // Host clicks Activity badge -> opens History tab -> sees Guest's paste event & Large pastes: 1
+      await host.page.getByTestId('activity-signals-badge').click();
+      const panel = host.page.getByTestId('activity-signals-panel');
+      await expect(panel).toBeVisible({ timeout: 5_000 });
+      await expect(panel).toContainText('Large pastes: 1', { timeout: 10_000 });
+      await expect(panel.getByTestId('activity-events-list')).toContainText('binarySearch');
+
+      // Save a second checkpoint so Host has >=2 revisions and verify History Playback opens cleanly
+      await hostDoc.click();
+      await host.page.keyboard.type('extra edit for playback');
+      const cpInput = host.page.getByRole('textbox', { name: 'Checkpoint message' });
+      await cpInput.fill('Second step');
+      await host.page.getByRole('button', { name: /^Checkpoint$/i }).click();
+
+      const playbackBtn = host.page.getByTestId('history-playback-toggle');
+      await expect(playbackBtn).toBeVisible({ timeout: 8_000 });
+      await playbackBtn.click();
+      await expect(host.page.getByTestId('history-playback-panel')).toBeVisible();
+    } finally {
+      await guest.context.close();
+      await host.context.close();
+    }
+  });
 });
