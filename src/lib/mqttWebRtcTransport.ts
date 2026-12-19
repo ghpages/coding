@@ -301,6 +301,10 @@ export class MqttWebRtcTransport implements RelayTransport {
     return this.openP2pCount() > 0 || this.mqttReady;
   }
 
+  get hasP2pPeer(): boolean {
+    return !this.destroyed && this.openP2pCount() > 0;
+  }
+
   private openP2pCount(): number {
     let count = 0;
     for (const peer of this.peers.values()) {
@@ -518,7 +522,8 @@ export class MqttWebRtcTransport implements RelayTransport {
         // Deterministic glare avoidance: lexicographically higher peerId initiates the Offer,
         // lower peerId replies with hello so the higher peerId learns of it.
         const existing = this.peers.get(msg.from);
-        if (existing?.open) return;
+        // Never tear down an open OR actively negotiating PeerConnection when a duplicate `hello` arrives.
+        if (existing && !existing.failed) return;
 
         if (this.selfPeerId > msg.from) {
           if (existing) this.removePeer(msg.from);
@@ -546,7 +551,9 @@ export class MqttWebRtcTransport implements RelayTransport {
       }
 
       if (msg.t === 'offer') {
-        if (this.peers.has(msg.from)) {
+        const existing = this.peers.get(msg.from);
+        if (existing?.open) return;
+        if (existing) {
           this.removePeer(msg.from);
         }
         const state = this.getOrCreatePeer(msg.from, msg.senderId);

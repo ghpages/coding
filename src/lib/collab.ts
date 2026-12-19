@@ -47,6 +47,7 @@ import type {
 export const MSG_SYNC = 0;
 export const MSG_AWARENESS = 1;
 export const MSG_QUERY_AWARENESS = 2;
+export const MSG_CONTROL = 3;
 
 const REMOTE_ORIGIN = 'collab-remote';
 const DRAWING_TX_ORIGIN = 'collab-drawing';
@@ -227,11 +228,19 @@ export function encodeQueryAwarenessMessage(): Uint8Array {
   return encoding.toUint8Array(encoder);
 }
 
+export function encodeControlWireMessage(payload: Uint8Array): Uint8Array {
+  const encoder = encoding.createEncoder();
+  encoding.writeVarUint(encoder, MSG_CONTROL);
+  encoding.writeVarUint8Array(encoder, payload);
+  return encoding.toUint8Array(encoder);
+}
+
 export interface IncomingMessageResult {
   reply?: Uint8Array;
   replies?: Uint8Array[];
   awarenessClientIds?: number[];
   wasQueryAwareness?: boolean;
+  controlPayload?: Uint8Array;
 }
 
 export function processCollabMessage(
@@ -273,6 +282,12 @@ export function processCollabMessage(
           replies: [awarenessReply, syncReply],
           wasQueryAwareness: true,
         };
+      }
+
+      case MSG_CONTROL: {
+        const controlPayload = decoding.readVarUint8Array(decoder);
+        if (controlPayload.byteLength === 0 || controlPayload.byteLength > 16_384) return {};
+        return { controlPayload };
       }
 
       default:
@@ -339,6 +354,8 @@ export interface CollabSessionOptions {
   onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
   onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   onDrawingsChange?: (strokes: DrawingStroke[]) => void;
+  /** Called when an in-band E2EE room control envelope (`MSG_CONTROL`) arrives over the room P2P channel. */
+  onControlMessage?: (payload: Uint8Array) => void;
 }
 
 export class CollabSession {
@@ -406,6 +423,7 @@ export class CollabSession {
   private readonly onTimedModeChange?: (enabled: boolean, ttlMs: number, isRemote: boolean) => void;
   private readonly onOutputChange?: (snapshot: SharedOutputSnapshot) => void;
   private readonly onDrawingsChange?: (strokes: DrawingStroke[]) => void;
+  private onControlMessage?: (payload: Uint8Array) => void;
 
   constructor(options: CollabSessionOptions) {
     this.roomId = options.roomId;
@@ -427,6 +445,7 @@ export class CollabSession {
     this.onTimedModeChange = options.onTimedModeChange;
     this.onOutputChange = options.onOutputChange;
     this.onDrawingsChange = options.onDrawingsChange;
+    this.onControlMessage = options.onControlMessage;
 
     this.doc = new Y.Doc();
     this.yText = this.doc.getText('codemirror');
@@ -831,6 +850,42 @@ export class CollabSession {
     void this.handleIncomingWire(payload, 'direct');
   }
 
+  setControlMessageHandler(handler: ((payload: Uint8Array) => void) | undefined): void {
+    this.onControlMessage = handler;
+  }
+
+  hasConnectedP2pPeers(): boolean {
+    if (this.destroyed) return false;
+    return Boolean(this.directTransport?.isConnected || this.relay?.hasP2pPeer);
+  }
+
+  /**
+   * Sends a signed AccessController envelope in-band over the already-connected E2EE room
+   * P2P channel (`MSG_CONTROL`). Returns `true` when delivered over an active P2P link
+   * (direct `#p2p=` or open WebRTC DataChannel) so callers can skip redundant MQTT traffic.
+   */
+  async broadcastControlMessage(payload: Uint8Array): Promise<boolean> {
+    if (this.destroyed || !this.canTransmit() || payload.byteLength === 0) return false;
+    const hasP2p = this.hasConnectedP2pPeers();
+    if (!hasP2p && !this.relayConnected && !this.channel) return false;
+    const encoded = await this.encodeWire(encodeControlWireMessage(payload));
+    if (!encoded || this.destroyed) return false;
+    if (this.channel) {
+      try {
+        this.channel.postMessage(encoded);
+      } catch {
+        // ignore closed channel
+      }
+    }
+    if (this.relay) {
+      this.relay.publish(encoded);
+    }
+    if (this.directTransport?.isConnected) {
+      this.directTransport.publish(encoded);
+    }
+    return hasP2p;
+  }
+
   private async encodeWire(plaintext: Uint8Array): Promise<Uint8Array | null> {
     if (this.requireEncryption) {
       if (!this.roomKey) return null;
@@ -964,6 +1019,10 @@ export class CollabSession {
     if (!plain || this.destroyed) return;
 
     const result = processCollabMessage(plain, this.doc, this.awareness, REMOTE_ORIGIN);
+    if (result.controlPayload) {
+      this.onControlMessage?.(result.controlPayload);
+      return;
+    }
     if (!result.replies) return;
 
     // Rate-limit replies to MSG_QUERY_AWARENESS to avoid amplification floods

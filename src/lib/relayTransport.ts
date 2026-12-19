@@ -10,6 +10,8 @@ import type { ActiveSyncTransport, SyncTransportMode } from '@/types';
 
 export interface RelayTransport {
   readonly isConnected: boolean;
+  /** True when at least one direct WebRTC P2P DataChannel is currently open. */
+  readonly hasP2pPeer?: boolean;
   publish(payload: Uint8Array): void;
   publishRetained?(payload: Uint8Array): void;
   clearRetained?(): void;
@@ -20,6 +22,10 @@ export interface RelayTransportOptions {
   mode: SyncTransportMode;
   topic: string;
   retainedTopic?: string;
+  /** When true, do not eagerly open public MQTT just to subscribe to `retainedTopic` while P2P is connecting. */
+  deferRetainedSubscribe?: boolean;
+  /** Optional predicate to skip opening a standby public MQTT listener when another P2P channel already covers peers. */
+  shouldSkipStandbyMqtt?: () => boolean;
   senderId: number;
   signalKey?: CryptoKey | null;
   signalSecret?: string | null;
@@ -83,6 +89,10 @@ export class TrysteroNostrTransport implements RelayTransport {
 
   get isConnected(): boolean {
     return !this.destroyed && this.readyFlag;
+  }
+
+  get hasP2pPeer(): boolean {
+    return !this.destroyed && this.connectedPeers.size > 0;
   }
 
   private async init(): Promise<void> {
@@ -355,7 +365,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
       },
     });
 
-    if (this.retainedTopic) {
+    if (this.retainedTopic && !options.deferRetainedSubscribe) {
       this.activateMqttFallback(false);
     }
 
@@ -364,7 +374,7 @@ export class HybridP2pFirstTransport implements RelayTransport {
       if (!this.p2pReady) {
         this.p2pFailed = true;
         this.activateMqttFallback(true);
-      } else if (!this.p2pHasPeer) {
+      } else if (!this.p2pHasPeer && !options.shouldSkipStandbyMqtt?.()) {
         this.activateMqttFallback(false);
       }
     }, this.fallbackTimeoutMs);
@@ -373,6 +383,11 @@ export class HybridP2pFirstTransport implements RelayTransport {
   get isConnected(): boolean {
     if (this.destroyed) return false;
     return this.p2pReady || this.mqttReady;
+  }
+
+  get hasP2pPeer(): boolean {
+    if (this.destroyed) return false;
+    return this.p2pHasPeer || Boolean(this.p2p?.hasP2pPeer) || Boolean(this.mqtt?.hasP2pPeer);
   }
 
   private reportTransport(next: ActiveSyncTransport): void {

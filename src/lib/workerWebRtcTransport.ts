@@ -241,6 +241,10 @@ export class WorkerWebRtcTransport implements RelayTransport {
     return this.wsConnected || this.hasOpenDataChannel();
   }
 
+  get hasP2pPeer(): boolean {
+    return !this.destroyed && this.hasOpenDataChannel();
+  }
+
   get peerCount(): number {
     let count = 0;
     for (const link of this.links.values()) {
@@ -559,7 +563,9 @@ export class WorkerWebRtcTransport implements RelayTransport {
 
     if (msg.t === 'hello') {
       const existing = this.links.get(msg.from);
-      if (existing && (existing.open || existing.pc.connectionState === 'connecting')) {
+      // Ignore duplicate `hello` while a link to this peer is already open or actively negotiating
+      // (a peer sends `hello` on open and again on `welcome`; re-calling initiateOffer corrupts the PC).
+      if (existing && !existing.failed) {
         return;
       }
       if (this.selfPeerId < msg.from) {

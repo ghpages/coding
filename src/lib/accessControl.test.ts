@@ -574,4 +574,209 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     guest.destroy();
     host2.destroy();
   });
+
+  it('uses P2P-first Worker signaling by default and routes in-room directives over already-connected room P2P without touching MQTT', async () => {
+    const roomId = `ctrl-p2p-first-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+    const rotatedKey = generateRoomKeyBase64Url();
+
+    let hostRelayOptions: { mode: string; deferRetainedSubscribe?: boolean } | null = null;
+    let hostRelayPublishCount = 0;
+    let guestRelayCreated = 0;
+    const roomP2pEnvelopes: Uint8Array[] = [];
+    let guestRole: string | null = null;
+    let guestRevoked = false;
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: true,
+      createRelay: (opts) => {
+        hostRelayOptions = {
+          mode: opts.mode,
+          deferRetainedSubscribe: opts.deferRetainedSubscribe,
+        };
+        return {
+          isConnected: true,
+          hasP2pPeer: false,
+          publish: () => {
+            hostRelayPublishCount += 1;
+          },
+          destroy: () => {},
+        };
+      },
+    });
+    await host.ready;
+
+    // Default syncMode must be 'p2p' (CF Worker signaling) with deferred MQTT retained subscription
+    expect(hostRelayOptions).toEqual({ mode: 'p2p', deferRetainedSubscribe: true });
+
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-p2p',
+      userName: 'GuestP2P',
+      userColor: '#3fb950',
+      pinnedHostFingerprint: host.getHostFingerprint(),
+      enableNetwork: true,
+      deferNetworkWhenGranted: true,
+      roomBridge: {
+        sendOverRoomP2p: async () => true,
+        hasRoomP2pPeers: () => true,
+      },
+      createRelay: () => {
+        guestRelayCreated += 1;
+        return { isConnected: true, publish: () => {}, destroy: () => {} };
+      },
+      onGuestRoleChanged: (r) => {
+        guestRole = r;
+      },
+      onGuestRevoked: () => {
+        guestRevoked = true;
+      },
+    });
+    await guest.ready;
+
+    // Granted guest riding on room P2P must NOT open a separate ctrl network relay
+    expect(guestRelayCreated).toBe(0);
+
+    // Admit guest via local pair, then attach connected room P2P bridge to Host
+    const guestPair = await generateEcdhKeyPair();
+    host.handleIncomingControlBytes(
+      encodeControlMessage({
+        type: 'knock',
+        requestId: 'req-p2p-1',
+        guestId: 'guest-p2p',
+        name: 'GuestP2P',
+        color: '#3fb950',
+        guestPubJwk: guestPair.publicJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(await host.approveRequest('guest-p2p', 'editor', roomKey)).toBe(true);
+    const publishesBeforeInRoom = hostRelayPublishCount;
+
+    // Attach already-connected room P2P bridge (delivers in-band MSG_CONTROL to guest)
+    host.attachRoomControlBridge({
+      sendOverRoomP2p: async (encoded) => {
+        roomP2pEnvelopes.push(encoded);
+        guest.handleIncomingControlBytes(encoded);
+        return true;
+      },
+      hasRoomP2pPeers: () => true,
+    });
+
+    // Role update & revoke must flow purely over already-connected room P2P (0 calls to fallback relay!)
+    expect(host.updateMemberRole('guest-p2p', 'viewer')).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(guestRole).toBe('viewer');
+    expect(hostRelayPublishCount).toBe(publishesBeforeInRoom);
+    expect(roomP2pEnvelopes).toHaveLength(1);
+
+    expect(await host.revokeMemberAndRekey('guest-p2p', rotatedKey)).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(guestRevoked).toBe(true);
+    expect(hostRelayPublishCount).toBe(publishesBeforeInRoom);
+    expect(roomP2pEnvelopes).toHaveLength(2);
+
+    guest.destroy();
+    host.destroy();
+  });
+
+  it('falls back to control relay when room P2P is unavailable and wakes deferred relay for offline room-closed', async () => {
+    const roomId = `ctrl-fallback-close-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+    let hostRelayPublishes = 0;
+    let retainedPayload: Uint8Array | null = null;
+    let roomClosedByGuest = false;
+    let guestRelayOpened = 0;
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      enableNetwork: true,
+      roomBridge: {
+        // Simulate room P2P not connected (e.g. corporate firewall)
+        sendOverRoomP2p: async () => false,
+        hasRoomP2pPeers: () => false,
+      },
+      createRelay: () => ({
+        isConnected: true,
+        hasP2pPeer: false,
+        publish: () => {
+          hostRelayPublishes += 1;
+        },
+        publishRetained: (payload) => {
+          retainedPayload = payload;
+        },
+        destroy: () => {},
+      }),
+    });
+    await host.ready;
+
+    // Admit a guest and verify updateMemberRole falls through to control relay when room P2P returns false
+    const guestPair = await generateEcdhKeyPair();
+    host.handleIncomingControlBytes(
+      encodeControlMessage({
+        type: 'knock',
+        requestId: 'req-fb-1',
+        guestId: 'guest-fb',
+        name: 'FirewallGuest',
+        color: '#d29922',
+        guestPubJwk: guestPair.publicJwk,
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+    expect(await host.approveRequest('guest-fb', 'editor', roomKey)).toBe(true);
+    const beforeRoleUpdate = hostRelayPublishes;
+
+    expect(host.updateMemberRole('guest-fb', 'viewer')).toBe(true);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(hostRelayPublishes).toBeGreaterThan(beforeRoleUpdate);
+
+    // Host closes room -> publishes signed room-closed retained directive
+    await host.broadcastRoomClosed(roomKey);
+    expect(retainedPayload).not.toBeNull();
+
+    // Offline guest opens old link with deferNetworkWhenGranted=true and 0 room P2P peers
+    const offlineGuest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-offline',
+      userName: 'OfflineGuest',
+      userColor: '#a371f7',
+      pinnedHostFingerprint: host.getHostFingerprint(),
+      getRoomKeyB64: () => roomKey,
+      enableNetwork: true,
+      deferNetworkWhenGranted: true,
+      deferredRelayTimeoutMs: 25,
+      roomBridge: {
+        sendOverRoomP2p: async () => false,
+        hasRoomP2pPeers: () => false,
+      },
+      createRelay: (opts) => {
+        guestRelayOpened += 1;
+        if (retainedPayload) {
+          setTimeout(() => opts.onRetainedMessage?.(retainedPayload!, 1), 10);
+        }
+        return { isConnected: true, publish: () => {}, destroy: () => {} };
+      },
+      onRoomClosed: () => {
+        roomClosedByGuest = true;
+      },
+    });
+    await offlineGuest.ready;
+    expect(guestRelayOpened).toBe(0);
+
+    await new Promise((r) => setTimeout(r, 90));
+    expect(guestRelayOpened).toBe(1);
+    expect(roomClosedByGuest).toBe(true);
+
+    offlineGuest.destroy();
+    host.destroy();
+  });
 });

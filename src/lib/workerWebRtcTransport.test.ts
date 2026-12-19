@@ -281,4 +281,59 @@ describe('workerWebRtcTransport', () => {
     transportA.destroy();
     transportB.destroy();
   });
+
+  it('ignores duplicate hello frames during negotiation and emits webrtc-blocked when ICE fails under strict UDP firewall', async () => {
+    const pcs: FakeRTCPeerConnection[] = [];
+    let offerCount = 0;
+    vi.stubGlobal(
+      'RTCPeerConnection',
+      class extends FakeRTCPeerConnection {
+        constructor() {
+          super();
+          pcs.push(this);
+        }
+        override async createOffer(): Promise<RTCSessionDescriptionInit> {
+          offerCount += 1;
+          return super.createOffer();
+        }
+      },
+    );
+
+    const sockets: FakeSignalingSocket[] = [];
+    const fallbackHints: string[] = [];
+
+    const transport = new WorkerWebRtcTransport({
+      topic: 'coding-pages/v2/firewall-ice-test',
+      senderId: 10,
+      signalingBaseUrl: 'wss://coding-signaling.ghpages.workers.dev',
+      onFallbackHint: (reason) => fallbackHints.push(reason),
+      onMessage: () => {},
+      createWebSocket: () => {
+        const s = new FakeSignalingSocket();
+        sockets.push(s);
+        return s;
+      },
+    });
+
+    sockets[0].simulateOpen();
+    // Server assigns peerId 'p-0001' (< 'p-9999', so this side initiates offer)
+    sockets[0].simulateMessage(JSON.stringify({ t: 'welcome', peerId: 'p-0001' }));
+
+    // Simulate two back-to-back hello frames from remote peer (onopen + post-welcome)
+    sockets[0].simulateMessage(JSON.stringify({ t: 'hello', from: 'p-9999', senderId: 20 }));
+    sockets[0].simulateMessage(JSON.stringify({ t: 'hello', from: 'p-9999', senderId: 20 }));
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Must create ONLY ONE RTCPeerConnection and ONE offer (never corrupt negotiation or fail over!)
+    expect(pcs).toHaveLength(1);
+    expect(offerCount).toBe(1);
+    expect(fallbackHints).toEqual([]);
+
+    // Now simulate strict corporate firewall blocking UDP -> ICE fails
+    pcs[0].iceConnectionState = 'failed';
+    pcs[0].oniceconnectionstatechange?.();
+
+    expect(fallbackHints).toEqual(['webrtc-blocked']);
+    transport.destroy();
+  });
 });

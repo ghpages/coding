@@ -11,6 +11,7 @@ import {
   encodeSyncStep1Message,
   processCollabMessage,
 } from './collab';
+import { generateRoomKeyBase64Url, importRoomKey } from './crypto';
 import { sanitizeDrawingStroke } from './drawing';
 
 describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
@@ -500,6 +501,54 @@ describe('Yjs collab wire protocol, sanitization & CollabSession', () => {
     expect(guestHostOnline).toBe(false);
 
     imposter.destroy();
+    guest.destroy();
+  });
+
+  it('delivers encrypted in-band MSG_CONTROL envelopes over an active direct P2P CollabSession', async () => {
+    const roomId = `ctrl-inband-${Date.now()}`;
+    const keyB64 = generateRoomKeyBase64Url();
+    const roomKey = (await importRoomKey(keyB64))!;
+    const received: string[] = [];
+
+    const host = new CollabSession({
+      roomId,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      roomKey,
+      roomKeyB64: keyB64,
+      requireEncryption: true,
+      enableNetwork: false,
+    });
+    const guest = new CollabSession({
+      roomId,
+      userName: 'Guest',
+      userColor: '#3fb950',
+      roomKey,
+      roomKeyB64: keyB64,
+      requireEncryption: true,
+      enableNetwork: false,
+      onControlMessage: (payload) => {
+        received.push(new TextDecoder().decode(payload));
+      },
+    });
+
+    // Simulate an already-connected WebRTC P2P DataChannel between Host and Guest
+    host.attachDirectTransport({
+      isConnected: true,
+      hasP2pPeer: true,
+      publish: (wire) => guest.handleDirectWire(wire),
+      destroy: () => {},
+    });
+
+    const deliveredViaP2p = await host.broadcastControlMessage(
+      new TextEncoder().encode('{"type":"role-update","role":"viewer"}'),
+    );
+    await new Promise((r) => setTimeout(r, 40));
+
+    expect(deliveredViaP2p).toBe(true);
+    expect(received).toContain('{"type":"role-update","role":"viewer"}');
+
+    host.destroy();
     guest.destroy();
   });
 });

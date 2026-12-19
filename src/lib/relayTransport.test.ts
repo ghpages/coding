@@ -169,4 +169,38 @@ describe('HybridP2pFirstTransport (P2P-first with automatic MQTT fallback)', () 
     expect(CURATED_NOSTR_RELAYS.some((url) => url.includes('soloco.nl'))).toBe(false);
     expect(CURATED_NOSTR_RELAYS.some((url) => url.includes('snort.social'))).toBe(false);
   });
+
+  it('defers public MQTT retained subscription when deferRetainedSubscribe is true and P2P peer connects', async () => {
+    let mqttCreated = 0;
+
+    const transport = new HybridP2pFirstTransport({
+      topic: 'test-ctrl-topic',
+      retainedTopic: 'test-ctrl-topic/cmd',
+      deferRetainedSubscribe: true,
+      senderId: 5,
+      fallbackTimeoutMs: 40,
+      onMessage: () => {},
+      createP2p: (opts): RelayTransport => {
+        setTimeout(() => {
+          opts.onConnected?.('cf-worker:wss://coding-signaling.ghpages.workers.dev/signal/ctrl');
+          opts.onPeerConnected?.('peer-ctrl-1');
+        }, 5);
+        return {
+          isConnected: true,
+          hasP2pPeer: true,
+          publish: () => {},
+          destroy: () => {},
+        };
+      },
+      createMqtt: (): RelayTransport => {
+        mqttCreated += 1;
+        return { isConnected: true, publish: () => {}, destroy: () => {} };
+      },
+    });
+
+    await new Promise((r) => setTimeout(r, 70));
+    expect(mqttCreated).toBe(0);
+    expect(transport.hasP2pPeer).toBe(true);
+    transport.destroy();
+  });
 });

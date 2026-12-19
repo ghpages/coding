@@ -560,6 +560,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       pinnedHostFingerprint: !isHost ? initialHostFp : null,
       requireEncryption: true,
       syncMode: syncModeRef.current,
+      onControlMessage: (payload) => {
+        if (active) {
+          accessCtrlRef.current?.handleIncomingControlBytes(payload);
+        }
+      },
       onSyncStateChange: (state) => {
         if (active) setSyncState(state);
       },
@@ -771,6 +776,11 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         userName: localUserRef.current.name,
         userColor: localUserRef.current.color,
         syncMode: syncModeRef.current,
+        deferNetworkWhenGranted: !isHost && gateStateRef.current === 'granted',
+        roomBridge: {
+          sendOverRoomP2p: (encoded) => nextSession.broadcastControlMessage(encoded),
+          hasRoomP2pPeers: () => nextSession.hasConnectedP2pPeers(),
+        },
         hostSigningKeyPair: restoredSigningPair,
         pinnedHostFingerprint: initialHostFp,
         initialHostSeq: isHost ? savedHostRecord?.hostSeq : undefined,
@@ -1709,6 +1719,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
         setSignalingWsUrl(DEFAULT_SIGNALING_WS_URL);
         if (syncModeRef.current === 'p2p') {
           sessionRef.current?.reconnectRelay();
+          accessCtrlRef.current?.reconnectRelay();
         }
         showStatus('Reset signaling Worker URL to default');
         return;
@@ -1722,6 +1733,7 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       setSignalingWsUrl(normalized);
       if (syncModeRef.current === 'p2p') {
         sessionRef.current?.reconnectRelay();
+        accessCtrlRef.current?.reconnectRelay();
       }
       showStatus(`Updated signaling Worker URL (${normalized})`);
     },
@@ -1967,17 +1979,21 @@ export function useRoomSession({ localUser, setLocalUser, showStatus }: UseRoomS
       });
       window.history.replaceState(null, '', nextUrl);
 
-      void importRoomKey(rotatedKey).then((cryptoKey) => {
+      // Send signed `revoked` + ECDH-wrapped `rekey` over the STILL-OPEN room P2P channel FIRST,
+      // then rotate the local CollabSession key & opaque topic so active peers transition purely P2P.
+      void (async () => {
+        const [ok, cryptoKey] = await Promise.all([
+          accessCtrlRef.current?.revokeMemberAndRekey(guestId, rotatedKey) ?? Promise.resolve(false),
+          importRoomKey(rotatedKey),
+        ]);
         if (cryptoKey) {
           sessionRef.current?.setRoomKey(cryptoKey, rotatedKey);
         }
-      });
-      void accessCtrlRef.current?.revokeMemberAndRekey(guestId, rotatedKey).then((ok) => {
         if (ok) {
           void persistCurrentSessionMeta({ keyB64: rotatedKey });
           showStatus('Member revoked & room key rotated');
         }
-      });
+      })();
     },
     [persistCurrentSessionMeta, persistHostRecord, roomId, showStatus],
   );

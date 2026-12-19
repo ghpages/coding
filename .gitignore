@@ -6,3 +6,5 @@ dist-ssr
 coverage
 .impeccable/review/
 .impeccable/config.local.json
+test-results
+playwright-report

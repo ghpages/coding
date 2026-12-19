@@ -20,8 +20,11 @@ import {
   type WrappedSecret,
 } from './crypto';
 import { sanitizeDisplayName, sanitizeHexColor } from './defaults';
-import { MqttRelayTransport } from './mqttTransport';
-import type { RelayTransport } from './relayTransport';
+import {
+  createRelayTransport,
+  type RelayTransport,
+  type RelayTransportOptions,
+} from './relayTransport';
 import type {
   AccessMode,
   ApprovedMember,
@@ -517,6 +520,13 @@ function publicKeyIdentity(jwk: JsonWebKey): string {
   return `${jwk.kty ?? ''}|${jwk.crv ?? ''}|${jwk.x ?? ''}|${jwk.y ?? ''}`;
 }
 
+export interface RoomControlBridge {
+  /** Sends an encoded control envelope over the already-connected room P2P session. Returns true when delivered over active P2P. */
+  sendOverRoomP2p: (encoded: Uint8Array) => Promise<boolean>;
+  /** Returns true when the room session currently has active P2P peer connection(s). */
+  hasRoomP2pPeers: () => boolean;
+}
+
 export interface AccessControllerOptions {
   roomId: string;
   isHost: boolean;
@@ -530,6 +540,16 @@ export interface AccessControllerOptions {
   initialAutoApproveRole?: GuestRole | null;
   enableNetwork?: boolean;
   syncMode?: SyncTransportMode;
+  /**
+   * When true for an already-granted guest, defer opening a separate `ctrl` network relay
+   * so normal `#k=` guests ride exclusively on the room P2P DataChannel (zero extra WS/MQTT).
+   * Falls back after 5s only if no room P2P peers connect (e.g. to detect offline `room-closed`).
+   */
+  deferNetworkWhenGranted?: boolean;
+  /** Optional override for deferred ctrl relay timeout (defaults to 5000ms). */
+  deferredRelayTimeoutMs?: number;
+  roomBridge?: RoomControlBridge | null;
+  createRelay?: (options: RelayTransportOptions) => RelayTransport;
   onHostReady?: (keyPair: HostSigningKeyPair) => void;
   onHostSeqChange?: (seq: number) => void;
   onSasCodeReady?: (sasCode: string) => void;
@@ -554,9 +574,14 @@ export class AccessController {
   private userName: string;
   private readonly userColor: string;
   private readonly networkEnabled: boolean;
+  private readonly deferNetworkWhenGranted: boolean;
+  private readonly deferredRelayTimeoutMs: number;
+  private readonly createRelayFn: (options: RelayTransportOptions) => RelayTransport;
   private syncMode: SyncTransportMode;
   private opaqueControlTopic: string | null = null;
   private relay: RelayTransport | null = null;
+  private roomBridge: RoomControlBridge | null = null;
+  private deferredRelayTimer: ReturnType<typeof setTimeout> | null = null;
   private channel: BroadcastChannel | null = null;
   private destroyed = false;
 
@@ -599,7 +624,11 @@ export class AccessController {
     this.userName = sanitizeDisplayName(options.userName);
     this.userColor = sanitizeHexColor(options.userColor);
     this.networkEnabled = options.enableNetwork !== false;
-    this.syncMode = options.syncMode ?? 'mqtt';
+    this.deferNetworkWhenGranted = options.deferNetworkWhenGranted === true;
+    this.deferredRelayTimeoutMs = options.deferredRelayTimeoutMs ?? 5000;
+    this.createRelayFn = options.createRelay ?? createRelayTransport;
+    this.roomBridge = options.roomBridge ?? null;
+    this.syncMode = options.syncMode ?? 'p2p';
     this.senderId = (randomUint32() % 0x7ffffffe) + 1;
     this.hostSigningKeyPair = options.hostSigningKeyPair ?? null;
     this.hostSeq =
@@ -653,16 +682,52 @@ export class AccessController {
       const opaqueTopic = await deriveOpaqueTopic('ctrl', this.roomId, 'v1-ctrl');
       if (this.destroyed) return;
       this.opaqueControlTopic = opaqueTopic;
-      this.setupNetworkRelay(opaqueTopic);
+      if (this.deferNetworkWhenGranted && !this.isHost && !this.isWaiting) {
+        // Already-granted guests receive in-room control directives (role-update, rekey,
+        // revoked, room-closed) directly over the connected room P2P DataChannel.
+        // Only open a standby ctrl relay if no room P2P peers appear within 5s (e.g. offline room-closed).
+        if (typeof setTimeout !== 'undefined') {
+          this.deferredRelayTimer = setTimeout(() => {
+            this.deferredRelayTimer = null;
+            if (
+              !this.destroyed &&
+              !this.relay &&
+              this.opaqueControlTopic &&
+              !this.roomBridge?.hasRoomP2pPeers()
+            ) {
+              this.setupNetworkRelay(this.opaqueControlTopic);
+            }
+          }, this.deferredRelayTimeoutMs);
+        }
+      } else {
+        this.setupNetworkRelay(opaqueTopic);
+      }
+    }
+  }
+
+  attachRoomControlBridge(bridge: RoomControlBridge | null): void {
+    this.roomBridge = bridge;
+  }
+
+  handleIncomingControlBytes(payload: Uint8Array): void {
+    if (this.destroyed) return;
+    const msg = decodeControlMessage(payload);
+    if (msg) {
+      void this.handleControlMessage(msg);
     }
   }
 
   setSyncMode(mode: SyncTransportMode): void {
     if (this.destroyed || this.syncMode === mode) return;
     this.syncMode = mode;
-    if (this.networkEnabled && this.opaqueControlTopic) {
+    if (this.networkEnabled && this.opaqueControlTopic && this.relay) {
       this.setupNetworkRelay(this.opaqueControlTopic);
     }
+  }
+
+  reconnectRelay(): void {
+    if (this.destroyed || !this.networkEnabled || !this.opaqueControlTopic || !this.relay) return;
+    this.setupNetworkRelay(this.opaqueControlTopic);
   }
 
   getHostFingerprint(): string | null {
@@ -693,19 +758,34 @@ export class AccessController {
   }
 
   private setupNetworkRelay(topic: string): void {
+    if (this.deferredRelayTimer) {
+      clearTimeout(this.deferredRelayTimer);
+      this.deferredRelayTimer = null;
+    }
     if (this.relay) {
       this.relay.destroy();
       this.relay = null;
     }
-    // Critical room-admission & security control envelopes (knock, approve, deny, role-update,
-    // revoke, room-closed) ALWAYS use reliable MQTT WSS so Host Approval never drops packets,
-    // even while live document collaboration flows P2P over WebRTC.
-    // MQTT RETAIN=1 on `${topic}/cmd` is reserved strictly for signed room directives (e.g. `room-closed`).
-    this.relay = new MqttRelayTransport({
+    // P2P-first control channel:
+    //  - In default `p2p` mode, uses our dedicated Cloudflare Worker signaling to open a direct
+    //    WebRTC P2P DataChannel between Host and knocking Guest (zero public MQTT traffic!).
+    //  - Automatically falls back to MQTT WSS only if the Worker is unreachable, ICE/UDP is
+    //    blocked by a strict firewall, or no P2P peer joins within the fallback timeout.
+    //  - `deferRetainedSubscribe: true` ensures public MQTT is NOT opened at t=0 when P2P succeeds.
+    this.relay = this.createRelayFn({
+      mode: this.syncMode,
       topic,
       retainedTopic: `${topic}/cmd`,
+      deferRetainedSubscribe: true,
+      shouldSkipStandbyMqtt: () =>
+        this.isHost && this.autoApproveRole !== null && Boolean(this.roomBridge?.hasRoomP2pPeers()),
       senderId: this.senderId,
       onConnected: () => {
+        if (!this.destroyed && !this.isHost && this.isWaiting) {
+          void this.publishKnock();
+        }
+      },
+      onPeerConnected: () => {
         if (!this.destroyed && !this.isHost && this.isWaiting) {
           void this.publishKnock();
         }
@@ -725,7 +805,7 @@ export class AccessController {
     });
   }
 
-  private send(msg: ControlMessage): void {
+  private async sendAsync(msg: ControlMessage): Promise<void> {
     if (this.destroyed) return;
     const encoded = encodeControlMessage(msg);
     if (this.channel) {
@@ -735,7 +815,31 @@ export class AccessController {
         // ignore
       }
     }
+
+    // Tier 1: Prefer already-connected E2EE room WebRTC P2P DataChannel for in-room directives
+    // (`role-update`, `rekey`, `revoked`, `room-closed`) so active sessions never touch public MQTT!
+    const isInRoomDirective =
+      msg.type === 'role-update' ||
+      msg.type === 'rekey' ||
+      msg.type === 'revoked' ||
+      msg.type === 'room-closed';
+    if (isInRoomDirective && this.roomBridge) {
+      const deliveredOverRoomP2p = await this.roomBridge.sendOverRoomP2p(encoded);
+      if (this.destroyed) return;
+      if (deliveredOverRoomP2p && msg.type !== 'room-closed') {
+        if (this.relay?.hasP2pPeer) {
+          this.relay.publish(encoded);
+        }
+        return;
+      }
+    }
+
+    // Tier 2: AccessController's own P2P-first control relay (CF Worker WebRTC -> MQTT fallback)
     this.relay?.publish(encoded);
+  }
+
+  private send(msg: ControlMessage): void {
+    void this.sendAsync(msg);
   }
 
   private async signHostMessage(unsigned: UnsignedHostMessage): Promise<ControlMessage | null> {
@@ -754,7 +858,7 @@ export class AccessController {
   private async signAndSendHostMessage(unsigned: UnsignedHostMessage): Promise<ControlMessage | null> {
     const signed = await this.signHostMessage(unsigned);
     if (!signed) return null;
-    this.send(signed);
+    await this.sendAsync(signed);
     return signed;
   }
 
@@ -958,6 +1062,11 @@ export class AccessController {
     if (displayName) this.userName = sanitizeDisplayName(displayName);
     this.isWaiting = true;
     this.activeRequestId = `req-${randomId(9)}`;
+
+    // Ensure network control relay is active if it was deferred while granted
+    if (this.networkEnabled && this.opaqueControlTopic && !this.relay) {
+      this.setupNetworkRelay(this.opaqueControlTopic);
+    }
 
     const sas = await this.getGuestSasCode();
     if (sas && !this.destroyed) {
@@ -1203,6 +1312,10 @@ export class AccessController {
     if (this.destroyed) return;
     this.destroyed = true;
     this.stopKnocking();
+    if (this.deferredRelayTimer) {
+      clearTimeout(this.deferredRelayTimer);
+      this.deferredRelayTimer = null;
+    }
     for (const timer of this.approveRetryTimers) {
       clearTimeout(timer);
     }
@@ -1216,6 +1329,7 @@ export class AccessController {
       this.relay.destroy();
       this.relay = null;
     }
+    this.roomBridge = null;
   }
 }
 
@@ -1277,14 +1391,19 @@ export async function broadcastRoomClosedForSavedRoom(
       resolve();
     };
     const timer = setTimeout(finish, options?.timeoutMs ?? 1200);
-    relay = new MqttRelayTransport({
+    relay = createRelayTransport({
+      mode: options?.syncMode ?? 'p2p',
       topic,
       retainedTopic: `${topic}/cmd`,
+      deferRetainedSubscribe: true,
       senderId,
       onConnected: () => {
         relay?.publish(encoded);
         relay?.publishRetained?.(encoded);
         setTimeout(finish, 180);
+      },
+      onPeerConnected: () => {
+        relay?.publish(encoded);
       },
       onMessage: () => {
         // write-only one-shot broadcast
