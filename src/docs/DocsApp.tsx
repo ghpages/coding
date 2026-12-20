@@ -5,6 +5,7 @@ import {
   BookOpen,
   Check,
   Code2,
+  Copy,
   ExternalLink,
   Globe,
   History,
@@ -70,6 +71,7 @@ export function DocsApp() {
   const [theme, setTheme] = useState<ThemeMode>(() => loadSavedSettings().theme);
   const [view, setView] = useState<DocsView>(detectInitialView);
   const [videoPlaying, setVideoPlaying] = useState(true);
+  const [copiedServeCmd, setCopiedServeCmd] = useState(false);
   const [lightboxDemo, setLightboxDemo] = useState<ShowcaseDemoItem | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
 
@@ -560,6 +562,64 @@ export function DocsApp() {
                   </div>
                 ))}
               </div>
+            </section>
+
+            {/* Local / LAN Self-Host Serve Card */}
+            <section className="rounded-[12px] border border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] p-5 sm:p-7 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="space-y-1">
+                  <Badge variant="default" className="font-mono text-[11px]">
+                    {copy.intro.localServe.badge}
+                  </Badge>
+                  <h2 className="m-0 text-[19px] sm:text-[22px] font-bold text-[var(--fg-default)]">
+                    {copy.intro.localServe.title}
+                  </h2>
+                </div>
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={() => {
+                    void navigator.clipboard?.writeText(copy.intro.localServe.command).then(() => {
+                      setCopiedServeCmd(true);
+                      window.setTimeout(() => setCopiedServeCmd(false), 1800);
+                    });
+                  }}
+                  className="h-[28px] px-2.5 text-[12px] gap-1.5"
+                >
+                  {copiedServeCmd ? (
+                    <>
+                      <Check className="h-3.5 w-3.5 text-[var(--success-fg)]" aria-hidden="true" />
+                      <span>{copy.intro.localServe.copiedLabel}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                      <span>{copy.intro.localServe.copyLabel}</span>
+                    </>
+                  )}
+                </Button>
+              </div>
+
+              <p className="m-0 text-[13.5px] leading-relaxed text-[var(--fg-muted)]">
+                {copy.intro.localServe.desc}
+              </p>
+
+              <pre className="m-0 overflow-x-auto rounded-[8px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] px-4 py-3 font-mono text-[12.5px] leading-[1.65] text-[var(--fg-default)]">
+                <code>{copy.intro.localServe.command}</code>
+              </pre>
+
+              <ul className="m-0 list-none grid grid-cols-1 sm:grid-cols-3 gap-2.5 p-0 text-[12.5px] text-[var(--fg-muted)]">
+                {copy.intro.localServe.highlights.map((item) => (
+                  <li key={item} className="flex items-start gap-1.5">
+                    <Check
+                      className="mt-0.5 h-3.5 w-3.5 shrink-0 text-[var(--success-fg)]"
+                      aria-hidden="true"
+                    />
+                    <span>{item}</span>
+                  </li>
+                ))}
+              </ul>
             </section>
 
             {/* Gentle Bridge Card to Architecture & Technical Docs */}

@@ -78,6 +78,15 @@ export interface DocsCopy {
     demos: ShowcaseDemoItem[];
     stepsHeading: string;
     steps: QuickStepItem[];
+    localServe: {
+      badge: string;
+      title: string;
+      desc: string;
+      command: string;
+      copyLabel: string;
+      copiedLabel: string;
+      highlights: string[];
+    };
     techBridge: {
       eyebrow: string;
       title: string;
@@ -306,6 +315,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
           desc: 'Your notes are end-to-end encrypted and never stored on our servers. Export to Markdown, Snapshot URL, or GitHub Gist anytime.',
         },
       ],
+      localServe: {
+        badge: 'Self-Host / LAN',
+        title: 'Also runs locally or on your private LAN in one command',
+        desc: 'Prefer running everything on your own machine or sharing notes over office Wi-Fi without touching GitHub Pages? Build once and launch the built-in zero-dependency static server:',
+        command:
+          'git clone https://github.com/ghpages/coding.git\ncd coding && npm ci && npm run build\nnpm run serve',
+        copyLabel: 'Copy',
+        copiedLabel: 'Copied',
+        highlights: [
+          'Built-in SPA room URL fallback (/abc-defg-hij) + LAN IP auto-detection',
+          'Supports custom port & host: npm run serve -- --port 8080',
+          'Works completely offline for local Markdown, JS, TS & Python editing',
+        ],
+      },
       techBridge: {
         eyebrow: 'Curious how it works under the hood?',
         title: 'Explore the Architecture & Technical Docs',
@@ -748,6 +771,20 @@ export const DOCS_CONTENT: Record<DocsLocale, DocsCopy> = {
           desc: '所有同步資料皆經端對端加密、沒有任何後端資料庫留存；寫完可隨時存成 Markdown、快照連結或 GitHub Gist。',
         },
       ],
+      localServe: {
+        badge: '本地 / 內網自架',
+        title: '也支援在自己電腦或公司內網一鍵本地 Serve',
+        desc: '不想依賴外部網站，或想在同一個 Wi-Fi / 區網內跟團隊離線共筆？只要三行指令就能啟動內建零依賴靜態伺服器：',
+        command:
+          'git clone https://github.com/ghpages/coding.git\ncd coding && npm ci && npm run build\nnpm run serve',
+        copyLabel: '複製指令',
+        copiedLabel: '已複製',
+        highlights: [
+          '內建房間短網址 SPA Fallback（/abc-defg-hij）並自動顯示區網分享 IP',
+          '支援自訂埠號與監聽位址：npm run serve -- --port 8080',
+          '支援離線撰寫 Markdown 與本地執行 JS / TS / Python',
+        ],
+      },
       techBridge: {
         eyebrow: '想了解背後的技術原理嗎？',
         title: '歡迎進階閱讀「架構與技術文件」',
