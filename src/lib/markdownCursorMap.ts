@@ -319,7 +319,7 @@ export function stripMarkdownWithIndexMap(md: string): StrippedMarkdownMap {
   }
 
   mdToPlain[n] = plainChars.length;
-  plainToMd.push(n);
+  plainToMd.push(pendingNewline ? pendingNewlineMdPos : n);
 
   return {
     plain: plainChars.join(''),

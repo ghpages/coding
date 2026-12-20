@@ -119,6 +119,10 @@ describe('markdownCursorMap bidirectional Source <-> Doc cursor projection', () 
     const codingPmPos = 8 + 'Welcome to '.length;
     expect(mapDocPosToMarkdownOffset(doc, codingPmPos, md)).toBe(md.indexOf('coding-pages'));
 
+    // End of last paragraph maps before trailing newline (stays on the last line, not phantom blank line)
+    const endOfLastLinePos = 32;
+    expect(mapDocPosToMarkdownOffset(doc, endOfLastLinePos, md)).toBe(md.length - 1);
+
     // Start of 'Intro' maps back to 'I' in '## Intro'
     expect(mapDocPosToMarkdownOffset(doc, 1, md)).toBe(md.indexOf('Intro'));
   });

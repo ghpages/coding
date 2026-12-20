@@ -184,6 +184,31 @@ interface MarkdownEditorProps {
 
 type GutterPromptMode = null | 'gist' | 'image';
 
+function applyMinimalYTextDiff(yText: Y.Text, existing: string, next: string): void {
+  if (existing === next) return;
+  const minLen = Math.min(existing.length, next.length);
+  let prefix = 0;
+  while (prefix < minLen && existing.charCodeAt(prefix) === next.charCodeAt(prefix)) {
+    prefix += 1;
+  }
+  let suffix = 0;
+  const maxSuffix = minLen - prefix;
+  while (
+    suffix < maxSuffix &&
+    existing.charCodeAt(existing.length - 1 - suffix) === next.charCodeAt(next.length - 1 - suffix)
+  ) {
+    suffix += 1;
+  }
+  const deleteCount = existing.length - prefix - suffix;
+  const insertText = next.slice(prefix, next.length - suffix);
+  if (deleteCount > 0) {
+    yText.delete(prefix, deleteCount);
+  }
+  if (insertText.length > 0) {
+    yText.insert(prefix, insertText);
+  }
+}
+
 function isSafeImageUrl(raw: string): string | null {
   try {
     const u = new URL(raw.trim());
@@ -630,12 +655,23 @@ export function MarkdownEditor({
             if (md !== existing) {
               lastSerializedMdRef.current = md;
               session.doc.transact(() => {
-                session.yText.delete(0, session.yText.length);
-                session.yText.insert(0, md);
+                applyMinimalYTextDiff(session.yText, existing, md);
                 session.yMeta.set('mdAuthoritative', 'doc');
               }, MARKDOWN_SYNC_ORIGIN);
             }
             session.markMarkdownDocSynced();
+            if (
+              !ed.isDestroyed &&
+              splitModeRef.current &&
+              ed.isFocused &&
+              onSplitCursorSyncRef.current &&
+              !applyingSplitCursorRef.current
+            ) {
+              const latestMd = session.getCode();
+              const anchorIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.anchor, latestMd);
+              const headIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.head, latestMd);
+              onSplitCursorSyncRef.current(anchorIdx, headIdx);
+            }
           } catch {
             // ignore serialization edge cases mid-transaction
           }
@@ -757,8 +793,7 @@ export function MarkdownEditor({
         if (md !== existing) {
           lastSerializedMdRef.current = md;
           session.doc.transact(() => {
-            session.yText.delete(0, session.yText.length);
-            session.yText.insert(0, md);
+            applyMinimalYTextDiff(session.yText, existing, md);
             session.yMeta.set('mdAuthoritative', 'doc');
           }, MARKDOWN_SYNC_ORIGIN);
         }
@@ -940,12 +975,31 @@ export function MarkdownEditor({
             if (md !== existing) {
               lastSerializedMdRef.current = md;
               session.doc.transact(() => {
-                session.yText.delete(0, session.yText.length);
-                if (md) session.yText.insert(0, md);
+                applyMinimalYTextDiff(session.yText, existing, md);
                 session.yMeta.set('mdAuthoritative', 'doc');
               }, MARKDOWN_SYNC_ORIGIN);
             }
             session.markMarkdownDocSynced();
+            if (
+              !editor.isDestroyed &&
+              splitModeRef.current &&
+              editor.isFocused &&
+              onSplitCursorSyncRef.current &&
+              !applyingSplitCursorRef.current
+            ) {
+              const latestMd = session.getCode();
+              const anchorIdx = mapDocPosToMarkdownOffset(
+                editor.state.doc,
+                editor.state.selection.anchor,
+                latestMd,
+              );
+              const headIdx = mapDocPosToMarkdownOffset(
+                editor.state.doc,
+                editor.state.selection.head,
+                latestMd,
+              );
+              onSplitCursorSyncRef.current(anchorIdx, headIdx);
+            }
           } catch {
             // ignore serialization edge cases mid-undo
           }
