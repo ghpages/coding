@@ -178,3 +178,105 @@ export const SourceCursorMirrorExtension = Extension.create<SourceCursorMirrorOp
     ];
   },
 });
+
+export interface SplitCursorMirrorRange {
+  anchor: number;
+  head: number;
+}
+
+export const SPLIT_CURSOR_MIRROR_PLUGIN_KEY = new PluginKey<{
+  range: SplitCursorMirrorRange | null;
+  decorations: DecorationSet;
+}>('splitCursorMirror');
+
+function buildSplitCursorDecorations(
+  state: EditorState,
+  range: SplitCursorMirrorRange | null,
+): DecorationSet {
+  if (!range) return DecorationSet.empty;
+  const doc = state.doc;
+  const maxPos = Math.max(1, doc.content.size);
+  const anchor = Math.max(1, Math.min(range.anchor, maxPos));
+  const head = Math.max(1, Math.min(range.head, maxPos));
+  const from = Math.min(anchor, head);
+  const to = Math.max(anchor, head);
+  const decorations: Decoration[] = [];
+
+  if (from < to) {
+    decorations.push(
+      Decoration.inline(
+        from,
+        to,
+        { class: 'md-split-synced-selection' },
+        { inclusiveStart: false, inclusiveEnd: true },
+      ),
+    );
+  }
+
+  decorations.push(
+    Decoration.widget(
+      head,
+      () => {
+        const caret = document.createElement('span');
+        caret.className = 'md-split-synced-caret';
+        caret.setAttribute('aria-hidden', 'true');
+        caret.dataset.testid = 'md-split-synced-caret';
+        return caret;
+      },
+      {
+        key: 'md-split-synced-caret',
+        side: 12,
+      },
+    ),
+  );
+
+  return DecorationSet.create(doc, decorations);
+}
+
+/**
+ * Renders a passive caret/selection indicator inside the Markdown Preview pane when
+ * Split mode is active and the user is navigating or typing in the Source pane.
+ */
+export const SplitCursorMirrorExtension = Extension.create({
+  name: 'splitCursorMirror',
+
+  addProseMirrorPlugins() {
+    return [
+      new Plugin<{ range: SplitCursorMirrorRange | null; decorations: DecorationSet }>({
+        key: SPLIT_CURSOR_MIRROR_PLUGIN_KEY,
+        state: {
+          init() {
+            return { range: null, decorations: DecorationSet.empty };
+          },
+          apply(tr, prev, _oldState, newState) {
+            const meta = tr.getMeta(SPLIT_CURSOR_MIRROR_PLUGIN_KEY) as
+              | SplitCursorMirrorRange
+              | null
+              | undefined;
+            if (meta !== undefined) {
+              return {
+                range: meta,
+                decorations: buildSplitCursorDecorations(newState, meta),
+              };
+            }
+            if (tr.docChanged && prev.range) {
+              const mappedAnchor = tr.mapping.map(prev.range.anchor);
+              const mappedHead = tr.mapping.map(prev.range.head);
+              const nextRange = { anchor: mappedAnchor, head: mappedHead };
+              return {
+                range: nextRange,
+                decorations: buildSplitCursorDecorations(newState, nextRange),
+              };
+            }
+            return prev;
+          },
+        },
+        props: {
+          decorations(state) {
+            return SPLIT_CURSOR_MIRROR_PLUGIN_KEY.getState(state)?.decorations ?? DecorationSet.empty;
+          },
+        },
+      }),
+    ];
+  },
+});

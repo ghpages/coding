@@ -775,6 +775,54 @@
   pointer-events: none;
 }
 
+/* Passive synced cursor & selection in Markdown Split mode (inactive pane) */
+@keyframes split-caret-pulse {
+  0%, 100% {
+    opacity: 0.95;
+  }
+  50% {
+    opacity: 0.4;
+  }
+}
+
+.md-split-synced-caret {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 1.15em;
+  vertical-align: text-bottom;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid var(--accent-fg);
+  border-radius: 1px;
+  pointer-events: none;
+  animation: split-caret-pulse 1.2s ease-in-out infinite;
+}
+
+.md-split-synced-selection {
+  background-color: color-mix(in srgb, var(--accent-fg) 20%, transparent);
+  border-radius: 2px;
+}
+
+.cm-split-synced-caret {
+  display: inline-block;
+  position: relative;
+  width: 0;
+  height: 1.2em;
+  vertical-align: text-bottom;
+  margin-left: -1px;
+  margin-right: -1px;
+  border-left: 2px solid var(--accent-fg);
+  border-radius: 1px;
+  pointer-events: none;
+  animation: split-caret-pulse 1.2s ease-in-out infinite;
+}
+
+.cm-split-synced-selection {
+  background-color: color-mix(in srgb, var(--accent-fg) 22%, transparent);
+  border-radius: 2px;
+}
+
 /* ProseMirror / Tiptap Vim Normal-Mode Block Caret */
 [data-vim-mode="NORMAL"] .markdown-prose {
   caret-color: transparent;

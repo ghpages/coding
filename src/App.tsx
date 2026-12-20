@@ -39,7 +39,7 @@ import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRunti
 import { useSplitPane } from '@/hooks/useSplitPane';
 import type { AuthorBarsPref } from '@/lib/authorAttribution';
 import { randomId } from '@/lib/crypto';
-import type { MarkdownViewSyncState } from '@/lib/markdownCursorMap';
+import type { MarkdownSplitCursorSync, MarkdownViewSyncState } from '@/lib/markdownCursorMap';
 import {
   LANGUAGE_META,
   loadOrCreateLocalUser,
@@ -72,6 +72,31 @@ export function App() {
   const markdownSplitMode = markdownViewMode === 'split';
   const [markdownViewSync, setMarkdownViewSync] = useState<MarkdownViewSyncState | null>(null);
   const markdownSyncSeqRef = useRef(0);
+  const [markdownSplitCursor, setMarkdownSplitCursor] = useState<MarkdownSplitCursorSync | null>(null);
+  const markdownSplitCursorSeqRef = useRef(0);
+  const handleDocSplitCursor = useCallback((anchorOffset: number, headOffset: number) => {
+    markdownSplitCursorSeqRef.current += 1;
+    setMarkdownSplitCursor({
+      origin: 'doc',
+      anchorOffset,
+      headOffset,
+      seq: markdownSplitCursorSeqRef.current,
+    });
+  }, []);
+  const handleSourceSplitCursor = useCallback((anchorOffset: number, headOffset: number) => {
+    markdownSplitCursorSeqRef.current += 1;
+    setMarkdownSplitCursor({
+      origin: 'source',
+      anchorOffset,
+      headOffset,
+      seq: markdownSplitCursorSeqRef.current,
+    });
+  }, []);
+  useEffect(() => {
+    if (!markdownSplitMode) {
+      setMarkdownSplitCursor(null);
+    }
+  }, [markdownSplitMode]);
   const [followingPeerId, setFollowingPeerId] = useState<number | null>(null);
   const [jumpToSelfSeq, setJumpToSelfSeq] = useState(0);
   const [authorBarsPref, setAuthorBarsPref] = useState<AuthorBarsPref>(() => {
@@ -909,6 +934,8 @@ export function App() {
                             lineWrap={settings.lineWrap}
                             authorBarsPref={authorBarsPref}
                             syncFromSource={markdownViewSync}
+                            splitCursorSync={markdownSplitMode ? markdownSplitCursor : null}
+                            onSplitCursorSync={markdownSplitMode ? handleDocSplitCursor : undefined}
                             displayFilename={room.uploadedFilename}
                             followingPeerId={followingPeerId}
                             followedPeer={followedPeer}
@@ -1010,6 +1037,16 @@ export function App() {
                       peerCount={Math.max(1, room.peers.length)}
                       authorBarsPref={authorBarsPref}
                       initialMarkdownSync={room.language === 'markdown' ? markdownViewSync : null}
+                      splitCursorSync={
+                        room.language === 'markdown' && markdownSplitMode
+                          ? markdownSplitCursor
+                          : null
+                      }
+                      onSplitCursorSync={
+                        room.language === 'markdown' && markdownSplitMode
+                          ? handleSourceSplitCursor
+                          : undefined
+                      }
                       displayFilename={room.uploadedFilename}
                       followingPeerId={followingPeerId}
                       followedPeer={followedPeer}

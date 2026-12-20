@@ -66,7 +66,11 @@ import {
   HeadingSectionExtension,
   type FallbackCommentHighlight,
 } from '@/components/markdown/HeadingSectionExtension';
-import { SourceCursorMirrorExtension } from '@/components/markdown/SourceCursorMirrorExtension';
+import {
+  SPLIT_CURSOR_MIRROR_PLUGIN_KEY,
+  SourceCursorMirrorExtension,
+  SplitCursorMirrorExtension,
+} from '@/components/markdown/SourceCursorMirrorExtension';
 import {
   AuthorAttributionPopover,
   AuthorBarsIcon,
@@ -111,6 +115,7 @@ import { parseGistUrl } from '@/lib/githubGist';
 import {
   mapDocPosToMarkdownOffset,
   mapMarkdownOffsetToDocPos,
+  type MarkdownSplitCursorSync,
   type MarkdownViewSyncState,
 } from '@/lib/markdownCursorMap';
 import {
@@ -151,6 +156,8 @@ interface MarkdownEditorProps {
   lineWrap?: boolean;
   authorBarsPref?: AuthorBarsPref;
   syncFromSource?: MarkdownViewSyncState | null;
+  splitCursorSync?: MarkdownSplitCursorSync | null;
+  onSplitCursorSync?: (anchorOffset: number, headOffset: number) => void;
   displayFilename?: string | null;
   followingPeerId?: number | null;
   followedPeer?: PeerUser | null;
@@ -320,6 +327,8 @@ export function MarkdownEditor({
   lineWrap = false,
   authorBarsPref = 'auto',
   syncFromSource = null,
+  splitCursorSync = null,
+  onSplitCursorSync,
   displayFilename,
   followingPeerId = null,
   followedPeer = null,
@@ -460,6 +469,10 @@ export function MarkdownEditor({
   hiddenRef.current = hidden;
   const splitModeRef = useRef(markdownViewMode === 'split');
   splitModeRef.current = markdownViewMode === 'split';
+  const onSplitCursorSyncRef = useRef(onSplitCursorSync);
+  onSplitCursorSyncRef.current = onSplitCursorSync;
+  const applyingSplitCursorRef = useRef(false);
+  const splitCursorEmitRafRef = useRef<number | null>(null);
 
   const awarenessProvider = useMemo(() => ({ awareness: session.awareness }), [session.awareness]);
   const xmlFragment = session.yMarkdown;
@@ -521,6 +534,7 @@ export function MarkdownEditor({
         SourceCursorMirrorExtension.configure({
           session,
         }),
+        SplitCursorMirrorExtension,
         MarkdownVimExtension.configure({
           controller: vimController,
         }),
@@ -542,8 +556,45 @@ export function MarkdownEditor({
             anchor: Y.createRelativePositionFromTypeIndex(session.yText, anchorIdx),
             head: Y.createRelativePositionFromTypeIndex(session.yText, headIdx),
           });
+          if (
+            splitModeRef.current &&
+            onSplitCursorSyncRef.current &&
+            ed.isFocused &&
+            !applyingSplitCursorRef.current
+          ) {
+            if (splitCursorEmitRafRef.current !== null) {
+              window.cancelAnimationFrame(splitCursorEmitRafRef.current);
+            }
+            splitCursorEmitRafRef.current = window.requestAnimationFrame(() => {
+              splitCursorEmitRafRef.current = null;
+              if (!ed.isDestroyed && ed.isFocused && splitModeRef.current) {
+                onSplitCursorSyncRef.current?.(anchorIdx, headIdx);
+              }
+            });
+          }
         } catch {
           // ignore transient awareness position errors
+        }
+      },
+      onFocus: ({ editor: ed }) => {
+        if (hiddenRef.current) return;
+        try {
+          const existingMirror = SPLIT_CURSOR_MIRROR_PLUGIN_KEY.getState(ed.state);
+          if (existingMirror?.range) {
+            ed.view.dispatch(
+              ed.state.tr
+                .setMeta(SPLIT_CURSOR_MIRROR_PLUGIN_KEY, null)
+                .setMeta('addToHistory', false),
+            );
+          }
+          if (splitModeRef.current && onSplitCursorSyncRef.current && !applyingSplitCursorRef.current) {
+            const md = session.getCode();
+            const anchorIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.anchor, md);
+            const headIdx = mapDocPosToMarkdownOffset(ed.state.doc, ed.state.selection.head, md);
+            onSplitCursorSyncRef.current(anchorIdx, headIdx);
+          }
+        } catch {
+          // ignore transient focus sync errors
         }
       },
       onBlur: () => {
@@ -1233,6 +1284,114 @@ export function MarkdownEditor({
       if (raf2 !== null) window.cancelAnimationFrame(raf2);
     };
   }, [collapsedHeadingSlugs, editor, hidden, onCursorChange, readOnly, session, syncFromSource]);
+
+  // Live cursor & scroll sync from Source -> Preview when Markdown is in Split mode
+  useEffect(() => {
+    if (!editor || editor.isDestroyed) return;
+    if (hidden || markdownViewMode !== 'split') {
+      const existingMirror = SPLIT_CURSOR_MIRROR_PLUGIN_KEY.getState(editor.state);
+      if (existingMirror?.range) {
+        editor.view.dispatch(
+          editor.state.tr
+            .setMeta(SPLIT_CURSOR_MIRROR_PLUGIN_KEY, null)
+            .setMeta('addToHistory', false),
+        );
+      }
+      return;
+    }
+    if (!splitCursorSync || splitCursorSync.origin !== 'source') return;
+    if (editor.isFocused) return;
+
+    const md = session.getCode();
+    const doc = editor.state.doc;
+    const maxPos = Math.max(1, doc.content.size);
+    const anchorPos = Math.max(
+      1,
+      Math.min(mapMarkdownOffsetToDocPos(md, splitCursorSync.anchorOffset, doc), maxPos),
+    );
+    const headPos = Math.max(
+      1,
+      Math.min(mapMarkdownOffsetToDocPos(md, splitCursorSync.headOffset, doc), maxPos),
+    );
+
+    // Auto-expand any collapsed heading containing the synced cursor
+    try {
+      const $head = doc.resolve(headPos);
+      if ($head.depth >= 1 && collapsedHeadingSlugs.size > 0) {
+        const topBlockIdx = $head.index(0);
+        const freshHeadings = extractOutlineFromDoc(doc)
+          .filter((item): item is MarkdownOutlineItem & { blockIndex: number } =>
+            typeof item.blockIndex === 'number',
+          )
+          .map((item) => ({
+            id: item.id,
+            slug: item.slug,
+            level: item.level,
+            headingIndex: item.headingIndex,
+            blockIndex: item.blockIndex,
+          }));
+        const sections = computeHeadingSections(freshHeadings, doc.childCount);
+        const toExpand = findAncestorSectionsToExpand(sections, topBlockIdx, collapsedHeadingSlugs);
+        if (toExpand.length > 0) {
+          setCollapsedHeadingSlugs((prev) => {
+            const next = new Set(prev);
+            for (const slug of toExpand) next.delete(slug);
+            return next;
+          });
+        }
+      }
+    } catch {
+      // ignore transient resolution errors
+    }
+
+    applyingSplitCursorRef.current = true;
+    try {
+      const sel =
+        anchorPos === headPos
+          ? TextSelection.near(doc.resolve(headPos))
+          : TextSelection.create(doc, anchorPos, headPos);
+      editor.view.dispatch(
+        editor.state.tr
+          .setSelection(sel)
+          .setMeta('addToHistory', false)
+          .setMeta(SPLIT_CURSOR_MIRROR_PLUGIN_KEY, { anchor: sel.anchor, head: sel.head }),
+      );
+
+      // Scroll mapped position into view inside the Preview pane without stealing focus
+      const container = scrollContainerRef.current;
+      if (container) {
+        const containerRect = container.getBoundingClientRect();
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        if (containerRect.height > 0 && maxScroll > 0) {
+          const coords = editor.view.coordsAtPos(sel.head);
+          const margin = Math.min(64, containerRect.height * 0.15);
+          if (coords.top < containerRect.top + margin) {
+            container.scrollTop = Math.max(
+              0,
+              Math.round(container.scrollTop + (coords.top - containerRect.top) - margin),
+            );
+          } else if (coords.bottom > containerRect.bottom - margin) {
+            container.scrollTop = Math.min(
+              maxScroll,
+              Math.round(container.scrollTop + (coords.bottom - containerRect.bottom) + margin),
+            );
+          }
+        }
+      }
+    } catch {
+      // ignore transient selection/coords mismatch
+    } finally {
+      applyingSplitCursorRef.current = false;
+    }
+  }, [collapsedHeadingSlugs, docRevision, editor, hidden, markdownViewMode, session, splitCursorSync]);
+
+  useEffect(() => {
+    return () => {
+      if (splitCursorEmitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitCursorEmitRafRef.current);
+      }
+    };
+  }, []);
 
   const outlineVisible = shouldShowOutlineSidebar(
     outlinePref,

@@ -13,6 +13,17 @@ export interface MarkdownViewSyncState {
   seq: number;
 }
 
+export interface MarkdownSplitCursorSync {
+  /** Which pane originated the cursor movement */
+  origin: 'doc' | 'source';
+  /** Raw Markdown character offset of selection anchor */
+  anchorOffset: number;
+  /** Raw Markdown character offset of selection head (active cursor) */
+  headOffset: number;
+  /** Monotonic sequence id so repeated syncs re-apply reliably */
+  seq: number;
+}
+
 export interface ProseMirrorNodeLike {
   isText: boolean;
   isTextblock: boolean;

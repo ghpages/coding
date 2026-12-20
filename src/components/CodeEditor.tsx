@@ -101,7 +101,7 @@ import {
   type DrawingContentMetrics,
 } from '@/lib/drawing';
 import { deriveMarkdownFilenameFromSource } from '@/lib/markdownOutline';
-import type { MarkdownViewSyncState } from '@/lib/markdownCursorMap';
+import type { MarkdownSplitCursorSync, MarkdownViewSyncState } from '@/lib/markdownCursorMap';
 import type { CollabSession } from '@/lib/collab';
 import type {
   CursorPosition,
@@ -124,6 +124,8 @@ interface CodeEditorProps {
   peerCount?: number;
   authorBarsPref?: AuthorBarsPref;
   initialMarkdownSync?: MarkdownViewSyncState | null;
+  splitCursorSync?: MarkdownSplitCursorSync | null;
+  onSplitCursorSync?: (anchorOffset: number, headOffset: number) => void;
   displayFilename?: string | null;
   followingPeerId?: number | null;
   followedPeer?: PeerUser | null;
@@ -596,6 +598,60 @@ function createAuthorAttributionGutter(): Extension {
   ];
 }
 
+class SplitSyncedCaretWidget extends WidgetType {
+  toDOM(): HTMLElement {
+    const el = document.createElement('span');
+    el.className = 'cm-split-synced-caret';
+    el.setAttribute('aria-hidden', 'true');
+    el.dataset.testid = 'cm-split-synced-caret';
+    return el;
+  }
+
+  ignoreEvent(): boolean {
+    return true;
+  }
+}
+
+const setSplitSyncedCursorEffect = StateEffect.define<{ anchor: number; head: number } | null>();
+
+const splitSyncedCursorField = StateField.define<DecorationSet>({
+  create() {
+    return Decoration.none;
+  },
+  update(decorations, tr) {
+    let next = tr.docChanged ? decorations.map(tr.changes) : decorations;
+    for (const effect of tr.effects) {
+      if (effect.is(setSplitSyncedCursorEffect)) {
+        const range = effect.value;
+        if (!range) {
+          next = Decoration.none;
+          continue;
+        }
+        const docLen = tr.state.doc.length;
+        const anchor = Math.max(0, Math.min(range.anchor, docLen));
+        const head = Math.max(0, Math.min(range.head, docLen));
+        const from = Math.min(anchor, head);
+        const to = Math.max(anchor, head);
+        const items: Range<Decoration>[] = [];
+        if (from < to) {
+          items.push(
+            Decoration.mark({ class: 'cm-split-synced-selection' }).range(from, to),
+          );
+        }
+        items.push(
+          Decoration.widget({
+            widget: new SplitSyncedCaretWidget(),
+            side: 1,
+          }).range(head),
+        );
+        next = Decoration.set(items, true);
+      }
+    }
+    return next;
+  },
+  provide: (field) => EditorView.decorations.from(field),
+});
+
 export function CodeEditor({
   session,
   language,
@@ -607,6 +663,8 @@ export function CodeEditor({
   peerCount = 1,
   authorBarsPref = 'auto',
   initialMarkdownSync = null,
+  splitCursorSync = null,
+  onSplitCursorSync,
   displayFilename,
   onUploadFile,
   onRun,
@@ -717,6 +775,10 @@ export function CodeEditor({
   const onClearRef = useRef(onClear);
   const onVimModeChangeRef = useRef(onVimModeChange);
   const onCursorChangeRef = useRef(onCursorChange);
+  const onSplitCursorSyncRef = useRef(onSplitCursorSync);
+  const markdownViewModeRef = useRef(markdownViewMode);
+  const applyingSplitCursorRef = useRef(false);
+  const splitCursorEmitRafRef = useRef<number | null>(null);
   const relativeRef = useRef(settings.relativeLineNumbers);
   const lineNumbersRef = useRef(settings.lineNumbers);
 
@@ -724,6 +786,8 @@ export function CodeEditor({
   onClearRef.current = onClear;
   onVimModeChangeRef.current = onVimModeChange;
   onCursorChangeRef.current = onCursorChange;
+  onSplitCursorSyncRef.current = onSplitCursorSync;
+  markdownViewModeRef.current = markdownViewMode;
   relativeRef.current = settings.relativeLineNumbers;
   lineNumbersRef.current = settings.lineNumbers;
 
@@ -832,6 +896,7 @@ export function CodeEditor({
           undoManager: session.undoManager,
         }),
         createDocMirrorSelectionsExtension(session),
+        splitSyncedCursorField,
         EditorView.updateListener.of((update) => {
           if (update.geometryChanged || update.docChanged) {
             measureContentMetricsRef.current();
@@ -844,6 +909,24 @@ export function CodeEditor({
               setDerivedMdFilename(deriveMarkdownFilenameFromSource(text));
             }
           }
+          if (update.focusChanged && update.view.hasFocus) {
+            queueMicrotask(() => {
+              const currentView = viewRef.current;
+              if (currentView && currentView.state.field(splitSyncedCursorField).size > 0) {
+                currentView.dispatch({
+                  effects: setSplitSyncedCursorEffect.of(null),
+                });
+              }
+            });
+            if (
+              markdownViewModeRef.current === 'split' &&
+              onSplitCursorSyncRef.current &&
+              !applyingSplitCursorRef.current
+            ) {
+              const sel = update.state.selection.main;
+              onSplitCursorSyncRef.current(sel.anchor, sel.head);
+            }
+          }
           if (update.selectionSet || update.docChanged) {
             const sel = update.state.selection.main;
             const head = sel.head;
@@ -852,6 +935,29 @@ export function CodeEditor({
               line: line.number,
               col: head - line.from + 1,
             });
+            if (
+              markdownViewModeRef.current === 'split' &&
+              onSplitCursorSyncRef.current &&
+              update.view.hasFocus &&
+              !applyingSplitCursorRef.current
+            ) {
+              const anchorOffset = sel.anchor;
+              const headOffset = sel.head;
+              if (splitCursorEmitRafRef.current !== null) {
+                window.cancelAnimationFrame(splitCursorEmitRafRef.current);
+              }
+              splitCursorEmitRafRef.current = window.requestAnimationFrame(() => {
+                splitCursorEmitRafRef.current = null;
+                const currentView = viewRef.current;
+                if (
+                  currentView &&
+                  currentView.hasFocus &&
+                  markdownViewModeRef.current === 'split'
+                ) {
+                  onSplitCursorSyncRef.current?.(anchorOffset, headOffset);
+                }
+              });
+            }
             try {
               const scrollerEl = update.view.scrollDOM;
               if (scrollerEl.scrollHeight <= scrollerEl.clientHeight + 24) {
@@ -988,6 +1094,10 @@ export function CodeEditor({
 
     return () => {
       fontsCancelled = true;
+      if (splitCursorEmitRafRef.current !== null) {
+        window.cancelAnimationFrame(splitCursorEmitRafRef.current);
+        splitCursorEmitRafRef.current = null;
+      }
       if (syncRaf1 !== null) window.cancelAnimationFrame(syncRaf1);
       if (syncRaf2 !== null) window.cancelAnimationFrame(syncRaf2);
       window.cancelAnimationFrame(rafId);
@@ -1023,6 +1133,39 @@ export function CodeEditor({
       effects: compartmentsRef.current.lang.reconfigure(getLanguageExtension(language)),
     });
   }, [language]);
+
+  // Live cursor & scroll sync from Preview -> Source when Markdown is in Split mode
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    if (language !== 'markdown' || markdownViewMode !== 'split') {
+      if (view.state.field(splitSyncedCursorField).size > 0) {
+        view.dispatch({
+          effects: setSplitSyncedCursorEffect.of(null),
+        });
+      }
+      return;
+    }
+    if (!splitCursorSync || splitCursorSync.origin !== 'doc') return;
+    if (view.hasFocus) return;
+
+    const docLen = view.state.doc.length;
+    const anchor = Math.max(0, Math.min(splitCursorSync.anchorOffset, docLen));
+    const head = Math.max(0, Math.min(splitCursorSync.headOffset, docLen));
+
+    applyingSplitCursorRef.current = true;
+    try {
+      view.dispatch({
+        selection: { anchor, head },
+        effects: [
+          setSplitSyncedCursorEffect.of({ anchor, head }),
+          EditorView.scrollIntoView(head, { y: 'nearest', yMargin: 48 }),
+        ],
+      });
+    } finally {
+      applyingSplitCursorRef.current = false;
+    }
+  }, [language, markdownViewMode, splitCursorSync]);
 
   useEffect(() => {
     const view = viewRef.current;
