@@ -67,7 +67,9 @@ export function App() {
   const [activeRightTab, setActiveRightTab] = useState<RightPanelTab>('ai');
   const [flutterRunVersion, setFlutterRunVersion] = useState(0);
   const [mobilePane, setMobilePane] = useState<'code' | 'side'>('code');
-  const [markdownRawSource, setMarkdownRawSource] = useState(false);
+  const [markdownViewMode, setMarkdownViewMode] = useState<'doc' | 'split' | 'source'>('doc');
+  const markdownRawSource = markdownViewMode === 'source';
+  const markdownSplitMode = markdownViewMode === 'split';
   const [markdownViewSync, setMarkdownViewSync] = useState<MarkdownViewSyncState | null>(null);
   const markdownSyncSeqRef = useRef(0);
   const [followingPeerId, setFollowingPeerId] = useState<number | null>(null);
@@ -291,7 +293,7 @@ export function App() {
   const handleChangeLanguage = useCallback(
     (nextLang: Parameters<typeof room.handleChangeLanguage>[0]) => {
       if (nextLang === 'markdown') {
-        setMarkdownRawSource(false);
+        setMarkdownViewMode('doc');
       }
       if (LANGUAGE_META[nextLang].locality === 'external') {
         markExternalLangConfirmed(room.roomId, nextLang);
@@ -307,7 +309,7 @@ export function App() {
     async (file: File) => {
       const result = await room.handleImportFile(file);
       if (result.ok) {
-        setMarkdownRawSource(result.preferRawSource);
+        setMarkdownViewMode(result.preferRawSource ? 'source' : 'doc');
         runtime.setRuntimeState('idle');
         runtime.setRuntimeDetail('');
       }
@@ -400,7 +402,7 @@ export function App() {
   // Sync UI editor mode when Host or another Editor switches the room language remotely
   useEffect(() => {
     if (room.language === 'markdown') {
-      setMarkdownRawSource(false);
+      setMarkdownViewMode('doc');
     }
     setMarkdownViewSync(null);
     runtime.setRuntimeState('idle');
@@ -408,7 +410,7 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room.language, room.roomId]);
 
-  const isCodeEditorActive = room.language !== 'markdown' || markdownRawSource;
+  const isCodeEditorActive = room.language !== 'markdown' || markdownViewMode !== 'doc';
   useEffect(() => {
     if (!isCodeEditorActive) return;
     let cancelled = false;
@@ -433,7 +435,7 @@ export function App() {
         onStatusMessage: showStatus,
         onToggleMarkdownMode: (mode) => {
           if (room.languageRef.current === 'markdown') {
-            setMarkdownRawSource(mode === 'source');
+            setMarkdownViewMode(mode === 'source' ? 'source' : 'doc');
             showStatus(
               mode === 'source'
                 ? 'Switched to raw Markdown source'
@@ -857,6 +859,13 @@ export function App() {
                   aria-label="Upload file to edit"
                   onChange={handleFileInputChange}
                 />
+                <div
+                  className={
+                    room.language === 'markdown' && markdownSplitMode
+                      ? 'flex flex-1 min-h-0 flex-col md:flex-row'
+                      : 'flex flex-1 min-h-0 flex-col'
+                  }
+                >
                 {room.session && room.language === 'markdown' && (
                   <>
                     {!markdownRawSource && room.bootstrapPreview && (
@@ -871,7 +880,11 @@ export function App() {
                     {!room.bootstrapPreview && (
                       <div
                         className={
-                          markdownRawSource ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
+                          markdownRawSource
+                            ? 'hidden'
+                            : markdownSplitMode
+                              ? 'flex flex-1 min-w-0 min-h-0 flex-col border-b md:border-b-0 md:border-r border-[var(--border-default)]'
+                              : 'flex flex-1 min-h-0 flex-col'
                         }
                       >
                         <Suspense
@@ -891,6 +904,7 @@ export function App() {
                             isHost={room.role === 'host'}
                             peerCount={Math.max(1, room.peers.length)}
                             hidden={markdownRawSource}
+                            markdownViewMode={markdownViewMode}
                             vimEnabled={settings.vimEnabled}
                             lineWrap={settings.lineWrap}
                             authorBarsPref={authorBarsPref}
@@ -905,12 +919,14 @@ export function App() {
                             onToggleWrap={handleToggleWrap}
                             onToggleAuthorBars={handleToggleAuthorBars}
                             onUploadFile={handleTriggerUpload}
+                            onSwitchToDoc={() => setMarkdownViewMode('doc')}
+                            onSwitchToSplit={() => setMarkdownViewMode('split')}
                             onSwitchToSource={(sync) => {
                               if (sync) {
                                 markdownSyncSeqRef.current += 1;
                                 setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
                               }
-                              setMarkdownRawSource(true);
+                              setMarkdownViewMode('source');
                             }}
                             onVimModeChange={setVimMode}
                             onCursorChange={setCursor}
@@ -935,7 +951,7 @@ export function App() {
                     )}
                   </>
                 )}
-                {room.session && (room.language !== 'markdown' || markdownRawSource) && (
+                {room.session && (room.language !== 'markdown' || markdownViewMode !== 'doc') && (
                   <>
                     {room.bootstrapPreview && (
                       <div
@@ -960,7 +976,9 @@ export function App() {
                     )}
                     <div
                       className={
-                        room.bootstrapPreview ? 'hidden' : 'flex flex-1 min-h-0 flex-col'
+                        room.bootstrapPreview
+                          ? 'hidden'
+                          : 'flex flex-1 min-w-0 min-h-0 flex-col'
                       }
                     >
                       <Suspense
@@ -1004,6 +1022,7 @@ export function App() {
                       onToggleWrap={handleToggleWrap}
                       onToggleAuthorBars={handleToggleAuthorBars}
                       onUploadFile={handleTriggerUpload}
+                      markdownViewMode={room.language === 'markdown' ? markdownViewMode : undefined}
                       onSwitchToMarkdownDoc={
                         room.language === 'markdown'
                           ? (sync) => {
@@ -1011,8 +1030,13 @@ export function App() {
                                 markdownSyncSeqRef.current += 1;
                                 setMarkdownViewSync({ ...sync, seq: markdownSyncSeqRef.current });
                               }
-                              setMarkdownRawSource(false);
+                              setMarkdownViewMode('doc');
                             }
+                          : undefined
+                      }
+                      onSwitchToMarkdownSplit={
+                        room.language === 'markdown'
+                          ? () => setMarkdownViewMode('split')
                           : undefined
                       }
                       onVimModeChange={setVimMode}
@@ -1022,6 +1046,7 @@ export function App() {
                     </div>
                   </>
                 )}
+                </div>
                 {isDraggingFile && room.role !== 'viewer' && (
                   <div
                     className="pointer-events-none absolute inset-0 z-30 flex items-center justify-center bg-[var(--bg-canvas-default)]/88 p-4 backdrop-blur-[2px]"

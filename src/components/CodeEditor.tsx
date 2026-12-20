@@ -136,7 +136,9 @@ interface CodeEditorProps {
   onCopyCode: () => Promise<boolean>;
   onToggleWrap?: () => void;
   onToggleAuthorBars?: (currentlyVisible: boolean) => void;
+  markdownViewMode?: 'doc' | 'split' | 'source';
   onSwitchToMarkdownDoc?: (sync?: MarkdownViewSyncState) => void;
+  onSwitchToMarkdownSplit?: () => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
 }
@@ -612,7 +614,9 @@ export function CodeEditor({
   onCopyCode,
   onToggleWrap,
   onToggleAuthorBars,
+  markdownViewMode,
   onSwitchToMarkdownDoc,
+  onSwitchToMarkdownSplit,
   onVimModeChange,
   onCursorChange,
   followingPeerId = null,
@@ -1422,7 +1426,7 @@ export function CodeEditor({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {language === 'markdown' && onSwitchToMarkdownDoc && (
+          {language === 'markdown' && onSwitchToMarkdownDoc && markdownViewMode !== 'split' && (
             <div
               className="inline-flex h-[24px] items-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] p-0.5 text-[11px]"
               role="group"
@@ -1476,6 +1480,17 @@ export function CodeEditor({
               >
                 {t('editor.doc')}
               </button>
+              {onSwitchToMarkdownSplit && (
+                <button
+                  type="button"
+                  data-testid="md-mode-split"
+                  aria-pressed="false"
+                  onClick={onSwitchToMarkdownSplit}
+                  className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+                >
+                  {t('editor.split')}
+                </button>
+              )}
               <button
                 type="button"
                 aria-pressed="true"

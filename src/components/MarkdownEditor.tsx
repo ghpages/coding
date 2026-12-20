@@ -146,6 +146,7 @@ interface MarkdownEditorProps {
   isHost?: boolean;
   peerCount?: number;
   hidden?: boolean;
+  markdownViewMode?: 'doc' | 'split' | 'source';
   vimEnabled: boolean;
   lineWrap?: boolean;
   authorBarsPref?: AuthorBarsPref;
@@ -160,6 +161,8 @@ interface MarkdownEditorProps {
   onToggleWrap?: () => void;
   onToggleAuthorBars?: (currentlyVisible: boolean) => void;
   onUploadFile?: () => void;
+  onSwitchToDoc?: () => void;
+  onSwitchToSplit?: () => void;
   onSwitchToSource: (sync?: MarkdownViewSyncState) => void;
   onVimModeChange: (mode: VimMode) => void;
   onCursorChange: (pos: CursorPosition) => void;
@@ -312,6 +315,7 @@ export function MarkdownEditor({
   isHost = false,
   peerCount = 1,
   hidden = false,
+  markdownViewMode = 'doc',
   vimEnabled,
   lineWrap = false,
   authorBarsPref = 'auto',
@@ -326,6 +330,8 @@ export function MarkdownEditor({
   onToggleWrap,
   onToggleAuthorBars,
   onUploadFile,
+  onSwitchToDoc,
+  onSwitchToSplit,
   onSwitchToSource,
   onVimModeChange,
   onCursorChange,
@@ -452,6 +458,8 @@ export function MarkdownEditor({
   const applyingExternalRef = useRef(false);
   const hiddenRef = useRef(hidden);
   hiddenRef.current = hidden;
+  const splitModeRef = useRef(markdownViewMode === 'split');
+  splitModeRef.current = markdownViewMode === 'split';
 
   const awarenessProvider = useMemo(() => ({ awareness: session.awareness }), [session.awareness]);
   const xmlFragment = session.yMarkdown;
@@ -1049,8 +1057,8 @@ export function MarkdownEditor({
         return;
       }
       // Undo/Redo on yText should mirror into Doc immediately (zero debounce);
-      // rapid typing/backspacing in MD Source debounces ~100ms for smooth remote streaming.
-      if (hiddenRef.current && tr.origin !== session.undoManager) {
+      // rapid typing/backspacing in MD Source (or Split mode) debounces ~100ms for smooth streaming.
+      if ((hiddenRef.current || splitModeRef.current) && tr.origin !== session.undoManager) {
         if (localSourceSyncTimerRef.current) {
           window.clearTimeout(localSourceSyncTimerRef.current);
         }
@@ -2823,7 +2831,7 @@ export function MarkdownEditor({
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
-          {/* WYSIWYG / Raw Source Switch */}
+          {/* WYSIWYG / Split / Raw Source Switch */}
           <div
             className="inline-flex h-[24px] items-center rounded-[6px] border border-[var(--border-default)] bg-[var(--bg-canvas-default)] p-0.5 text-[11px]"
             role="group"
@@ -2831,16 +2839,40 @@ export function MarkdownEditor({
           >
             <button
               type="button"
-              aria-pressed="true"
-              className="rounded-[4px] bg-[var(--accent-subtle)] px-2 py-0.5 font-semibold text-[var(--accent-fg)] cursor-default"
+              aria-pressed={markdownViewMode === 'doc'}
+              onClick={() => onSwitchToDoc?.()}
+              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
+                markdownViewMode === 'doc'
+                  ? 'bg-[var(--accent-subtle)] font-semibold text-[var(--accent-fg)] cursor-default'
+                  : 'font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer'
+              }`}
             >
               {t('editor.doc')}
             </button>
+            {onSwitchToSplit && (
+              <button
+                type="button"
+                data-testid="md-mode-split"
+                aria-pressed={markdownViewMode === 'split'}
+                onClick={onSwitchToSplit}
+                className={`rounded-[4px] px-2 py-0.5 transition-colors ${
+                  markdownViewMode === 'split'
+                    ? 'bg-[var(--accent-subtle)] font-semibold text-[var(--accent-fg)] cursor-default'
+                    : 'font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer'
+                }`}
+              >
+                {t('editor.split')}
+              </button>
+            )}
             <button
               type="button"
-              aria-pressed="false"
+              aria-pressed={markdownViewMode === 'source'}
               onClick={handleSwitchToSource}
-              className="rounded-[4px] px-2 py-0.5 font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer transition-colors"
+              className={`rounded-[4px] px-2 py-0.5 transition-colors ${
+                markdownViewMode === 'source'
+                  ? 'bg-[var(--accent-subtle)] font-semibold text-[var(--accent-fg)] cursor-default'
+                  : 'font-medium text-[var(--fg-muted)] hover:text-[var(--fg-default)] cursor-pointer'
+              }`}
             >
               {t('editor.source')}
             </button>

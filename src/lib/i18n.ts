@@ -171,6 +171,7 @@ const EN_MESSAGES = {
 
   // Markdown & Code Editor Common
   'editor.doc': 'Doc',
+  'editor.split': 'Split',
   'editor.source': 'Source',
   'editor.readOnly': 'Read-only',
   'editor.words': '{count} words',
@@ -472,6 +473,7 @@ const ZH_TW_MESSAGES: Record<TranslationKey, string> = {
 
   // Markdown & Code Editor Common
   'editor.doc': '文件',
+  'editor.split': '雙欄',
   'editor.source': '原始碼',
   'editor.readOnly': '唯讀',
   'editor.words': '{count} 字',
@@ -768,6 +770,7 @@ const JA_MESSAGES: Record<TranslationKey, string> = {
 
   // Markdown & Code Editor Common
   'editor.doc': 'ドキュメント',
+  'editor.split': '分割',
   'editor.source': 'ソース',
   'editor.readOnly': '閲覧専用',
   'editor.words': '{count} 語',
@@ -1066,6 +1069,7 @@ const KO_MESSAGES: Record<TranslationKey, string> = {
 
   // Markdown & Code Editor Common
   'editor.doc': '문서',
+  'editor.split': '분할',
   'editor.source': '소스',
   'editor.readOnly': '읽기 전용',
   'editor.words': '{count}단어',
@@ -1368,6 +1372,7 @@ const ES_MESSAGES: Record<TranslationKey, string> = {
 
   // Markdown & Code Editor Common
   'editor.doc': 'Doc',
+  'editor.split': 'Dividido',
   'editor.source': 'Fuente',
   'editor.readOnly': 'Solo lectura',
   'editor.words': '{count} palabras',
