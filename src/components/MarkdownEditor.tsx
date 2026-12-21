@@ -1125,12 +1125,20 @@ export function MarkdownEditor({
     const seedTimer = window.setTimeout(runInitialSeed, isHost ? 40 : 900);
 
     const scheduleRemoteSourceSync = () => {
-      if (cancelled || !isHost || readOnly || editor.isDestroyed) return;
-      if (session.yMeta.get('mdAuthoritative') !== 'source') return;
+      if (cancelled || readOnly || editor.isDestroyed) return;
+      const isVsCodeSourceHost = session.yMeta.get('sourceHost') === 'vscode';
+      if (!isVsCodeSourceHost && session.yMeta.get('mdAuthoritative') !== 'source') return;
+      const canMirrorRemoteSource = isHost || isVsCodeSourceHost || editor.isEmpty;
+      if (!canMirrorRemoteSource) return;
       if (remoteSourceTimer) window.clearTimeout(remoteSourceTimer);
       remoteSourceTimer = window.setTimeout(() => {
         remoteSourceTimer = null;
-        if (!cancelled && !editor.isDestroyed && session.yMeta.get('mdAuthoritative') === 'source') {
+        if (
+          !cancelled &&
+          !editor.isDestroyed &&
+          (session.yMeta.get('sourceHost') === 'vscode' ||
+            session.yMeta.get('mdAuthoritative') === 'source')
+        ) {
           loadFromYText(true);
         }
       }, 220);
