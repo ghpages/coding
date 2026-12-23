@@ -7,6 +7,7 @@ import {
   findSearchMatch,
   handleMarkdownVimKeyDown,
   posToBlockCol,
+  recordMarkdownVimInsertText,
   toPublicVimMode,
   type MarkdownVimCallbacks,
   type MarkdownVimMode,
@@ -194,10 +195,13 @@ export const MarkdownVimExtension = Extension.create<MarkdownVimExtensionOptions
             }
             return true;
           },
-          handleTextInput() {
+          handleTextInput(_view, _from, _to, text) {
             // Guard against IME/dead-key or stray printable input leaking in NORMAL/VISUAL mode
             if (controller.state.enabled && controller.state.mode !== 'INSERT') {
               return true;
+            }
+            if (controller.state.enabled && controller.state.mode === 'INSERT') {
+              recordMarkdownVimInsertText(controller.state, text);
             }
             return false;
           },

@@ -24,6 +24,13 @@ export interface TextBlockInfo {
   offsetToPos: number[];
 }
 
+export interface VimRecordedChange {
+  /** Key sequence executed in NORMAL mode (e.g. `['d', 'w']`, `['2', 'x']`, `['r', 'z']`, `['c', 'w']`) */
+  keys: string[];
+  /** Text typed while in INSERT mode before pressing Escape (undefined for non-insert edits) */
+  insertedText?: string;
+}
+
 export interface MarkdownVimState {
   enabled: boolean;
   mode: MarkdownVimMode;
@@ -36,6 +43,10 @@ export interface MarkdownVimState {
   desiredCol: number | null;
   register: VimRegister;
   lastSearch: { query: string; direction: 1 | -1 } | null;
+  lastChange: VimRecordedChange | null;
+  pendingKeys: string[];
+  recordingInsert: { keys: string[]; text: string } | null;
+  replayingDot: boolean;
 }
 
 export interface MarkdownVimCallbacks {
@@ -69,7 +80,20 @@ export function createInitialMarkdownVimState(enabled: boolean): MarkdownVimStat
     desiredCol: null,
     register: { text: '', linewise: false },
     lastSearch: null,
+    lastChange: null,
+    pendingKeys: [],
+    recordingInsert: null,
+    replayingDot: false,
   };
+}
+
+/**
+ * Records printable text typed while in INSERT mode so `.` (dot repeat) can replay it.
+ */
+export function recordMarkdownVimInsertText(vim: MarkdownVimState, text: string): void {
+  if (!vim.enabled || vim.mode !== 'INSERT' || vim.replayingDot || !vim.recordingInsert) return;
+  if (!text) return;
+  vim.recordingInsert.text += text;
 }
 
 export function toPublicVimMode(vim: MarkdownVimState): VimMode {
@@ -598,6 +622,109 @@ function consumeCount(vim: MarkdownVimState): number {
   return Math.min(parsed, 500);
 }
 
+type VimKeyEventLike = Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>;
+
+function makeReplayEvent(key: string): VimKeyEventLike {
+  return { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false };
+}
+
+function isIndentRepeatKeys(keys: string[]): boolean {
+  if (keys.length < 2) return false;
+  const lastTwo = keys.slice(-2).join('');
+  return lastTwo === '>>' || lastTwo === '<<';
+}
+
+function replayDotChange(
+  state: EditorState,
+  vim: MarkdownVimState,
+  repeatCount: number,
+  cb: MarkdownVimCallbacks,
+): MarkdownVimKeyResult {
+  const change = vim.lastChange;
+  if (!change || change.keys.length === 0 || cb.readOnly) {
+    return { handled: true };
+  }
+
+  let curState = state;
+  const masterTr = state.tr;
+  let hadDocChange = false;
+  let hadSelectionChange = false;
+
+  const applySubTr = (subTr: Transaction) => {
+    for (const step of subTr.steps) {
+      masterTr.step(step);
+      hadDocChange = true;
+    }
+    curState = curState.apply(subTr);
+    hadSelectionChange = true;
+  };
+
+  vim.replayingDot = true;
+  try {
+    for (let iter = 0; iter < repeatCount; iter += 1) {
+      for (const k of change.keys) {
+        const res = handleMarkdownVimKeyDownCore(curState, vim, makeReplayEvent(k), cb);
+        if (res.tr) {
+          applySubTr(res.tr);
+        }
+      }
+
+      if (change.insertedText !== undefined && vim.mode === 'INSERT') {
+        const text = change.insertedText;
+        if (text.length > 0) {
+          const parts = text.split('\n');
+          for (let p = 0; p < parts.length; p += 1) {
+            const segment = parts[p];
+            if (segment.length > 0) {
+              const head = curState.selection.head;
+              applySubTr(curState.tr.insertText(segment, head));
+            }
+            if (p < parts.length - 1) {
+              const head = curState.selection.head;
+              const blocks = collectTextBlocks(curState.doc);
+              const cur = posToBlockCol(blocks, head);
+              if (cur?.block.isCodeBlock) {
+                applySubTr(curState.tr.insertText('\n', head));
+              } else {
+                try {
+                  applySubTr(curState.tr.split(head));
+                } catch {
+                  applySubTr(curState.tr.insertText('\n', head));
+                }
+              }
+            }
+          }
+        }
+        const escRes = handleMarkdownVimKeyDownCore(curState, vim, makeReplayEvent('Escape'), cb);
+        if (escRes.tr) {
+          applySubTr(escRes.tr);
+        }
+      }
+    }
+  } finally {
+    vim.replayingDot = false;
+    resetPending(vim);
+    vim.pendingKeys = [];
+  }
+
+  if (hadDocChange || hadSelectionChange) {
+    try {
+      const anchor = Math.max(0, Math.min(curState.selection.anchor, masterTr.doc.content.size));
+      const head = Math.max(0, Math.min(curState.selection.head, masterTr.doc.content.size));
+      masterTr.setSelection(TextSelection.create(masterTr.doc, anchor, head));
+    } catch {
+      masterTr.setSelection(
+        TextSelection.near(
+          masterTr.doc.resolve(Math.min(curState.selection.head, masterTr.doc.content.size)),
+        ),
+      );
+    }
+    return { handled: true, tr: masterTr, scrollIntoView: true };
+  }
+
+  return { handled: true };
+}
+
 /**
  * Pure keydown dispatcher for ProseMirror/Tiptap Vim mode.
  * Mutates `vim` state in-place and returns `{ handled, tr, scrollIntoView }`.
@@ -605,7 +732,98 @@ function consumeCount(vim: MarkdownVimState): number {
 export function handleMarkdownVimKeyDown(
   state: EditorState,
   vim: MarkdownVimState,
-  event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'shiftKey'>,
+  event: VimKeyEventLike,
+  cb: MarkdownVimCallbacks,
+): MarkdownVimKeyResult {
+  if (!vim.enabled) return { handled: false };
+
+  const { key, ctrlKey, metaKey, altKey } = event;
+
+  // Never intercept browser/OS shortcuts (Cmd+C/V/Z, Alt+..., etc.)
+  if (metaKey || altKey) return { handled: false };
+
+  // Ignore bare modifier keypresses
+  if (key === 'Shift' || key === 'Control' || key === 'Alt' || key === 'Meta' || key === 'CapsLock') {
+    return { handled: false };
+  }
+
+  const isEscape = key === 'Escape' || (ctrlKey && (key === '[' || key === 'c'));
+
+  // Record INSERT-mode Backspace / Enter for `.` repeat, and finalize on Escape
+  if (vim.mode === 'INSERT' && !vim.replayingDot) {
+    if (isEscape) {
+      if (vim.recordingInsert) {
+        vim.lastChange = {
+          keys: vim.recordingInsert.keys,
+          insertedText: vim.recordingInsert.text,
+        };
+        vim.recordingInsert = null;
+      }
+    } else if (vim.recordingInsert) {
+      if (key === 'Backspace') {
+        vim.recordingInsert.text = vim.recordingInsert.text.slice(0, -1);
+      } else if (key === 'Enter') {
+        vim.recordingInsert.text += '\n';
+      }
+    }
+  }
+
+  // Dot repeat (`.` or `<count>.`) in NORMAL mode
+  if (
+    vim.mode === 'NORMAL' &&
+    !vim.replayingDot &&
+    !ctrlKey &&
+    !vim.pendingOperator &&
+    !vim.pendingG &&
+    !vim.pendingFind &&
+    key === '.'
+  ) {
+    const repeatCount = consumeCount(vim);
+    vim.pendingKeys = [];
+    return replayDotChange(state, vim, repeatCount, cb);
+  }
+
+  const prevMode = vim.mode;
+  const hadPendingBefore = Boolean(
+    vim.pendingOperator || vim.pendingG || vim.pendingFind || vim.countStr,
+  );
+  if (prevMode === 'NORMAL' && !vim.replayingDot && !ctrlKey && !isEscape && key.length === 1) {
+    if (!hadPendingBefore) {
+      vim.pendingKeys = [key];
+    } else {
+      vim.pendingKeys.push(key);
+    }
+  }
+
+  const result = handleMarkdownVimKeyDownCore(state, vim, event, cb);
+
+  if (prevMode === 'NORMAL' && !vim.replayingDot) {
+    const hasPendingAfter = Boolean(
+      vim.pendingOperator || vim.pendingG || vim.pendingFind || vim.countStr,
+    );
+    if (vim.mode === 'INSERT') {
+      if (vim.pendingKeys.length > 0) {
+        vim.recordingInsert = { keys: [...vim.pendingKeys], text: '' };
+      }
+      vim.pendingKeys = [];
+    } else if (!hasPendingAfter) {
+      if (
+        vim.pendingKeys.length > 0 &&
+        (result.tr?.docChanged || isIndentRepeatKeys(vim.pendingKeys))
+      ) {
+        vim.lastChange = { keys: [...vim.pendingKeys] };
+      }
+      vim.pendingKeys = [];
+    }
+  }
+
+  return result;
+}
+
+function handleMarkdownVimKeyDownCore(
+  state: EditorState,
+  vim: MarkdownVimState,
+  event: VimKeyEventLike,
   cb: MarkdownVimCallbacks,
 ): MarkdownVimKeyResult {
   if (!vim.enabled) return { handled: false };

@@ -7,6 +7,7 @@ import {
   findSearchMatch,
   getCursorLineCol,
   handleMarkdownVimKeyDown,
+  recordMarkdownVimInsertText,
   type MarkdownVimCallbacks,
 } from './markdownVim';
 import { executeExCommandLine } from './vimCommands';
@@ -287,5 +288,65 @@ describe('markdownVim ProseMirror keymap engine', () => {
     const joined = pressKeys(state, ['J']);
     expect(joined.state.doc.childCount).toBe(3);
     expect(joined.lines).toEqual(['intro', 'const a = 1; const b = 2;', 'return a + b;', 'outro']);
+  });
+
+  it('supports dot (.) repeat for Normal-mode edits, counted repeats, and Insert-mode changes', () => {
+    // 1. Non-insert changes: x, dw, dd, r<char>, and 2.
+    const s1 = createDocState(['abcdef']);
+    const afterX = pressKeys(s1, ['x', '.', '2', '.']);
+    expect(afterX.lines).toEqual(['ef']);
+
+    const s2 = createDocState(['one two three four']);
+    const afterDw = pressKeys(s2, ['d', 'w', '.']);
+    expect(afterDw.lines).toEqual(['three four']);
+
+    const s3 = createDocState(['line 1', 'line 2', 'line 3', 'line 4']);
+    const afterDd = pressKeys(s3, ['d', 'd', '.']);
+    expect(afterDd.lines).toEqual(['line 3', 'line 4']);
+
+    const s4 = createDocState(['aaaa']);
+    const afterR = pressKeys(s4, ['r', 'Z', 'l', '.']);
+    expect(afterR.lines).toEqual(['ZZaa']);
+
+    // 2. Insert-mode change: cw + typed text + Escape -> move -> .
+    let state = createDocState(['foo bar', 'baz qux']);
+    const vim = createInitialMarkdownVimState(true);
+    const cb: MarkdownVimCallbacks = { readOnly: false };
+    const stepKey = (key: string) => {
+      const res = handleMarkdownVimKeyDown(
+        state,
+        vim,
+        { key, ctrlKey: false, metaKey: false, altKey: false, shiftKey: false },
+        cb,
+      );
+      if (res.tr) state = state.apply(res.tr);
+    };
+    const typeInsert = (txt: string) => {
+      recordMarkdownVimInsertText(vim, txt);
+      state = state.apply(state.tr.insertText(txt, state.selection.head));
+    };
+
+    stepKey('c');
+    stepKey('w');
+    expect(vim.mode).toBe('INSERT');
+    typeInsert('hello ');
+    stepKey('Escape');
+    expect(vim.mode).toBe('NORMAL');
+    expect(collectTextBlocks(state.doc).map((b) => b.text)).toEqual(['hello bar', 'baz qux']);
+
+    // Move down to 'baz qux' (pure motion does NOT overwrite lastChange) and press '.'
+    stepKey('j');
+    stepKey('0');
+    stepKey('.');
+    expect(vim.mode).toBe('NORMAL');
+    expect(collectTextBlocks(state.doc).map((b) => b.text)).toEqual(['hello bar', 'hello qux']);
+
+    // 3. Append at end of line (`A!<Esc>`), move up (`k`), repeat (`.`)
+    stepKey('A');
+    typeInsert('!');
+    stepKey('Escape');
+    stepKey('k');
+    stepKey('.');
+    expect(collectTextBlocks(state.doc).map((b) => b.text)).toEqual(['hello bar!', 'hello qux!']);
   });
 });
