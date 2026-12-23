@@ -37,6 +37,7 @@ import { useI18n } from '@/hooks/useI18n';
 import { useRoomSession } from '@/hooks/useRoomSession';
 import { markExternalLangConfirmed, useRuntimeExecution } from '@/hooks/useRuntimeExecution';
 import { useSplitPane } from '@/hooks/useSplitPane';
+import { useViewportSegments } from '@/hooks/useViewportSegments';
 import type { AuthorBarsPref } from '@/lib/authorAttribution';
 import { randomId } from '@/lib/crypto';
 import type { MarkdownSplitCursorSync, MarkdownViewSyncState } from '@/lib/markdownCursorMap';
@@ -486,6 +487,7 @@ export function App() {
 
   const { workspaceRef, splitPercent, isStacked, startResize, handleDividerKeyDown } =
     useSplitPane(58);
+  const viewportSegments = useViewportSegments();
 
   const tabIdRef = useRef<string>('');
   if (!tabIdRef.current) {
@@ -599,7 +601,19 @@ export function App() {
 
   return (
     <TooltipProvider delayDuration={300}>
-      <div className="flex h-[100dvh] flex-col overflow-hidden bg-[var(--bg-canvas-default)] text-[var(--fg-default)]">
+      <div
+        className="flex h-[100dvh] flex-col overflow-hidden bg-[var(--bg-canvas-default)] text-[var(--fg-default)]"
+        data-fold-mode={viewportSegments.foldMode}
+        data-form-factor={viewportSegments.formFactor}
+        style={
+          viewportSegments.pane1Size !== null
+            ? ({
+                '--fold-pane-1': `${viewportSegments.pane1Size}px`,
+                '--fold-hinge': `${viewportSegments.hingeSize}px`,
+              } as React.CSSProperties)
+            : undefined
+        }
+      >
         <HeaderToolbar
           roomId={room.roomId}
           peers={room.peers}
@@ -865,8 +879,20 @@ export function App() {
               className="workspace-split"
               data-mobile-pane={mobilePane}
               data-side-open={rightPanelOpen ? 'true' : 'false'}
+              data-fold-mode={viewportSegments.foldMode}
+              data-form-factor={viewportSegments.formFactor}
               ref={workspaceRef}
-              style={{ '--editor-basis': `${splitPercent}%` } as React.CSSProperties}
+              style={
+                {
+                  '--editor-basis': `${splitPercent}%`,
+                  ...(viewportSegments.pane1Size !== null
+                    ? {
+                        '--fold-pane-1': `${viewportSegments.pane1Size}px`,
+                        '--fold-hinge': `${viewportSegments.hingeSize}px`,
+                      }
+                    : {}),
+                } as React.CSSProperties
+              }
             >
               <section
                 className="workspace-editor-pane relative"
@@ -887,7 +913,7 @@ export function App() {
                 <div
                   className={
                     room.language === 'markdown' && markdownSplitMode
-                      ? 'flex flex-1 min-h-0 flex-col md:flex-row'
+                      ? 'md-split-container flex flex-1 min-h-0 flex-col md:flex-row'
                       : 'flex flex-1 min-h-0 flex-col'
                   }
                 >
@@ -908,7 +934,7 @@ export function App() {
                           markdownRawSource
                             ? 'hidden'
                             : markdownSplitMode
-                              ? 'flex flex-1 min-w-0 min-h-0 flex-col border-b md:border-b-0 md:border-r border-[var(--border-default)]'
+                              ? 'md-split-preview-pane flex flex-1 min-w-0 min-h-0 flex-col border-b md:border-b-0 md:border-r border-[var(--border-default)]'
                               : 'flex flex-1 min-h-0 flex-col'
                         }
                       >
@@ -1005,7 +1031,9 @@ export function App() {
                       className={
                         room.bootstrapPreview
                           ? 'hidden'
-                          : 'flex flex-1 min-w-0 min-h-0 flex-col'
+                          : room.language === 'markdown' && markdownSplitMode
+                            ? 'md-split-source-pane flex flex-1 min-w-0 min-h-0 flex-col'
+                            : 'flex flex-1 min-w-0 min-h-0 flex-col'
                       }
                     >
                       <Suspense

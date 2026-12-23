@@ -425,6 +425,177 @@
   }
 }
 
+/* Touch ergonomics for phones, tablets, and dual-screen foldables */
+@media (pointer: coarse) {
+  .workspace-divider {
+    touch-action: none;
+  }
+
+  .workspace-divider::before {
+    content: "";
+    position: absolute;
+    inset: -10px;
+  }
+
+  nav[aria-label="Mobile workspace view"] button {
+    min-height: 40px;
+    touch-action: manipulation;
+  }
+}
+
+/* Keep focused content clear of soft keyboards / bottom status bar on mobile & tablet */
+html {
+  scroll-padding-bottom: calc(3rem + env(safe-area-inset-bottom, 0px));
+}
+
+/* Dual-screen / Foldable (Surface Duo, Galaxy Z Fold, Pixel Fold) — Vertical Hinge (Book / Dual-Portrait) */
+@media (horizontal-viewport-segments: 2) {
+  .workspace-split[data-side-open="true"] {
+    flex-direction: row;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-editor-pane {
+    flex: 0 0 env(viewport-segment-width 0 0, var(--fold-pane-1, 50%));
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-divider {
+    width: calc(env(viewport-segment-left 1 0, 50%) - env(viewport-segment-right 0 0, 50%));
+    margin-inline: 0;
+    pointer-events: none;
+    cursor: default;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-divider::after {
+    display: none;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-side-pane {
+    flex: 1 1 0%;
+  }
+
+  /* Markdown Split (Preview | Source) spans cleanly across left & right screens when side panel is closed */
+  .workspace-split[data-side-open="false"] .md-split-container {
+    flex-direction: row;
+    gap: calc(env(viewport-segment-left 1 0, 50%) - env(viewport-segment-right 0 0, 50%));
+  }
+
+  .workspace-split[data-side-open="false"] .md-split-preview-pane {
+    flex: 0 0 env(viewport-segment-width 0 0, var(--fold-pane-1, 50%));
+    border-right: none;
+    border-bottom: none;
+  }
+
+  .workspace-split[data-side-open="false"] .md-split-source-pane {
+    flex: 1 1 0%;
+  }
+}
+
+/* Dual-screen / Foldable — Horizontal Hinge (Laptop / Dual-Landscape) */
+@media (vertical-viewport-segments: 2) {
+  .workspace-split[data-side-open="true"] {
+    flex-direction: column;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-editor-pane {
+    flex: 0 0 env(viewport-segment-height 0 0, var(--fold-pane-1, 50%));
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-divider {
+    width: auto;
+    height: calc(env(viewport-segment-top 0 1, 50%) - env(viewport-segment-bottom 0 0, 50%));
+    margin-inline: 0;
+    margin-block: 0;
+    pointer-events: none;
+    cursor: default;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-divider::after {
+    display: none;
+  }
+
+  .workspace-split[data-side-open="true"] .workspace-side-pane {
+    flex: 1 1 0%;
+  }
+
+  .workspace-split[data-side-open="false"] .md-split-container {
+    flex-direction: column;
+    gap: calc(env(viewport-segment-top 0 1, 50%) - env(viewport-segment-bottom 0 0, 50%));
+  }
+
+  .workspace-split[data-side-open="false"] .md-split-preview-pane {
+    flex: 0 0 env(viewport-segment-height 0 0, var(--fold-pane-1, 50%));
+    border-right: none;
+    border-bottom: none;
+  }
+
+  .workspace-split[data-side-open="false"] .md-split-source-pane {
+    flex: 1 1 0%;
+  }
+}
+
+/* JS Viewport Segments fallback (works when window.viewport.segments is populated without CSS env support) */
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="true"] {
+  flex-direction: row;
+}
+
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="true"] .workspace-editor-pane {
+  flex: 0 0 var(--fold-pane-1, 50%);
+}
+
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="true"] .workspace-divider {
+  width: max(1px, var(--fold-hinge, 0px));
+  margin-inline: 0;
+  pointer-events: none;
+  cursor: default;
+}
+
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="true"] .workspace-divider::after {
+  display: none;
+}
+
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="false"] .md-split-container {
+  flex-direction: row;
+  gap: var(--fold-hinge, 0px);
+}
+
+.workspace-split[data-fold-mode="vertical-fold"][data-side-open="false"] .md-split-preview-pane {
+  flex: 0 0 var(--fold-pane-1, 50%);
+  border-right: none;
+  border-bottom: none;
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="true"] {
+  flex-direction: column;
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="true"] .workspace-editor-pane {
+  flex: 0 0 var(--fold-pane-1, 50%);
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="true"] .workspace-divider {
+  width: auto;
+  height: max(1px, var(--fold-hinge, 0px));
+  margin-inline: 0;
+  margin-block: 0;
+  pointer-events: none;
+  cursor: default;
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="true"] .workspace-divider::after {
+  display: none;
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="false"] .md-split-container {
+  flex-direction: column;
+  gap: var(--fold-hinge, 0px);
+}
+
+.workspace-split[data-fold-mode="horizontal-fold"][data-side-open="false"] .md-split-preview-pane {
+  flex: 0 0 var(--fold-pane-1, 50%);
+  border-right: none;
+  border-bottom: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -196,7 +196,7 @@ export function HeaderToolbar({
           : 'bg-[var(--accent-fg)]';
 
   return (
-    <header className="flex flex-wrap md:flex-nowrap md:h-[48px] shrink-0 items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[var(--border-default)] bg-[var(--bg-header)] px-2.5 sm:px-3 py-1.5 md:py-0">
+    <header className="flex flex-wrap md:flex-nowrap md:min-h-[48px] shrink-0 items-center justify-between gap-x-2.5 gap-y-1.5 border-b border-[var(--border-default)] bg-[var(--bg-header)] pt-[max(0.375rem,env(safe-area-inset-top))] pb-1.5 md:pt-[env(safe-area-inset-top)] md:pb-0 pl-[max(0.625rem,env(safe-area-inset-left))] pr-[max(0.625rem,env(safe-area-inset-right))] sm:pl-[max(0.75rem,env(safe-area-inset-left))] sm:pr-[max(0.75rem,env(safe-area-inset-right))]">
       {/* Left: GitHub Primer repository-style breadcrumb (coding-pages / room switcher) + peers */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 flex-1 md:flex-initial">
         <div className="flex items-center gap-1.5 text-[13.5px] shrink-0">

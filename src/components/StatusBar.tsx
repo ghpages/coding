@@ -107,8 +107,8 @@ export function StatusBar({
 
   return (
     <footer
-      className={`flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-2.5 sm:pr-3 pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden ${
-        showVimBadge ? '' : 'pl-2.5 sm:pl-3'
+      className={`flex min-h-[28px] shrink-0 items-center justify-between gap-2 sm:gap-3 border-t border-[var(--border-default)] bg-[var(--bg-canvas-subtle)] pr-[max(0.625rem,env(safe-area-inset-right))] sm:pr-[max(0.75rem,env(safe-area-inset-right))] pb-[env(safe-area-inset-bottom)] font-mono text-[11.5px] text-[var(--fg-muted)] select-none tabular-nums overflow-hidden ${
+        showVimBadge ? 'pl-[env(safe-area-inset-left)]' : 'pl-[max(0.625rem,env(safe-area-inset-left))] sm:pl-[max(0.75rem,env(safe-area-inset-left))]'
       }`}
     >
       <div className="flex items-center gap-2 min-w-0">
