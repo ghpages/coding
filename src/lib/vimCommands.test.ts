@@ -9,7 +9,12 @@ import {
   registerVimCommands,
   runVimYjsHistory,
 } from './vimCommands';
-import { computeProseMirrorSubstituteEdits, type ProseMirrorSubstituteNodeLike } from './vimExCommands';
+import {
+  computeProseMirrorSubstituteEdits,
+  navigateVimHistory,
+  pushVimHistory,
+  type ProseMirrorSubstituteNodeLike,
+} from './vimExCommands';
 
 describe('vim command helpers', () => {
   it('parses language aliases', () => {
@@ -253,5 +258,38 @@ describe('vim command helpers', () => {
     const badRes = computeProseMirrorSubstituteEdits(doc, { from: 1, to: 1, head: 1 }, badCmd);
     expect(badRes.ok).toBe(false);
     expect(badRes.message).toContain('Invalid pattern');
+  });
+
+  it('tracks and navigates Vim Ex/search command history with Up/Down while preserving draft', () => {
+    let history: string[] = [];
+    history = pushVimHistory(history, '%s/aaa/bbb/g');
+    history = pushVimHistory(history, 'set wrap');
+    history = pushVimHistory(history, '%s/aaa/bbb/g'); // deduplicates & moves to newest
+    expect(history).toEqual(['set wrap', '%s/aaa/bbb/g']);
+
+    let nav = { index: -1, draft: '' };
+    const up1 = navigateVimHistory(history, nav, 'unsent', 'prev');
+    expect(up1.changed).toBe(true);
+    expect(up1.value).toBe('%s/aaa/bbb/g');
+    nav = up1.nav;
+
+    const up2 = navigateVimHistory(history, nav, up1.value, 'prev');
+    expect(up2.changed).toBe(true);
+    expect(up2.value).toBe('set wrap');
+    nav = up2.nav;
+
+    // Clamps at oldest entry
+    const up3 = navigateVimHistory(history, nav, up2.value, 'prev');
+    expect(up3.changed).toBe(false);
+    expect(up3.value).toBe('set wrap');
+
+    // Stepping forward returns to newest, then restores unsent draft
+    const down1 = navigateVimHistory(history, nav, up2.value, 'next');
+    expect(down1.value).toBe('%s/aaa/bbb/g');
+    nav = down1.nav;
+
+    const down2 = navigateVimHistory(history, nav, down1.value, 'next');
+    expect(down2.value).toBe('unsent');
+    expect(down2.nav.index).toBe(-1);
   });
 });

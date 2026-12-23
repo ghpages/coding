@@ -135,6 +135,11 @@ import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
 import {
   computeProseMirrorSubstituteEdits,
   executeExCommandLine,
+  loadVimHistory,
+  navigateVimHistory,
+  pushVimHistory,
+  saveVimHistory,
+  type VimHistoryNavigationState,
 } from '@/lib/vimExCommands';
 import type {
   CursorPosition,
@@ -489,6 +494,9 @@ export function MarkdownEditor({
   const articleWrapRef = useRef<HTMLDivElement | null>(null);
   const gutterMenuRef = useRef<HTMLDivElement | null>(null);
   const vimBarInputRef = useRef<HTMLInputElement | null>(null);
+  const vimExHistoryRef = useRef<string[]>(loadVimHistory('coding-pages:vim-ex-history'));
+  const vimSearchHistoryRef = useRef<string[]>(loadVimHistory('coding-pages:vim-search-history'));
+  const vimHistoryNavRef = useRef<VimHistoryNavigationState>({ index: -1, draft: '' });
   const syncTimerRef = useRef<number | null>(null);
   const localSourceSyncTimerRef = useRef<number | null>(null);
   const lastSerializedMdRef = useRef<string>('');
@@ -693,6 +701,7 @@ export function MarkdownEditor({
     },
     onStatusMessage,
     onOpenCommandBar: (prefix, initialValue) => {
+      vimHistoryNavRef.current = { index: -1, draft: '' };
       setVimBarPrefix(prefix);
       setVimBarValue(initialValue ?? '');
       window.requestAnimationFrame(() => {
@@ -889,6 +898,7 @@ export function MarkdownEditor({
       e.preventDefault();
       const prefix = vimBarPrefix;
       const query = vimBarValue;
+      vimHistoryNavRef.current = { index: -1, draft: '' };
       setVimBarPrefix(null);
       setVimBarValue('');
       const view = editor && !editor.isDestroyed ? editor.view : null;
@@ -896,11 +906,18 @@ export function MarkdownEditor({
 
       if (prefix === '/' || prefix === '?') {
         if (query) {
+          vimSearchHistoryRef.current = pushVimHistory(vimSearchHistoryRef.current, query);
+          saveVimHistory('coding-pages:vim-search-history', vimSearchHistoryRef.current);
           vimController.executeSearch(view, query, prefix === '/' ? 1 : -1);
         } else {
           view?.focus();
         }
         return;
+      }
+
+      if (query.trim()) {
+        vimExHistoryRef.current = pushVimHistory(vimExHistoryRef.current, query);
+        saveVimHistory('coding-pages:vim-ex-history', vimExHistoryRef.current);
       }
 
       executeExCommandLine(query, {
@@ -4050,23 +4067,76 @@ export function MarkdownEditor({
             ref={vimBarInputRef}
             type="text"
             value={vimBarValue}
-            onChange={(e) => setVimBarValue(e.target.value)}
+            onChange={(e) => {
+              vimHistoryNavRef.current = { index: -1, draft: '' };
+              setVimBarValue(e.target.value);
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') {
                 e.preventDefault();
                 handleSubmitVimBar(e);
               } else if (e.key === 'Escape') {
                 e.preventDefault();
+                vimHistoryNavRef.current = { index: -1, draft: '' };
                 handleCloseVimBar();
               } else if (e.key === 'Backspace' && vimBarValue === '') {
                 e.preventDefault();
+                vimHistoryNavRef.current = { index: -1, draft: '' };
                 handleCloseVimBar();
+              } else if (
+                e.key === 'ArrowUp' ||
+                (e.ctrlKey && (e.key === 'p' || e.key === 'P'))
+              ) {
+                e.preventDefault();
+                const entries =
+                  vimBarPrefix === ':' ? vimExHistoryRef.current : vimSearchHistoryRef.current;
+                const res = navigateVimHistory(
+                  entries,
+                  vimHistoryNavRef.current,
+                  vimBarValue,
+                  'prev',
+                );
+                if (res.changed) {
+                  vimHistoryNavRef.current = res.nav;
+                  setVimBarValue(res.value);
+                  window.requestAnimationFrame(() => {
+                    const input = vimBarInputRef.current;
+                    if (input) {
+                      const len = input.value.length;
+                      input.setSelectionRange(len, len);
+                    }
+                  });
+                }
+              } else if (
+                e.key === 'ArrowDown' ||
+                (e.ctrlKey && (e.key === 'n' || e.key === 'N'))
+              ) {
+                e.preventDefault();
+                const entries =
+                  vimBarPrefix === ':' ? vimExHistoryRef.current : vimSearchHistoryRef.current;
+                const res = navigateVimHistory(
+                  entries,
+                  vimHistoryNavRef.current,
+                  vimBarValue,
+                  'next',
+                );
+                if (res.changed) {
+                  vimHistoryNavRef.current = res.nav;
+                  setVimBarValue(res.value);
+                  window.requestAnimationFrame(() => {
+                    const input = vimBarInputRef.current;
+                    if (input) {
+                      const len = input.value.length;
+                      input.setSelectionRange(len, len);
+                    }
+                  });
+                }
               }
             }}
             aria-label={vimBarPrefix === ':' ? 'Vim Ex command' : 'Vim search query'}
             placeholder={
               vimBarPrefix === ':'
-                ? 'source | w | lang js | set novim | 12'
+                ? '%s/a/b/g | source | w | set novim | 12'
                 : 'Search document…'
             }
             className="flex-1 bg-transparent text-[12px] text-[var(--fg-default)] placeholder:text-[var(--fg-subtle)] focus:outline-none"

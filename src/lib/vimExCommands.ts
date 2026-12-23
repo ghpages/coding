@@ -546,6 +546,111 @@ export function computeProseMirrorSubstituteEdits(
   };
 }
 
+export const MAX_VIM_COMMAND_HISTORY = 50;
+
+export interface VimHistoryNavigationState {
+  /** `-1` means editing the live draft; `0..entries.length - 1` points into `entries` (oldest -> newest) */
+  index: number;
+  /** Unsent text saved when the user first pressed ArrowUp */
+  draft: string;
+}
+
+/**
+ * Appends a non-empty command/search entry to history, deduplicating any prior identical entry
+ * and capping length at `maxEntries` (oldest at index 0, newest at end).
+ */
+export function pushVimHistory(
+  entries: readonly string[],
+  rawEntry: string,
+  maxEntries = MAX_VIM_COMMAND_HISTORY,
+): string[] {
+  const entry = rawEntry.trim();
+  if (!entry) return [...entries];
+  const filtered = entries.filter((item) => item !== entry);
+  filtered.push(entry);
+  if (filtered.length > maxEntries) {
+    return filtered.slice(filtered.length - maxEntries);
+  }
+  return filtered;
+}
+
+/**
+ * Steps backward (`prev` / ArrowUp) or forward (`next` / ArrowDown) through Vim command history,
+ * preserving the user's unsent draft when returning past the newest entry.
+ */
+export function navigateVimHistory(
+  entries: readonly string[],
+  nav: VimHistoryNavigationState,
+  currentValue: string,
+  direction: 'prev' | 'next',
+): { value: string; nav: VimHistoryNavigationState; changed: boolean } {
+  if (entries.length === 0) {
+    return { value: currentValue, nav, changed: false };
+  }
+
+  if (direction === 'prev') {
+    if (nav.index === -1) {
+      const nextIdx = entries.length - 1;
+      return {
+        value: entries[nextIdx],
+        nav: { index: nextIdx, draft: currentValue },
+        changed: true,
+      };
+    }
+    if (nav.index > 0) {
+      const nextIdx = nav.index - 1;
+      return {
+        value: entries[nextIdx],
+        nav: { index: nextIdx, draft: nav.draft },
+        changed: true,
+      };
+    }
+    return { value: currentValue, nav, changed: false };
+  }
+
+  // direction === 'next'
+  if (nav.index === -1) {
+    return { value: currentValue, nav, changed: false };
+  }
+  if (nav.index < entries.length - 1) {
+    const nextIdx = nav.index + 1;
+    return {
+      value: entries[nextIdx],
+      nav: { index: nextIdx, draft: nav.draft },
+      changed: true,
+    };
+  }
+  return {
+    value: nav.draft,
+    nav: { index: -1, draft: '' },
+    changed: true,
+  };
+}
+
+export function loadVimHistory(storageKey: string): string[] {
+  try {
+    if (typeof localStorage === 'undefined') return [];
+    const raw = localStorage.getItem(storageKey);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(-MAX_VIM_COMMAND_HISTORY);
+  } catch {
+    return [];
+  }
+}
+
+export function saveVimHistory(storageKey: string, entries: readonly string[]): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    localStorage.setItem(storageKey, JSON.stringify(entries.slice(-MAX_VIM_COMMAND_HISTORY)));
+  } catch {
+    // ignore storage quota / privacy mode errors
+  }
+}
+
 /**
  * Executes a Vim Ex command line (without the leading `:`) for editors that
  * implement their own Ex command bar (e.g., Markdown WYSIWYG Doc mode).
