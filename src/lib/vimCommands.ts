@@ -10,10 +10,14 @@ import {
 export {
   applySetDirective,
   executeExCommandLine,
+  expandVimReplacement,
   parseLanguageAlias,
+  parseVimSubstituteCommand,
   type MarkdownExCommandHandlers,
   type SetDirectiveResult,
   type VimCommandHandlers,
+  type VimSubstituteCommand,
+  type VimSubstituteRange,
 } from './vimExCommands';
 
 let activeHandlers: VimCommandHandlers | null = null;

@@ -1,7 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import { CodeMirror } from '@replit/codemirror-vim';
 import { DEFAULT_SETTINGS } from './defaults';
-import { applySetDirective, executeExCommandLine, parseLanguageAlias, registerVimCommands, runVimYjsHistory } from './vimCommands';
+import {
+  applySetDirective,
+  executeExCommandLine,
+  parseLanguageAlias,
+  parseVimSubstituteCommand,
+  registerVimCommands,
+  runVimYjsHistory,
+} from './vimCommands';
+import { computeProseMirrorSubstituteEdits, type ProseMirrorSubstituteNodeLike } from './vimExCommands';
 
 describe('vim command helpers', () => {
   it('parses language aliases', () => {
@@ -118,5 +126,132 @@ describe('vim command helpers', () => {
     expect(events).toContain('mode:doc');
     expect(events).toContain('lang:swift');
     expect(currentSettings.lineWrap).toBe(!DEFAULT_SETTINGS.lineWrap);
+  });
+
+  it('parses Vim :%s / :s substitute commands with ranges, flags, and custom delimiters', () => {
+    expect(parseVimSubstituteCommand('%s/aaa/bbb/g')).toEqual({
+      range: { kind: 'all' },
+      pattern: 'aaa',
+      replacement: 'bbb',
+      global: true,
+      ignoreCase: false,
+      countOnly: false,
+    });
+
+    expect(parseVimSubstituteCommand('s/foo/bar')).toEqual({
+      range: { kind: 'current' },
+      pattern: 'foo',
+      replacement: 'bar',
+      global: false,
+      ignoreCase: false,
+      countOnly: false,
+    });
+
+    expect(parseVimSubstituteCommand("'<,'>s/Hello/World/gi")).toEqual({
+      range: { kind: 'selection' },
+      pattern: 'Hello',
+      replacement: 'World',
+      global: true,
+      ignoreCase: true,
+      countOnly: false,
+    });
+
+    expect(parseVimSubstituteCommand('1,3s#http://a#https://b#g')).toEqual({
+      range: { kind: 'lines', start: 1, end: 3 },
+      pattern: 'http://a',
+      replacement: 'https://b',
+      global: true,
+      ignoreCase: false,
+      countOnly: false,
+    });
+
+    expect(parseVimSubstituteCommand('%s/a\\/b//gn')).toEqual({
+      range: { kind: 'all' },
+      pattern: 'a/b',
+      replacement: '',
+      global: true,
+      ignoreCase: false,
+      countOnly: true,
+    });
+
+    expect(parseVimSubstituteCommand('%s/aaa/bbb/z')).toBeNull();
+  });
+
+  it('computes ProseMirror substitute edits accurately for %s, current line, ranges, and capture groups', () => {
+    const makeDoc = (blocks: string[]): ProseMirrorSubstituteNodeLike => {
+      const entries: Array<{ text: string; pos: number; nodeSize: number }> = [];
+      let cursor = 0;
+      for (const text of blocks) {
+        const nodeSize = text.length + 2;
+        entries.push({ text, pos: cursor, nodeSize });
+        cursor += nodeSize;
+      }
+      return {
+        isText: false,
+        isTextblock: false,
+        nodeSize: cursor + 2,
+        content: { size: cursor },
+        descendants(cb) {
+          for (const e of entries) {
+            cb(
+              {
+                isText: false,
+                isTextblock: true,
+                nodeSize: e.nodeSize,
+                content: { size: e.text.length },
+                descendants(childCb) {
+                  if (e.text.length > 0) {
+                    childCb(
+                      {
+                        isText: true,
+                        isTextblock: false,
+                        text: e.text,
+                        nodeSize: e.text.length,
+                        content: { size: e.text.length },
+                        descendants() {},
+                      },
+                      0,
+                    );
+                  }
+                },
+              },
+              e.pos,
+            );
+          }
+        },
+      };
+    };
+
+    const doc = makeDoc(['aaa and aaa', 'second aaa line', 'third line']);
+
+    // %s/aaa/bbb/g -> 3 substitutions on 2 lines
+    const allCmd = parseVimSubstituteCommand('%s/aaa/bbb/g')!;
+    const allRes = computeProseMirrorSubstituteEdits(doc, { from: 1, to: 1, head: 1 }, allCmd);
+    expect(allRes.ok).toBe(true);
+    expect(allRes.matchCount).toBe(3);
+    expect(allRes.lineCount).toBe(2);
+    expect(allRes.edits).toEqual([
+      { from: 1, to: 4, text: 'bbb' },
+      { from: 9, to: 12, text: 'bbb' },
+      { from: 21, to: 24, text: 'bbb' },
+    ]);
+
+    // Current line without `g`: replaces only first occurrence on line 1
+    const curCmd = parseVimSubstituteCommand('s/aaa/[&]/')!;
+    const curRes = computeProseMirrorSubstituteEdits(doc, { from: 2, to: 2, head: 2 }, curCmd);
+    expect(curRes.matchCount).toBe(1);
+    expect(curRes.edits).toEqual([{ from: 1, to: 4, text: '[aaa]' }]);
+
+    // Capture groups & case-insensitive
+    const capCmd = parseVimSubstituteCommand('%s/(AAA)/(\\1)/gi')!;
+    const capRes = computeProseMirrorSubstituteEdits(doc, { from: 1, to: 1, head: 1 }, capCmd);
+    expect(capRes.matchCount).toBe(3);
+    expect(capRes.edits[0].text).toBe('(aaa)');
+
+    // Invalid regex returns ok: false without throwing
+    const badCmd = parseVimSubstituteCommand('%s/[unclosed/bbb/g')!;
+    const badRes = computeProseMirrorSubstituteEdits(doc, { from: 1, to: 1, head: 1 }, badCmd);
+    expect(badRes.ok).toBe(false);
+    expect(badRes.message).toContain('Invalid pattern');
   });
 });

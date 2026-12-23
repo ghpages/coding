@@ -42,7 +42,7 @@ export interface MarkdownVimCallbacks {
   readOnly: boolean;
   onModeChange?: (mode: VimMode) => void;
   onStatusMessage?: (msg: string) => void;
-  onOpenCommandBar?: (prefix: ':' | '/' | '?') => void;
+  onOpenCommandBar?: (prefix: ':' | '/' | '?', initialValue?: string) => void;
   onUndo?: () => void;
   onRedo?: () => void;
   onIndentList?: () => boolean;
@@ -941,8 +941,10 @@ export function handleMarkdownVimKeyDown(
 
   // Command bar / search triggers
   if (!vim.pendingOperator && (key === ':' || key === '/' || key === '?')) {
+    const visualPrefix =
+      key === ':' && (vim.mode === 'VISUAL' || vim.mode === 'V-LINE') ? "'<,'>" : undefined;
     resetPending(vim);
-    cb.onOpenCommandBar?.(key);
+    cb.onOpenCommandBar?.(key, visualPrefix);
     return { handled: true };
   }
 

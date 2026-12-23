@@ -132,7 +132,10 @@ import {
   type OutlineSidebarPref,
 } from '@/lib/markdownOutline';
 import { getCursorLineCol, type MarkdownVimCallbacks } from '@/lib/markdownVim';
-import { executeExCommandLine } from '@/lib/vimExCommands';
+import {
+  computeProseMirrorSubstituteEdits,
+  executeExCommandLine,
+} from '@/lib/vimExCommands';
 import type {
   CursorPosition,
   DrawingStroke,
@@ -689,11 +692,16 @@ export function MarkdownEditor({
       onVimModeChange(nextMode);
     },
     onStatusMessage,
-    onOpenCommandBar: (prefix) => {
+    onOpenCommandBar: (prefix, initialValue) => {
       setVimBarPrefix(prefix);
-      setVimBarValue('');
+      setVimBarValue(initialValue ?? '');
       window.requestAnimationFrame(() => {
-        vimBarInputRef.current?.focus();
+        const input = vimBarInputRef.current;
+        if (input) {
+          input.focus();
+          const len = input.value.length;
+          input.setSelectionRange(len, len);
+        }
       });
     },
     onUndo: () => {
@@ -914,6 +922,30 @@ export function MarkdownEditor({
         },
         onJumpToLine: (lineNumber) => {
           vimController.jumpToLine(view, lineNumber);
+        },
+        onSubstitute: (cmd) => {
+          if (!editor || editor.isDestroyed) return;
+          if (readOnly && !cmd.countOnly) {
+            onStatusMessage('E21: Cannot make changes, document is read-only');
+            return;
+          }
+          const sel = editor.state.selection;
+          const res = computeProseMirrorSubstituteEdits(
+            editor.state.doc,
+            { from: sel.from, to: sel.to, head: sel.head },
+            cmd,
+          );
+          if (!res.ok || res.matchCount === 0 || cmd.countOnly) {
+            onStatusMessage(res.message);
+            return;
+          }
+          const tr = editor.state.tr;
+          for (let i = res.edits.length - 1; i >= 0; i -= 1) {
+            const edit = res.edits[i];
+            tr.insertText(edit.text, edit.from, edit.to);
+          }
+          editor.view.dispatch(tr);
+          onStatusMessage(res.message);
         },
       });
       view?.focus();
