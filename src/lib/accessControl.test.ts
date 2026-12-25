@@ -872,4 +872,183 @@ describe('AccessController protocol, ECDSA signing & security defenses', () => {
     guest.destroy();
     host.destroy();
   });
+
+  it('keeps large multibyte/escaped bootstrap approve payloads decodable and within legacy 8192-char cipher cap', async () => {
+    const roomId = `bootstrap-large-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+    // ~5,985 UTF-8 bytes of CJK + newlines; previously expanded to >8,192 base64 chars and got dropped!
+    const largeCjkDoc = '# 協作筆記測試\n'.repeat(300);
+
+    let hostDeliver: ((data: Uint8Array) => void) | null = null;
+    let guestDeliver: ((data: Uint8Array) => void) | null = null;
+    const approveCipherLens: number[] = [];
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      initialAutoApproveRole: 'editor',
+      getRoomKeyB64: () => roomKey,
+      getBootstrapPreview: () => ({
+        lang: 'markdown',
+        code: largeCjkDoc,
+        truncated: true,
+        filename: '協作筆記.md',
+      }),
+      enableNetwork: true,
+      createRelay: (opts) => {
+        hostDeliver = (d) => opts.onMessage(d, 2);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => {
+            const decoded = decodeControlMessage(d);
+            if (decoded?.type === 'approve') {
+              approveCipherLens.push(decoded.wrapped.cipherB64.length);
+            }
+            setTimeout(() => guestDeliver?.(d), 5);
+          },
+          destroy: () => {},
+        };
+      },
+    });
+    await host.ready;
+
+    let grantedPayload: {
+      roomKeyB64: string;
+      role: string;
+      bootstrap?: { lang: string; code: string; truncated: boolean; filename?: string | null };
+    } | null = null;
+
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-large-doc',
+      userName: 'GuestLarge',
+      userColor: '#3fb950',
+      enableNetwork: true,
+      createRelay: (opts) => {
+        guestDeliver = (d) => opts.onMessage(d, 1);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => setTimeout(() => hostDeliver?.(d), 5),
+          destroy: () => {},
+        };
+      },
+      onGuestGranted: (payload) => {
+        grantedPayload = payload;
+      },
+    });
+    await guest.ready;
+    await guest.startKnocking('GuestLarge');
+    await new Promise((r) => setTimeout(r, 150));
+
+    expect(approveCipherLens.length).toBeGreaterThan(0);
+    expect(approveCipherLens[0]).toBeLessThanOrEqual(8000);
+    expect(grantedPayload).not.toBeNull();
+    expect(grantedPayload!.roomKeyB64).toBe(roomKey);
+    expect(grantedPayload!.role).toBe('editor');
+    expect(grantedPayload!.bootstrap?.truncated).toBe(true);
+
+    // Decoder also accepts >8192-char wrapped secrets from older hosts (backwards compat)
+    const legacyHostPair = await generateHostSigningKeyPair();
+    const fakeCipherB64 = 'A'.repeat(8500);
+    const oversizedApprove = encodeControlMessage({
+      type: 'approve',
+      requestId: 'req-legacy',
+      targetGuestId: 'guest-legacy',
+      wrapped: {
+        senderPubJwk: legacyHostPair.publicJwk,
+        ivB64: 'AAAAAAAAAAAAAAAA',
+        cipherB64: fakeCipherB64,
+      },
+      seq: 1,
+      hostPubJwk: legacyHostPair.publicJwk,
+      sig: 'A'.repeat(86),
+    });
+    const decodedOversized = decodeControlMessage(oversizedApprove);
+    expect(decodedOversized?.type).toBe('approve');
+
+    guest.destroy();
+    host.destroy();
+  });
+
+  it('re-issues signed approve when an already-approved guest retries with a new requestId (same public key)', async () => {
+    const prevBc = globalThis.BroadcastChannel;
+    // Simulate separate browser/incognito context (no shared BroadcastChannel)
+    (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel = undefined;
+    const roomId = `reissue-approve-${Date.now()}`;
+    const roomKey = generateRoomKeyBase64Url();
+
+    let hostDeliver: ((data: Uint8Array) => void) | null = null;
+    let guestDeliver: ((data: Uint8Array) => void) | null = null;
+    let dropApproveToGuest = true;
+
+    const host = new AccessController({
+      roomId,
+      isHost: true,
+      userName: 'Host',
+      userColor: '#2f81f7',
+      initialAutoApproveRole: 'editor',
+      getRoomKeyB64: () => roomKey,
+      enableNetwork: true,
+      createRelay: (opts) => {
+        hostDeliver = (d) => opts.onMessage(d, 2);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => {
+            if (dropApproveToGuest) return;
+            setTimeout(() => guestDeliver?.(d), 5);
+          },
+          destroy: () => {},
+        };
+      },
+    });
+    const guest = new AccessController({
+      roomId,
+      isHost: false,
+      guestId: 'guest-retry',
+      userName: 'GuestRetry',
+      userColor: '#3fb950',
+      enableNetwork: true,
+      createRelay: (opts) => {
+        guestDeliver = (d) => opts.onMessage(d, 1);
+        setTimeout(() => opts.onConnected?.('p2p'), 5);
+        return {
+          isConnected: true,
+          publish: (d) => setTimeout(() => hostDeliver?.(d), 5),
+          destroy: () => {},
+        };
+      },
+      onGuestGranted: (payload) => {
+        granted = payload;
+      },
+    });
+    let granted: { roomKeyB64: string; role: string } | null = null;
+
+    try {
+      await host.ready;
+      await guest.ready;
+
+      // 1. Initial knock auto-approves on Host, but approve packet is lost in transit
+      await guest.startKnocking('GuestRetry');
+      await new Promise((r) => setTimeout(r, 120));
+      expect(host.getApprovedMembers().map((m) => m.guestId)).toEqual(['guest-retry']);
+      expect(granted).toBeNull();
+
+      // 2. Guest clicks "Resend / Request approval" -> generates a NEW requestId with SAME guest keypair
+      dropApproveToGuest = false;
+      await guest.startKnocking('GuestRetry');
+      await new Promise((r) => setTimeout(r, 150));
+
+      expect(granted).toEqual({ roomKeyB64: roomKey, role: 'editor' });
+    } finally {
+      guest.destroy();
+      host.destroy();
+      (globalThis as unknown as { BroadcastChannel?: unknown }).BroadcastChannel = prevBc;
+    }
+  });
 });

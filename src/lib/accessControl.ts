@@ -37,6 +37,11 @@ import type {
 const HOST_STORAGE_PREFIX = 'coding-pages:host:';
 const MAX_PENDING_REQUESTS = 25;
 const PENDING_TTL_MS = 5 * 60 * 1000;
+const MAX_CONTROL_MESSAGE_BYTES = 32_768;
+const MAX_WRAPPED_CIPHER_B64_LEN = 24_576;
+// Keep Host-emitted approve ciphertext <= 8000 chars so even legacy clients with the old
+// 8192-char validator can decode and unlock immediately.
+const MAX_APPROVE_COMPAT_CIPHER_B64_LEN = 8_000;
 const textEncoder = new TextEncoder();
 const textDecoder = new TextDecoder();
 
@@ -290,7 +295,7 @@ function isValidWrappedSecret(value: unknown): value is WrappedSecret {
     w.ivB64.length <= 32 &&
     typeof w.cipherB64 === 'string' &&
     w.cipherB64.length >= 16 &&
-    w.cipherB64.length <= 8192
+    w.cipherB64.length <= MAX_WRAPPED_CIPHER_B64_LEN
   );
 }
 
@@ -377,7 +382,7 @@ export function encodeControlMessage(msg: ControlMessage): Uint8Array {
 }
 
 export function decodeControlMessage(bytes: Uint8Array): ControlMessage | null {
-  if (bytes.byteLength === 0 || bytes.byteLength > 16_384) return null;
+  if (bytes.byteLength === 0 || bytes.byteLength > MAX_CONTROL_MESSAGE_BYTES) return null;
   try {
     const parsed = JSON.parse(textDecoder.decode(bytes)) as Record<string, unknown>;
     if (!parsed || typeof parsed !== 'object' || typeof parsed.type !== 'string') return null;
@@ -950,13 +955,20 @@ export class AccessController {
 
       // Security [C-2] & Spec bug #3: NEVER mutate approvedMap on an unauthenticated knock.
       // Reject key-substitution spoofing; if the EXACT same approved guest keypair retries its
-      // active knock (e.g. initial approve packet dropped), idempotently re-send the cached signed approve.
+      // knock (e.g. initial approve packet dropped, guest clicked "Resend request" generating a
+      // new requestId, or host reloaded with an empty envelope cache), re-send or re-issue a
+      // signed approve using the already-approved role and keypair.
       const existingApproved = this.approvedMap.get(msg.guestId);
       if (existingApproved) {
         if (samePublicKey(existingApproved.guestPubJwk, msg.guestPubJwk)) {
           const cached = this.lastApproveEnvelopes.get(msg.guestId);
           if (cached && cached.requestId === msg.requestId) {
             this.send(cached.envelope);
+          } else {
+            const keyB64 = this.getRoomKeyB64?.();
+            if (keyB64) {
+              void this.reissueApproveForMember(existingApproved, msg.requestId, keyB64);
+            }
           }
         }
         return;
@@ -1184,6 +1196,87 @@ export class AccessController {
     return admittedCount;
   }
 
+  private async wrapApproveSecret(
+    guestPubJwk: JsonWebKey,
+    roomKeyB64: string,
+    role: GuestRole,
+    aad: string,
+    bootstrap?: RoomBootstrapPreview,
+  ): Promise<WrappedSecret> {
+    const initial = await wrapSecretForPeer<ApprovedSecretPayload>(
+      guestPubJwk,
+      { roomKeyB64, role, ...(bootstrap ? { bootstrap } : {}) },
+      aad,
+    );
+    if (!bootstrap || initial.cipherB64.length <= MAX_APPROVE_COMPAT_CIPHER_B64_LEN) {
+      return initial;
+    }
+
+    // Shrink bootstrap preview to stay safely within MAX_APPROVE_COMPAT_CIPHER_B64_LEN
+    // (including JSON escaping & UTF-8 multibyte expansion) so approve is never dropped.
+    const ratio = Math.max(
+      0.2,
+      (MAX_APPROVE_COMPAT_CIPHER_B64_LEN - 512) / initial.cipherB64.length,
+    );
+    const maxChars = Math.max(1, Math.floor(bootstrap.code.length * ratio));
+    let trimmed = bootstrap.code.slice(0, maxChars);
+    const lastNl = trimmed.lastIndexOf('\n');
+    if (lastNl >= Math.floor(maxChars * 0.5)) {
+      trimmed = trimmed.slice(0, lastNl);
+    }
+    if (trimmed.length > 0) {
+      const compact = await wrapSecretForPeer<ApprovedSecretPayload>(
+        guestPubJwk,
+        {
+          roomKeyB64,
+          role,
+          bootstrap: { ...bootstrap, code: trimmed, truncated: true },
+        },
+        aad,
+      );
+      if (compact.cipherB64.length <= MAX_APPROVE_COMPAT_CIPHER_B64_LEN) {
+        return compact;
+      }
+    }
+
+    return wrapSecretForPeer<ApprovedSecretPayload>(guestPubJwk, { roomKeyB64, role }, aad);
+  }
+
+  private async reissueApproveForMember(
+    member: ApprovedMember,
+    requestId: string,
+    roomKeyB64: string,
+  ): Promise<void> {
+    if (!this.isHost || this.destroyed) return;
+    const bootstrap = sanitizeApprovedBootstrap(this.getBootstrapPreview?.());
+    const aad = `approve|${this.roomId}|${member.guestId}|${requestId}`;
+    const wrapped = await this.wrapApproveSecret(
+      member.guestPubJwk,
+      roomKeyB64,
+      member.role,
+      aad,
+      bootstrap,
+    );
+    if (this.destroyed) return;
+    const current = this.approvedMap.get(member.guestId);
+    if (!current || !samePublicKey(current.guestPubJwk, member.guestPubJwk)) return;
+
+    const seq = this.nextHostSeq();
+    const signedApprove = await this.signAndSendHostMessage({
+      type: 'approve',
+      seq,
+      requestId,
+      targetGuestId: member.guestId,
+      wrapped,
+    });
+    if (signedApprove && !this.destroyed) {
+      this.lastApproveEnvelopes.set(member.guestId, {
+        requestId,
+        envelope: signedApprove,
+      });
+    }
+  }
+
   async approveRequest(
     guestId: string,
     role: GuestRole,
@@ -1192,16 +1285,19 @@ export class AccessController {
     if (!this.isHost) return false;
     const req = this.pendingMap.get(guestId);
     if (!req) return false;
+    this.pendingMap.delete(guestId);
 
     const bootstrap = sanitizeApprovedBootstrap(this.getBootstrapPreview?.());
     const aad = `approve|${this.roomId}|${req.guestId}|${req.requestId}`;
-    const wrapped = await wrapSecretForPeer<ApprovedSecretPayload>(
+    const wrapped = await this.wrapApproveSecret(
       req.guestPubJwk,
-      { roomKeyB64, role, ...(bootstrap ? { bootstrap } : {}) },
+      roomKeyB64,
+      role,
       aad,
+      bootstrap,
     );
+    if (this.destroyed) return false;
 
-    this.pendingMap.delete(guestId);
     this.revokedGuestIds.delete(guestId);
     this.revokedPubKeys.delete(publicKeyIdentity(req.guestPubJwk));
     this.approvedMap.set(guestId, {
