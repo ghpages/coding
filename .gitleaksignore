@@ -1,0 +1,2 @@
+# Known test-fixture false positives (fake GitHub Gist unit test token/id)
+556db58f24fdf991c0569f356baf5e42d814f59e:src/lib/githubGist.test.ts:generic-api-key:130
