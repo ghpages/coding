@@ -1,6 +1,6 @@
 import { resolveAppAssetUrl } from '@/lib/snapshot';
 import type { ConsoleLevel } from '@/types';
-import { transpileTypeScript } from './jsFormat';
+import { transpileJavaScript, transpileTypeScript } from './jsFormat';
 
 const JS_TIMEOUT_MS = 15_000;
 
@@ -36,7 +36,8 @@ export class JsSandbox {
     const start = performance.now();
     let executableCode: string;
     try {
-      executableCode = language === 'typescript' ? transpileTypeScript(code) : code;
+      executableCode =
+        language === 'typescript' ? transpileTypeScript(code) : transpileJavaScript(code);
     } catch (err) {
       const msg = err instanceof Error ? `${err.name}: ${err.message}` : String(err);
       callbacks.onLog('error', msg);

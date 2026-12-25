@@ -142,6 +142,15 @@
         };
 
         try {
+          var sandboxExports = {};
+          var sandboxModule = { exports: sandboxExports };
+          window.exports = sandboxExports;
+          window.module = sandboxModule;
+          window.require = function (specifier) {
+            throw new Error(
+              'Module imports are not supported in the isolated sandbox: "' + specifier + '"'
+            );
+          };
           var fn = new AsyncFunction('console', '"use strict";\n' + data.code);
           var returnVal = await fn(sandboxConsole);
           if (returnVal !== undefined) {

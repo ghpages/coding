@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { formatArgs, formatTable, formatValue, transpileTypeScript } from './jsFormat';
+import {
+  formatArgs,
+  formatTable,
+  formatValue,
+  transpileJavaScript,
+  transpileTypeScript,
+} from './jsFormat';
 
 describe('jsFormat utilities', () => {
   it('formats primitive values, BigInt, Date, RegExp, and functions', () => {
@@ -53,5 +59,65 @@ describe('jsFormat utilities', () => {
     expect(js).not.toContain(': number');
     expect(js).toContain("const u = { name: 'ada', score: 100 };");
     expect(js).toContain('const sum = (a, b) => a + b;');
+  });
+
+  it('transpiles TypeScript and JavaScript ES module exports for AsyncFunction execution', async () => {
+    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor as new (
+      ...args: string[]
+    ) => (...fnArgs: unknown[]) => Promise<unknown>;
+
+    const runInMockSandbox = async (code: string) => {
+      const prevExports = (globalThis as Record<string, unknown>).exports;
+      const prevModule = (globalThis as Record<string, unknown>).module;
+      const prevRequire = (globalThis as Record<string, unknown>).require;
+      const sandboxExports: Record<string, unknown> = {};
+      const sandboxModule = { exports: sandboxExports };
+      (globalThis as Record<string, unknown>).exports = sandboxExports;
+      (globalThis as Record<string, unknown>).module = sandboxModule;
+      (globalThis as Record<string, unknown>).require = (specifier: string) => {
+        throw new Error(`Module imports are not supported in the isolated sandbox: "${specifier}"`);
+      };
+      const logs: unknown[][] = [];
+      const mockConsole = {
+        log: (...args: unknown[]) => logs.push(args),
+      };
+      try {
+        const fn = new AsyncFunction('console', '"use strict";\n' + code);
+        const returnVal = await fn(mockConsole);
+        return { logs, returnVal, exports: sandboxExports };
+      } finally {
+        (globalThis as Record<string, unknown>).exports = prevExports;
+        (globalThis as Record<string, unknown>).module = prevModule;
+        (globalThis as Record<string, unknown>).require = prevRequire;
+      }
+    };
+
+    const tsExportCode = transpileTypeScript(`
+      export function greet(name: string): string {
+        return \`Hello, \${name}!\`;
+      }
+    `);
+    const tsResult = await runInMockSandbox(tsExportCode);
+    expect(typeof tsResult.exports.greet).toBe('function');
+    expect((tsResult.exports.greet as (name: string) => string)('world')).toBe('Hello, world!');
+
+    const tsDefaultAndConst = transpileTypeScript(`
+      export const prefix: string = 'Hi';
+      export default function shout(name: string): string {
+        return \`\${prefix}, \${name}!\`;
+      }
+      console.log(shout('TS'));
+    `);
+    const tsDefaultResult = await runInMockSandbox(tsDefaultAndConst);
+    expect(tsDefaultResult.logs).toEqual([['Hi, TS!']]);
+    expect(tsDefaultResult.exports.prefix).toBe('Hi');
+
+    const jsExportCode = transpileJavaScript(`
+      export function add(a, b) { return a + b; }
+      console.log(add(2, 3));
+    `);
+    const jsResult = await runInMockSandbox(jsExportCode);
+    expect(jsResult.logs).toEqual([[5]]);
+    expect(typeof jsResult.exports.add).toBe('function');
   });
 });

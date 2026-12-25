@@ -1187,6 +1187,16 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
       const doc = peer.page.getByRole('textbox', { name: 'Collaborative Markdown document' });
       await expect(doc).toBeVisible({ timeout: 15_000 });
 
+      // 0. Starter Markdown includes an `export function greet(name: string): string` TS block;
+      // running it must succeed without `SyntaxError: Unexpected token 'export'`.
+      const starterTsBlock = peer.page.locator('[data-runnable-lang="typescript"]').first();
+      await expect(starterTsBlock.getByTestId('code-block-run')).toBeVisible({ timeout: 10_000 });
+      await starterTsBlock.getByTestId('code-block-run').click();
+      const starterTsOutput = starterTsBlock.getByTestId('code-block-output');
+      await expect(starterTsOutput).toBeVisible({ timeout: 10_000 });
+      await expect(starterTsOutput).toContainText(/No output|無輸出/, { timeout: 10_000 });
+      await expect(starterTsOutput).not.toContainText('SyntaxError');
+
       await peer.page.getByRole('button', { name: /^Source$/i }).click();
       const cmContent = peer.page.locator('.cm-content');
       await expect(cmContent).toBeVisible();
@@ -1203,7 +1213,7 @@ test.describe('P2P-first WebRTC Collaboration, Access Control & Extreme Firewall
         '```',
         '',
         '```ts',
-        'const add = (a: number, b: number): number => a + b;',
+        'export function add(a: number, b: number): number { return a + b; }',
         'console.log("TS_RESULT:", add(19, 23));',
         '```',
         '',

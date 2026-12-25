@@ -104,9 +104,18 @@ export function formatTable(data: unknown): string {
   ].join('\n');
 }
 
+export function transpileJavaScript(code: string): string {
+  return transform(code, {
+    transforms: ['imports'],
+    disableESTransforms: true,
+    preserveDynamicImport: true,
+  }).code;
+}
+
 export function transpileTypeScript(code: string): string {
   return transform(code, {
-    transforms: ['typescript'],
+    transforms: ['typescript', 'imports'],
     disableESTransforms: true,
+    preserveDynamicImport: true,
   }).code;
 }
